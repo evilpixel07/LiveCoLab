@@ -3,7 +3,7 @@ dist/
 coverage/
 *.tsbuildinfo
 
-# Markdown (keep only the root README)
+# Markdown 
 *.[mM][dD]
 !/README.md
 
@@ -23,7 +23,7 @@ test-results/
 .eslintcache
 *.log
 
-# Environment files (keep .env.example)
+# Environment files
 .env
 .env.*
 !.env.example
