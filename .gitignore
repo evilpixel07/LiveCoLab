@@ -45,3 +45,6 @@ Thumbs.db
 *.pfx
 
 /.githooks/
+# Agent workflow output and git worktrees
+.agents/
+.worktrees/
