@@ -1,0 +1,14 @@
+// Prisma schema for LiveCoLab. Models are added by later tasks (users and sessions first).
+// The connection string comes from prisma.config.ts.
+
+generator client {
+  provider               = "prisma-client"
+  output                 = "../src/generated/prisma"
+  runtime                = "nodejs"
+  moduleFormat           = "esm"
+  importFileExtension    = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}

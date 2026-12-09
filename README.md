@@ -19,8 +19,21 @@ Verified commands:
 | `pnpm lint` | ESLint on the whole repository. |
 | `pnpm typecheck` | TypeScript project build (`tsc -b`) without emitting files. |
 | `pnpm format` / `pnpm format:check` | Prettier write or check. |
-| `pnpm test` | Vitest unit tests in every package. |
+| `pnpm test` | Vitest tests in every package. Server tests run against `TEST_DATABASE_URL` only: the test setup applies all migrations to that database once, then empties its tables before each test file. |
+| `pnpm db:up` | Starts PostgreSQL 16 from `docker-compose.yml` (development database on port 5432, test database on port 5433) when Docker is installed. Without Docker it prints how to use a local PostgreSQL server and exits 0, so `pnpm db:up && pnpm db:migrate` still works. |
+| `pnpm db:migrate` | Applies Prisma migrations to `DATABASE_URL` (`prisma migrate dev`) and regenerates the Prisma Client. |
+| `pnpm db:reset` | Drops and recreates the `DATABASE_URL` database from the migrations, then regenerates the client. It asks for confirmation first. |
+| `pnpm db:studio` | Opens Prisma Studio for the `DATABASE_URL` database. |
 
-Planned commands (not available yet): `pnpm db:up`, `pnpm db:migrate`, `pnpm db:reset`, `pnpm db:studio` (T003) and `pnpm e2e` (T004).
+Planned command (not available yet): `pnpm e2e` (T004).
+
+### Database
+
+The server needs PostgreSQL. Copy `.env.example` to `.env` and set two connection strings to two different databases: `DATABASE_URL` for development and `TEST_DATABASE_URL` for tests. The server, the Prisma CLI, and the tests read `.env` from the repository root; variables already set in the environment take precedence. `GET /healthz` runs `SELECT 1` and returns 200 `{"ok":true}` when the database answers and 503 `{"ok":false}` when it does not.
+
+- **Docker:** run `pnpm db:up`. The containers accept the `postgres` user without a password on 127.0.0.1 only; the matching URLs are in the comments at the top of `docker-compose.yml`.
+- **Local PostgreSQL (no Docker):** install PostgreSQL (verified with PostgreSQL 18 on Windows), create a development database and a test database (for example `livecolab` and `livecolab_test`), and put their connection strings in `.env`. Then run `pnpm db:migrate`.
+
+The Prisma Client is generated into `apps/server/src/generated` on `pnpm install` and after `db:migrate` and `db:reset`. It is not committed.
 
 Environment variables are listed in `.env.example`.

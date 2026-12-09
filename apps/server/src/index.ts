@@ -4,14 +4,24 @@ import { fileURLToPath } from "node:url";
 import { APP_NAME } from "@livecolab/shared";
 import { buildApp } from "./app.js";
 import { loadConfig } from "./config.js";
+import { createDb } from "./db.js";
+
+// Local runs read the repository-root .env (from both src/ and dist/). Render sets real
+// environment variables, and variables already set always win over the file.
+const envFile = fileURLToPath(new URL("../../../.env", import.meta.url));
+if (existsSync(envFile)) {
+  process.loadEnvFile(envFile);
+}
 
 const config = loadConfig();
+const db = createDb(config.databaseUrl);
 
 // Resolves to apps/web/dist from both src/ (tsx) and dist/ (built bundle).
 const webDistDir = fileURLToPath(new URL("../../web/dist/", import.meta.url));
 const hasWebBuild = existsSync(join(webDistDir, "index.html"));
 
 const app = await buildApp({
+  db,
   logger: { level: "info", base: { service: APP_NAME, env: config.nodeEnv } },
   webDistDir: hasWebBuild ? webDistDir : undefined,
 });
@@ -23,7 +33,10 @@ if (!hasWebBuild) {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     app.log.info({ signal }, "shutting down");
-    void app.close().then(() => process.exit(0));
+    void app
+      .close()
+      .then(() => db.$disconnect())
+      .then(() => process.exit(0));
   });
 }
 

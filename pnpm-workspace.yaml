@@ -4,3 +4,6 @@ packages:
 allowBuilds:
   # esbuild's install script checks that its platform binary is in place.
   esbuild: true
+  # Prisma's install scripts prepare the engines used by the CLI and migrations.
+  "@prisma/engines": true
+  prisma: true

@@ -2,8 +2,11 @@ import { randomUUID } from "node:crypto";
 import { sep } from "node:path";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { pingDb, type Db } from "./db.js";
 
 export interface AppOptions {
+  /** Database client. The caller owns it and disconnects it after the app closes. */
+  db: Db;
   logger?: FastifyServerOptions["logger"];
   /** Directory with the built web app. When omitted, only server routes are served. */
   webDistDir?: string;
@@ -21,7 +24,7 @@ function looksLikeFile(path: string): boolean {
   return /\.[^/]+$/.test(path);
 }
 
-export async function buildApp(options: AppOptions = {}): Promise<FastifyInstance> {
+export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: options.logger ?? false,
     genReqId: () => randomUUID(),
@@ -31,7 +34,16 @@ export async function buildApp(options: AppOptions = {}): Promise<FastifyInstanc
     reply.header("x-request-id", request.id);
   });
 
-  app.get("/healthz", async () => ({ ok: true }));
+  // Ready only when the database answers SELECT 1, so Render routes traffic to healthy instances.
+  app.get("/healthz", async (request, reply) => {
+    try {
+      await pingDb(options.db);
+      return { ok: true };
+    } catch (err) {
+      request.log.warn({ err }, "health check: database unreachable");
+      return reply.code(503).send({ ok: false });
+    }
+  });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

@@ -1,0 +1,39 @@
+# Local PostgreSQL 16 for development and tests. Start with `pnpm db:up`.
+# Both servers listen on 127.0.0.1 only and accept the `postgres` user without a password,
+# so no credentials live in this file. Matching .env values:
+#   DATABASE_URL=postgresql://postgres@localhost:5432/livecolab
+#   TEST_DATABASE_URL=postgresql://postgres@localhost:5433/livecolab_test
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: livecolab
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d livecolab"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+  db-test:
+    image: postgres:16
+    environment:
+      POSTGRES_DB: livecolab_test
+      POSTGRES_HOST_AUTH_METHOD: trust
+    ports:
+      - "127.0.0.1:5433:5432"
+    # Test data is disposable, so keep it in memory.
+    tmpfs:
+      - /var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U postgres -d livecolab_test"]
+      interval: 2s
+      timeout: 5s
+      retries: 15
+
+volumes:
+  db-data:

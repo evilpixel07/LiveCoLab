@@ -1,18 +1,37 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
+import { createDb } from "./db.js";
 
-const app = await buildApp();
+// The test setup points DATABASE_URL at TEST_DATABASE_URL.
+const db = createDb(process.env.DATABASE_URL ?? "");
+const app = await buildApp({ db });
+
+// Nothing listens on port 1, so every connection attempt is refused.
+const unreachableDb = createDb("postgresql://unreachable@127.0.0.1:1/unreachable");
+const unreachableApp = await buildApp({ db: unreachableDb });
 
 afterAll(async () => {
-  await app.close();
+  await Promise.all([app.close(), unreachableApp.close()]);
+  await Promise.all([db.$disconnect(), unreachableDb.$disconnect()]);
 });
 
 describe("GET /healthz", () => {
-  it("returns 200 with ok: true and a request ID", async () => {
+  it("returns 200 with ok: true and a request ID when the database answers", async () => {
     const response = await app.inject({ method: "GET", url: "/healthz" });
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({ ok: true });
     expect(response.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
+
+  it(
+    "returns 503 with ok: false when the database is unreachable",
+    { timeout: 15_000 },
+    async () => {
+      const response = await unreachableApp.inject({ method: "GET", url: "/healthz" });
+
+      expect(response.statusCode).toBe(503);
+      expect(response.json()).toEqual({ ok: false });
+    },
+  );
 });

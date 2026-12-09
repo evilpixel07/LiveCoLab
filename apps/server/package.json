@@ -7,16 +7,25 @@
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "node build.js",
-    "start": "node --enable-source-maps dist/index.js"
+    "start": "node --enable-source-maps dist/index.js",
+    "postinstall": "prisma generate",
+    "db:migrate": "prisma migrate dev && prisma generate",
+    "db:reset": "prisma migrate reset && prisma generate",
+    "db:studio": "prisma studio"
   },
   "dependencies": {
     "@fastify/static": "11.0.0",
     "@livecolab/shared": "workspace:*",
+    "@prisma/adapter-pg": "7.10.1",
+    "@prisma/client": "7.10.1",
     "fastify": "5.12.8",
+    "pg": "8.23.1",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "8.23.1",
     "esbuild": "0.28.2",
+    "prisma": "7.10.1",
     "tsx": "4.23.15"
   }
 }
