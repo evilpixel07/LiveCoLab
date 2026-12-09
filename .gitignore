@@ -1,0 +1,45 @@
+node_modules/
+dist/
+coverage/
+*.tsbuildinfo
+
+# Markdown (keep only the root README)
+*.[mM][dD]
+!/README.md
+
+# Playwright
+playwright-report/
+test-results/
+
+# Local caches and tooling output
+.cache/
+.turbo/
+.vite/
+.vitest-cache/
+.parcel-cache/
+.nyc_output/
+.vercel/
+.netlify/
+.eslintcache
+*.log
+
+# Environment files (keep .env.example)
+.env
+.env.*
+!.env.example
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.vscode/*
+!.vscode/extensions.json
+.idea/
+*.swp
+*.swo
+*~
+
+# Private keys and certificates
+*.pem
+*.key
+*.p12
+*.pfx

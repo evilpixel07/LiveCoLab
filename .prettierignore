@@ -1,0 +1,10 @@
+# Planning and design documents are maintained by hand.
+# LiveCoLab.md, DESIGN.md, and LANDING_DESIGN.md are read-only and must never be reformatted.
+planning/
+*.md
+
+pnpm-lock.yaml
+node_modules/
+dist/
+coverage/
+playwright-report/
