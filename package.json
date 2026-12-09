@@ -23,6 +23,7 @@
     "db:studio": "node scripts/pnpm.js --filter @livecolab/server run db:studio"
   },
   "devDependencies": {
+    "@axe-core/playwright": "4.14.1",
     "@eslint/js": "10.0.1",
     "@playwright/test": "1.65.2",
     "@types/node": "24.x",

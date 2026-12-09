@@ -1,0 +1,255 @@
+/* App shell: header, left rail, center canvas, right inspector. */
+
+.shell {
+  display: flex;
+  flex-direction: column;
+  min-height: 100vh;
+}
+
+.shell-header {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--header-height);
+  padding: var(--space-2) var(--space-4);
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.shell-context {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.shell-title-row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+
+.shell-workspace,
+.shell-title {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-header-end {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.shell-slot:empty {
+  display: none;
+}
+
+.shell-body {
+  display: grid;
+  flex: 1;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr) var(--inspector-width);
+}
+
+@media (max-width: 1023px) {
+  .shell-body {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+.rail {
+  padding: var(--space-3);
+  border-right: 1px solid var(--color-border);
+  background: var(--color-canvas);
+}
+
+.rail ul {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.rail-link {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border-radius: var(--radius-control);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.rail-link:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.rail-link[aria-current="page"] {
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.rail-link[aria-current="page"] .icon {
+  color: var(--color-primary);
+}
+
+.shell-canvas {
+  min-width: 0;
+  padding: var(--space-4);
+}
+
+.shell-canvas-surface {
+  min-height: 320px;
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.inspector-launchers {
+  display: flex;
+  gap: var(--space-2);
+  margin-bottom: var(--space-3);
+  overflow-x: auto;
+}
+
+.shell-inspector {
+  border-left: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.inspector-tabs {
+  display: flex;
+  gap: var(--space-1);
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.inspector-tab {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.inspector-tab:hover {
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+}
+
+.inspector-tab[aria-selected="true"] {
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+}
+
+.inspector-panel {
+  padding: var(--space-4);
+}
+
+/* Drawer and bottom sheet (native modal dialog). */
+
+.sheet {
+  max-width: none;
+  max-height: none;
+  padding: 0;
+  border: 0;
+  background: var(--color-surface);
+  color: var(--color-text);
+  box-shadow: var(--shadow-dialog);
+}
+
+.sheet::backdrop {
+  background: var(--color-backdrop);
+}
+
+.sheet-left {
+  inset: 0 auto 0 0;
+  width: min(320px, 85vw);
+  height: 100%;
+  margin: 0;
+  border-radius: 0 var(--radius-card) var(--radius-card) 0;
+}
+
+.sheet-bottom {
+  inset: auto 0 0 0;
+  width: 100%;
+  max-height: 80vh;
+  margin: 0;
+  border-radius: var(--radius-card) var(--radius-card) 0 0;
+}
+
+.sheet-left[open] {
+  animation: sheet-in-left var(--duration-fast) ease-out;
+}
+
+.sheet-bottom[open] {
+  animation: sheet-in-bottom var(--duration-fast) ease-out;
+}
+
+@keyframes sheet-in-left {
+  from {
+    transform: translateX(-100%);
+  }
+}
+
+@keyframes sheet-in-bottom {
+  from {
+    transform: translateY(100%);
+  }
+}
+
+.sheet-content {
+  padding: var(--space-4);
+}
+
+.sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  margin-bottom: var(--space-3);
+}
+
+.sheet .rail {
+  padding: 0;
+  border: 0;
+  background: transparent;
+}
+
+.drawer-workspace {
+  margin-bottom: var(--space-3);
+}
+
+.sheet .inspector-tabs {
+  padding: 0 0 var(--space-2);
+}
+
+.sheet .inspector-panel {
+  padding: var(--space-4) 0 0;
+}
+
+/* Pages outside the workspace shell. */
+
+.placeholder-page {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-4);
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4);
+}

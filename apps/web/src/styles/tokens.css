@@ -1,0 +1,78 @@
+/*
+ * Design tokens from the app design brief. This is the only file allowed to contain
+ * literal colors; everything else refers to these variables.
+ */
+:root {
+  /* Colors */
+  --color-canvas: #f7f8fc;
+  --color-surface: #ffffff;
+  --color-surface-subtle: #f1f3f9;
+  --color-surface-selected: #eceaff;
+  --color-border: #dfe3ed;
+  --color-control-border: #7c8497;
+  --color-text: #20243a;
+  --color-text-muted: #555d74;
+  --color-primary: #4f46c8;
+  --color-primary-hover: #423aad;
+  --color-on-primary: #ffffff;
+  --color-success: #166534;
+  --color-success-bg: #ecfdf3;
+  --color-warning: #854d0e;
+  --color-warning-bg: #fff6da;
+  --color-danger: #a61b39;
+  --color-danger-bg: #fff1f4;
+
+  /* Typography: Inter, then the platform sans-serif */
+  --font-sans:
+    "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,
+    sans-serif;
+  --font-weight-regular: 400;
+  --font-weight-semibold: 600;
+  --text-page-title-size: 24px;
+  --text-page-title-line: 32px;
+  --text-panel-title-size: 16px;
+  --text-panel-title-line: 24px;
+  --text-body-size: 14px;
+  --text-body-line: 20px;
+  --text-meta-size: 12px;
+  --text-meta-line: 16px;
+
+  /* Spacing scale */
+  --space-1: 4px;
+  --space-2: 8px;
+  --space-3: 12px;
+  --space-4: 16px;
+  --space-6: 24px;
+  --space-8: 32px;
+
+  /* Radii */
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-pill: 999px;
+
+  /* Shadows: the workspace is flat; menus and dialogs float */
+  --shadow-menu: 0 4px 12px rgba(32, 36, 58, 0.12);
+  --shadow-dialog: 0 12px 32px rgba(32, 36, 58, 0.18);
+  --color-backdrop: rgba(32, 36, 58, 0.4);
+
+  /* Focus ring */
+  --focus-ring-width: 2px;
+  --focus-ring-offset: 2px;
+
+  /* Sizes */
+  --touch-target: 44px;
+  --control-height: 36px;
+  --header-height: 56px;
+  --rail-width: 224px;
+  --inspector-width: 320px;
+
+  /* Motion */
+  --duration-fast: 150ms;
+}
+
+/* Narrow screens and touch input use 44 px controls. */
+@media (max-width: 1023px), (pointer: coarse) {
+  :root {
+    --control-height: var(--touch-target);
+  }
+}

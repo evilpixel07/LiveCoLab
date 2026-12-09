@@ -1,0 +1,138 @@
+/* Interface states: loading, empty, no matching rows, status, failed, view-only, denied. */
+
+.state {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.state-icon {
+  display: inline-flex;
+  color: var(--color-text-muted);
+}
+
+.state-body {
+  color: var(--color-text-muted);
+}
+
+.state-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+}
+
+.state-danger {
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+  background: var(--color-danger-bg);
+}
+
+.state-danger .state-icon,
+.state-danger .panel-title {
+  color: var(--color-danger);
+}
+
+.state-danger .state-body {
+  color: var(--color-text);
+}
+
+.status-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.status-saving {
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+}
+
+.status-saved {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.status-reconnecting {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+}
+
+.status-view-only {
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+}
+
+.skeleton {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.skeleton-bar {
+  display: block;
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+  animation: skeleton-pulse 1.5s ease-in-out infinite;
+}
+
+.skeleton-header {
+  height: 32px;
+}
+
+.skeleton-row {
+  height: 24px;
+}
+
+.skeleton-title {
+  width: 40%;
+  height: 24px;
+}
+
+.skeleton-plot {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-3);
+  height: 200px;
+}
+
+.skeleton-plot .skeleton-bar {
+  flex: 1;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n + 1) {
+  height: 40%;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n + 2) {
+  height: 70%;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n + 3) {
+  height: 55%;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n + 4) {
+  height: 85%;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n + 5) {
+  height: 30%;
+}
+
+.skeleton-plot .skeleton-bar:nth-child(6n) {
+  height: 60%;
+}
+
+@keyframes skeleton-pulse {
+  50% {
+    opacity: 0.55;
+  }
+}

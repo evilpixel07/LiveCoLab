@@ -1,28 +1,38 @@
 import { APP_NAME } from "@livecolab/shared";
+import type { ReactNode } from "react";
 import { Link, Route, Routes, useParams } from "react-router";
+import { ViewOnlyBadge } from "./components/states";
+import { WorkspacePage } from "./workspace/WorkspacePage";
 
 // Placeholder pages for the planned routes. Later tasks replace each one.
-
-function Placeholder({ title, detail }: { title: string; detail?: string }) {
+function Placeholder({
+  title,
+  detail,
+  children,
+}: {
+  title: string;
+  detail?: string;
+  children?: ReactNode;
+}) {
   return (
-    <main>
+    <main className="placeholder-page">
       <p>
         <Link to="/">{APP_NAME}</Link>
       </p>
-      <h1>{title}</h1>
+      <h1 className="page-title">{title}</h1>
+      {children}
       {detail === undefined ? null : <p>{detail}</p>}
     </main>
   );
 }
 
-function WorkspacePage() {
-  const { workspaceId } = useParams();
-  return <Placeholder title="Workspace" detail={`Workspace ${workspaceId ?? ""}`} />;
-}
-
 function SharedChartPage() {
   const { token } = useParams();
-  return <Placeholder title="Shared chart" detail={`Link ${token ?? ""}`} />;
+  return (
+    <Placeholder title="Shared chart" detail={`Link ${token ?? ""}`}>
+      <ViewOnlyBadge />
+    </Placeholder>
+  );
 }
 
 function EmbedPage() {
