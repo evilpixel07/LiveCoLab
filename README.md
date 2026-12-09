@@ -40,3 +40,10 @@ The server needs PostgreSQL. Copy `.env.example` to `.env` and set two connectio
 The Prisma Client is generated into `apps/server/src/generated` on `pnpm install` and after `db:migrate` and `db:reset`. It is not committed.
 
 Environment variables are listed in `.env.example`.
+
+### Authentication and request security
+
+- `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/logout` manage sessions; `GET /api/auth/me` returns the signed-in user. The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV=production`. Sessions expire after 7 days without use or 30 days after sign-in, whichever comes first.
+- Every POST, PUT, PATCH, and DELETE needs an `x-csrf-token` header. A client calls `GET /api/auth/csrf` first (no sign-in needed); the response sets the CSRF secret cookie and returns `{ "token": "..." }` to send in the header. Requests without a valid token get 403.
+- Sign-in is limited to 5 failed attempts per minute per IP and email and 20 attempts per minute per IP; registration to 5 per hour per IP. Over-limit requests get 429.
+- Every response carries HSTS, `X-Content-Type-Options`, `Referrer-Policy`, and a Content Security Policy that allows only same-origin scripts, styles, fonts, and connections.

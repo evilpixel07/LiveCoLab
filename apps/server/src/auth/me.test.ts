@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
+import { NO_AUTH_RATE_LIMITS, cookieValue, injectWithCsrf } from "../test/http.js";
 import { SESSION_COOKIE, hashSessionToken } from "./session.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db });
+const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
 
 afterAll(async () => {
   await app.close();
@@ -14,15 +15,13 @@ afterAll(async () => {
 
 /** Registers a user through the API and returns the raw session token from the cookie. */
 async function registerAndGetToken(email: string): Promise<string> {
-  const response = await app.inject({
+  const response = await injectWithCsrf(app, {
     method: "POST",
     url: "/api/auth/register",
     payload: { email, displayName: "Me Tester", password: "a long enough password" },
   });
   expect(response.statusCode).toBe(201);
-  const token = response.cookies.find((c) => c.name === SESSION_COOKIE)?.value;
-  if (token === undefined) throw new Error("register did not set the session cookie");
-  return token;
+  return cookieValue(response, SESSION_COOKIE);
 }
 
 function me(token?: string) {

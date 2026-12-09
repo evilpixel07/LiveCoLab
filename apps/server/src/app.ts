@@ -1,18 +1,35 @@
 import { randomUUID } from "node:crypto";
 import { sep } from "node:path";
 import fastifyCookie from "@fastify/cookie";
+import fastifyCsrfProtection from "@fastify/csrf-protection";
+import fastifyHelmet from "@fastify/helmet";
+import fastifyRateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
-import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
-import { authRoutes } from "./auth/routes.js";
+import Fastify, {
+  type FastifyInstance,
+  type FastifyServerOptions,
+  type RouteOptions,
+} from "fastify";
+import { AUTH_RATE_LIMITS, authRoutes, type AuthRateLimits } from "./auth/routes.js";
+import type { Config } from "./config.js";
 import { pingDb, type Db } from "./db.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
   db: Db;
+  /** Production adds `Secure` cookies and `upgrade-insecure-requests`. Default: development. */
+  nodeEnv?: Config["nodeEnv"];
   logger?: FastifyServerOptions["logger"];
   /** Directory with the built web app. When omitted, only server routes are served. */
   webDistDir?: string;
+  /** Overrides the sign-in and registration limits. Default: `AUTH_RATE_LIMITS`. */
+  authRateLimits?: AuthRateLimits;
+  /** Called for every route as it is registered, so tests can walk the route registry. */
+  onRoute?: (route: RouteOptions) => void;
 }
+
+/** Methods that change state. Each needs a valid `x-csrf-token` header. */
+export const MUTATION_METHODS: ReadonlySet<string> = new Set(["POST", "PUT", "PATCH", "DELETE"]);
 
 /** Paths owned by the server. They never fall back to the web app's index.html. */
 const SERVER_PATHS = ["/api", "/socket.io", "/healthz"];
@@ -31,10 +48,60 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     logger: options.logger ?? false,
     genReqId: () => randomUUID(),
   });
+  const production = options.nodeEnv === "production";
+
+  if (options.onRoute !== undefined) {
+    app.addHook("onRoute", options.onRoute);
+  }
 
   app.addHook("onRequest", async (request, reply) => {
     reply.header("x-request-id", request.id);
   });
+
+  // HSTS, X-Content-Type-Options, Referrer-Policy, and a CSP that allows only same-origin
+  // scripts, styles, and fonts (Vite emits no inline scripts; Inter is self-hosted).
+  await app.register(fastifyHelmet, {
+    contentSecurityPolicy: {
+      useDefaults: false,
+      directives: {
+        defaultSrc: ["'self'"],
+        baseUri: ["'self'"],
+        scriptSrc: ["'self'"],
+        scriptSrcAttr: ["'none'"],
+        styleSrc: ["'self'"],
+        fontSrc: ["'self'"],
+        imgSrc: ["'self'", "data:"],
+        connectSrc: ["'self'"],
+        objectSrc: ["'none'"],
+        formAction: ["'self'"],
+        frameAncestors: ["'none'"],
+        // Local and test runs use plain http; upgrading their requests would break them.
+        upgradeInsecureRequests: production ? [] : null,
+      },
+    },
+  });
+
+  await app.register(fastifyCookie);
+  await app.register(fastifyCsrfProtection, {
+    // The secret lives in its own cookie; tokens are derived from it. `__Host-` (production
+    // only, it needs `Secure`) stops a sibling subdomain from planting a known secret.
+    cookieKey: production ? "__Host-livecolab_csrf" : "livecolab_csrf",
+    cookieOpts: { path: "/", httpOnly: true, sameSite: "strict", secure: production },
+    getToken: (request) => {
+      const token = request.headers["x-csrf-token"];
+      return typeof token === "string" ? token : undefined;
+    },
+  });
+  app.addHook("onRequest", (request, reply, done) => {
+    if (!MUTATION_METHODS.has(request.method)) {
+      done();
+      return;
+    }
+    app.csrfProtection(request, reply, done);
+  });
+
+  // No global limit; routes opt in through `config.rateLimit`.
+  await app.register(fastifyRateLimit, { global: false });
 
   // Ready only when the database answers SELECT 1, so Render routes traffic to healthy instances.
   app.get("/healthz", async (request, reply) => {
@@ -47,8 +114,14 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
   });
 
-  await app.register(fastifyCookie);
-  await app.register(authRoutes(options.db), { prefix: "/api/auth" });
+  await app.register(
+    authRoutes({
+      db: options.db,
+      secureCookies: production,
+      rateLimits: options.authRateLimits ?? AUTH_RATE_LIMITS,
+    }),
+    { prefix: "/api/auth" },
+  );
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

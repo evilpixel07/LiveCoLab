@@ -22,6 +22,7 @@ const hasWebBuild = existsSync(join(webDistDir, "index.html"));
 
 const app = await buildApp({
   db,
+  nodeEnv: config.nodeEnv,
   logger: { level: "info", base: { service: APP_NAME, env: config.nodeEnv } },
   webDistDir: hasWebBuild ? webDistDir : undefined,
 });

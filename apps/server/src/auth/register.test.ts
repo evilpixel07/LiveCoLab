@@ -3,11 +3,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
 import { DUPLICATE_EMAIL_MESSAGE } from "./routes.js";
+import { NO_AUTH_RATE_LIMITS, injectWithCsrf } from "../test/http.js";
 import { SESSION_COOKIE, hashSessionToken } from "./session.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db });
+const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
 
 afterAll(async () => {
   await app.close();
@@ -17,7 +18,11 @@ afterAll(async () => {
 const PASSWORD = "correct horse battery";
 
 function register(body: unknown) {
-  return app.inject({ method: "POST", url: "/api/auth/register", payload: body as object });
+  return injectWithCsrf(app, {
+    method: "POST",
+    url: "/api/auth/register",
+    payload: body as object,
+  });
 }
 
 describe("POST /api/auth/register", () => {
