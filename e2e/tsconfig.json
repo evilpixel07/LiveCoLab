@@ -1,0 +1,13 @@
+{
+  "extends": "../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": ".",
+    // Playwright transpiles the tests itself and resolves extensionless imports.
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "lib": ["ES2023", "DOM"],
+    "tsBuildInfoFile": "../node_modules/.cache/e2e.tsbuildinfo"
+  },
+  "include": ["**/*.ts"],
+  "exclude": ["test-results", "playwright-report"]
+}

@@ -20,12 +20,15 @@ Verified commands:
 | `pnpm typecheck` | TypeScript project build (`tsc -b`) without emitting files. |
 | `pnpm format` / `pnpm format:check` | Prettier write or check. |
 | `pnpm test` | Vitest tests in every package. Server tests run against `TEST_DATABASE_URL` only: the test setup applies all migrations to that database once, then empties its tables before each test file. |
+| `pnpm e2e` | Builds the app, then runs the Playwright tests in `e2e/` with Chromium. Playwright starts the built server on port 3100 against `TEST_DATABASE_URL` (it applies the migrations first) and stops it afterwards. Install the browser once with `pnpm exec playwright install chromium`. |
 | `pnpm db:up` | Starts PostgreSQL 16 from `docker-compose.yml` (development database on port 5432, test database on port 5433) when Docker is installed. Without Docker it prints how to use a local PostgreSQL server and exits 0, so `pnpm db:up && pnpm db:migrate` still works. |
 | `pnpm db:migrate` | Applies Prisma migrations to `DATABASE_URL` (`prisma migrate dev`) and regenerates the Prisma Client. |
 | `pnpm db:reset` | Drops and recreates the `DATABASE_URL` database from the migrations, then regenerates the client. It asks for confirmation first. |
 | `pnpm db:studio` | Opens Prisma Studio for the `DATABASE_URL` database. |
 
-Planned command (not available yet): `pnpm e2e` (T004).
+### Continuous integration
+
+GitHub Actions (`.github/workflows/ci.yml`) runs on every push and pull request. It installs with `pnpm install --frozen-lockfile`, then runs lint, format check, typecheck, the unit and integration tests against a PostgreSQL 16 service container, and the Playwright tests. The database credentials in the workflow belong to that throwaway container only.
 
 ### Database
 
