@@ -8,6 +8,9 @@
     "node": ">=24"
   },
   "scripts": {
+    "dev": "node scripts/pnpm.js --recursive --parallel run dev",
+    "build": "node scripts/pnpm.js --recursive run build",
+    "start": "node scripts/pnpm.js --filter @livecolab/server start",
     "lint": "eslint .",
     "typecheck": "tsc -b",
     "format": "prettier --write .",

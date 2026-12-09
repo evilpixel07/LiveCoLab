@@ -2,6 +2,21 @@
   "name": "@livecolab/server",
   "version": "0.0.0",
   "private": true,
-  "description": "Fastify, Socket.IO, and Prisma server (planned).",
-  "type": "module"
+  "description": "Fastify server: API, health check, and the built web app.",
+  "type": "module",
+  "scripts": {
+    "dev": "tsx watch src/index.ts",
+    "build": "node build.js",
+    "start": "node --enable-source-maps dist/index.js"
+  },
+  "dependencies": {
+    "@fastify/static": "11.0.0",
+    "@livecolab/shared": "workspace:*",
+    "fastify": "5.12.8",
+    "zod": "4.6.7"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.2",
+    "tsx": "4.23.15"
+  }
 }

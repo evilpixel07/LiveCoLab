@@ -1,3 +1,6 @@
 packages:
   - "apps/*"
   - "packages/*"
+allowBuilds:
+  # esbuild's install script checks that its platform binary is in place.
+  esbuild: true

@@ -1,0 +1,2 @@
+# Check out text files with LF so Prettier's default line ending matches on every OS.
+* text=auto eol=lf
