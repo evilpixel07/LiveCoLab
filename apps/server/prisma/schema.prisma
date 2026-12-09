@@ -1,4 +1,4 @@
-// Prisma schema for LiveCoLab. Models are added by later tasks (users and sessions first).
+// Prisma schema for LiveCoLab. Table and column names are snake_case (ARCHITECTURE.md section 8).
 // The connection string comes from prisma.config.ts.
 
 generator client {
@@ -11,4 +11,32 @@ generator client {
 
 datasource db {
   provider = "postgresql"
+}
+
+model User {
+  id           String    @id @default(uuid()) @db.Uuid
+  /// Stored lowercased; the API lowercases before every insert and lookup.
+  email        String    @unique
+  displayName  String    @map("display_name")
+  /// Argon2id hash in PHC string format. The plain password is never stored.
+  passwordHash String    @map("password_hash")
+  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  sessions     Session[]
+
+  @@map("users")
+}
+
+model Session {
+  id         String    @id @default(uuid()) @db.Uuid
+  userId     String    @map("user_id") @db.Uuid
+  user       User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  /// SHA-256 of the session token, hex encoded. The raw token exists only in the cookie.
+  tokenHash  String    @unique @map("token_hash")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  lastSeenAt DateTime  @default(now()) @map("last_seen_at") @db.Timestamptz(3)
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  revokedAt  DateTime? @map("revoked_at") @db.Timestamptz(3)
+
+  @@index([userId])
+  @@map("sessions")
 }

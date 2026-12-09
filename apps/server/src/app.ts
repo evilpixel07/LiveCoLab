@@ -1,7 +1,9 @@
 import { randomUUID } from "node:crypto";
 import { sep } from "node:path";
+import fastifyCookie from "@fastify/cookie";
 import fastifyStatic from "@fastify/static";
 import Fastify, { type FastifyInstance, type FastifyServerOptions } from "fastify";
+import { authRoutes } from "./auth/routes.js";
 import { pingDb, type Db } from "./db.js";
 
 export interface AppOptions {
@@ -44,6 +46,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       return reply.code(503).send({ ok: false });
     }
   });
+
+  await app.register(fastifyCookie);
+  await app.register(authRoutes(options.db), { prefix: "/api/auth" });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {
