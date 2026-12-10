@@ -3,8 +3,10 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { APP_NAME } from "@livecolab/shared";
 import { buildApp } from "./app.js";
+import { AUTH_RATE_LIMITS } from "./auth/routes.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
+import { serializeRequest } from "./logging.js";
 
 // Local runs read the repository-root .env (from both src/ and dist/). Render sets real
 // environment variables, and variables already set always win over the file.
@@ -23,8 +25,19 @@ const hasWebBuild = existsSync(join(webDistDir, "index.html"));
 const app = await buildApp({
   db,
   nodeEnv: config.nodeEnv,
-  logger: { level: "info", base: { service: APP_NAME, env: config.nodeEnv } },
+  logger: {
+    level: "info",
+    base: { service: APP_NAME, env: config.nodeEnv },
+    serializers: { req: serializeRequest },
+  },
   webDistDir: hasWebBuild ? webDistDir : undefined,
+  authRateLimits:
+    config.testRegisterLimitPerHour === undefined
+      ? undefined
+      : {
+          ...AUTH_RATE_LIMITS,
+          registerPerIp: { max: config.testRegisterLimitPerHour, timeWindowMs: 60 * 60 * 1000 },
+        },
 });
 
 if (!hasWebBuild) {

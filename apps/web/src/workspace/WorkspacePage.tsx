@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { generatePath, Link, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
+import { InvitesPanel } from "../invites/InvitesPanel";
 import { getJson } from "../lib/api";
 import { AppShell } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
@@ -142,9 +143,12 @@ export function WorkspacePage() {
     );
   } else if (section === "settings") {
     title = "Settings";
-    content = (
-      <EmptyState title="No settings yet">Workspace details and members appear here.</EmptyState>
-    );
+    content =
+      state.kind === "loaded" && state.workspace.role === "admin" ? (
+        <InvitesPanel workspaceId={state.workspace.id} />
+      ) : (
+        <EmptyState title="No settings yet">Workspace details and members appear here.</EmptyState>
+      );
   } else {
     title = "Page not found";
     content = (

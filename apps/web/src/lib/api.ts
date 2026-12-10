@@ -79,14 +79,33 @@ export async function getJson(path: string): Promise<ApiResponse> {
   return response;
 }
 
-async function postWithToken(path: string, body: object): Promise<ApiResponse> {
+async function sendWithToken(
+  method: "POST" | "DELETE",
+  path: string,
+  body?: object,
+): Promise<ApiResponse> {
   const token = await getCsrfToken();
   const response = await fetch(path, {
-    method: "POST",
-    headers: { "content-type": "application/json", "x-csrf-token": token },
-    body: JSON.stringify(body),
+    method,
+    headers:
+      body === undefined
+        ? { "x-csrf-token": token }
+        : { "content-type": "application/json", "x-csrf-token": token },
+    body: body === undefined ? undefined : JSON.stringify(body),
   });
   return { status: response.status, body: await readBody(response) };
+}
+
+/** Sends a mutation, retrying a CSRF rejection once with a fresh token (see `postJson`). */
+async function mutate(method: "POST" | "DELETE", path: string, body?: object) {
+  let response = await sendWithToken(method, path, body);
+  if (isCsrfRejection(response)) {
+    clearCsrfToken();
+    response = await sendWithToken(method, path, body);
+    if (isCsrfRejection(response)) clearCsrfToken();
+  }
+  clearTokenIfSessionEnded(response);
+  return response;
 }
 
 /**
@@ -97,12 +116,10 @@ async function postWithToken(path: string, body: object): Promise<ApiResponse> {
  * user's to fix. A second rejection is returned to the caller. Other failures are not retried.
  */
 export async function postJson(path: string, body: object = {}): Promise<ApiResponse> {
-  let response = await postWithToken(path, body);
-  if (isCsrfRejection(response)) {
-    clearCsrfToken();
-    response = await postWithToken(path, body);
-    if (isCsrfRejection(response)) clearCsrfToken();
-  }
-  clearTokenIfSessionEnded(response);
-  return response;
+  return mutate("POST", path, body);
+}
+
+/** DELETEs without a body, with the CSRF token. Rejects only when the server cannot be reached. */
+export async function deleteJson(path: string): Promise<ApiResponse> {
+  return mutate("DELETE", path);
 }

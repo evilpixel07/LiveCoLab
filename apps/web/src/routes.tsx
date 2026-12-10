@@ -4,6 +4,7 @@ import { Link, Route, Routes, useParams } from "react-router";
 import { RequireAuth } from "./auth/AuthContext";
 import { RegisterPage, SignInPage } from "./auth/AuthScreens";
 import { ViewOnlyBadge } from "./components/states";
+import { InvitePage } from "./invites/InvitePage";
 import { WorkspaceHome } from "./workspace/WorkspaceHome";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
@@ -65,6 +66,7 @@ export function AppRoutes() {
           </RequireAuth>
         }
       />
+      <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/s/:token" element={<SharedChartPage />} />
       <Route path="/embed/:token" element={<EmbedPage />} />
       <Route path="*" element={<Placeholder title="Page not found" />} />

@@ -1,8 +1,9 @@
 import { APP_NAME } from "@livecolab/shared";
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
-import { Link, Navigate } from "react-router";
+import { Link, Navigate, useSearchParams } from "react-router";
 import { AlertIcon } from "../components/icons";
+import { inviteReturnPath, withNext } from "../invites/api";
 import { WORKSPACES_PATH, useAuth } from "./AuthContext";
 import { startSession } from "./session";
 import { checkDisplayName, checkEmail, checkPassword } from "./validation";
@@ -44,6 +45,12 @@ function serverFieldErrors<K extends string>(
   return { errors, form };
 }
 
+/** The invite page to return to after signing in or registering, from `?next=`. */
+function useInviteReturnPath(): string | null {
+  const [searchParams] = useSearchParams();
+  return inviteReturnPath(searchParams.get("next"));
+}
+
 function serverMessage(body: unknown): string | undefined {
   if (typeof body !== "object" || body === null || !("message" in body)) return undefined;
   return typeof body.message === "string" ? body.message : undefined;
@@ -77,9 +84,11 @@ function AuthForm<K extends string>({
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
   const inputs = useRef(new Map<K, HTMLInputElement>());
+  const returnTo = useInviteReturnPath();
 
   if (user) {
-    return <Navigate to={WORKSPACES_PATH} replace />;
+    // Invite links come back to the invite; everything else lands on the workspaces.
+    return <Navigate to={returnTo ?? WORKSPACES_PATH} replace />;
   }
 
   function showErrors(next: Errors<K>) {
@@ -152,6 +161,9 @@ function AuthForm<K extends string>({
         <h1 id="auth-title" className="page-title">
           {title}
         </h1>
+        {returnTo === null ? null : (
+          <p className="auth-switch">Sign in or create an account to accept your invite.</p>
+        )}
         <form className="auth-form" noValidate onSubmit={submit}>
           {formError === null ? null : (
             <div className="form-error" role="alert">
@@ -257,6 +269,7 @@ const registerFields = [
 ] as const satisfies readonly FieldSpec<string>[];
 
 export function SignInPage() {
+  const next = useInviteReturnPath();
   return (
     <AuthForm
       title="Sign in"
@@ -266,7 +279,7 @@ export function SignInPage() {
       endpoint="/api/auth/login"
       footer={
         <>
-          New to {APP_NAME}? <Link to="/register">Create an account</Link>
+          New to {APP_NAME}? <Link to={withNext("/register", next)}>Create an account</Link>
         </>
       }
     />
@@ -274,6 +287,7 @@ export function SignInPage() {
 }
 
 export function RegisterPage() {
+  const next = useInviteReturnPath();
   return (
     <AuthForm
       title="Create your account"
@@ -283,7 +297,7 @@ export function RegisterPage() {
       endpoint="/api/auth/register"
       footer={
         <>
-          Already have an account? <Link to="/signin">Sign in</Link>
+          Already have an account? <Link to={withNext("/signin", next)}>Sign in</Link>
         </>
       }
     />

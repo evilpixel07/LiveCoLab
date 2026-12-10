@@ -40,17 +40,19 @@ const validBodies: Record<string, object> = {
   "POST /api/workspaces": { name: "Created without a token" },
   "POST /api/workspaces/": { name: "Created without a token" },
   "PATCH /api/workspaces/:id": { name: "Renamed without a token" },
+  "POST /api/workspaces/:id/invites": { role: "editor" },
 };
 
 /** Everything a mutation could change. Grows with the schema. */
 async function snapshot() {
-  const [users, sessions, workspaces, memberships] = await Promise.all([
+  const [users, sessions, workspaces, memberships, invites] = await Promise.all([
     db.user.findMany({ orderBy: { id: "asc" } }),
     db.session.findMany({ orderBy: { id: "asc" } }),
     db.workspace.findMany({ orderBy: { id: "asc" } }),
     db.membership.findMany({ orderBy: { id: "asc" } }),
+    db.invite.findMany({ orderBy: { id: "asc" } }),
   ]);
-  return { users, sessions, workspaces, memberships };
+  return { users, sessions, workspaces, memberships, invites };
 }
 
 describe("GET /api/auth/csrf", () => {
@@ -76,6 +78,9 @@ describe("CSRF protection on state-changing routes", () => {
         "POST /api/auth/logout",
         "POST /api/workspaces",
         "PATCH /api/workspaces/:id",
+        "POST /api/workspaces/:id/invites",
+        "DELETE /api/invites/:inviteId",
+        "POST /api/invites/:token/accept",
       ]),
     );
   });

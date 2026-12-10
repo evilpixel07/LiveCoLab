@@ -10,9 +10,15 @@ import Fastify, {
   type FastifyServerOptions,
   type RouteOptions,
 } from "fastify";
-import { AUTH_RATE_LIMITS, authRoutes, type AuthRateLimits } from "./auth/routes.js";
+import {
+  AUTH_RATE_LIMITS,
+  authRoutes,
+  type AuthRateLimits,
+  type RateLimit,
+} from "./auth/routes.js";
 import type { Config } from "./config.js";
 import { pingDb, type Db } from "./db.js";
+import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
 
 export interface AppOptions {
@@ -25,6 +31,8 @@ export interface AppOptions {
   webDistDir?: string;
   /** Overrides the sign-in and registration limits. Default: `AUTH_RATE_LIMITS`. */
   authRateLimits?: AuthRateLimits;
+  /** Overrides the per-IP limit on invite lookups and accepts. Default: `INVITE_RATE_LIMIT`. */
+  inviteRateLimit?: RateLimit;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -124,6 +132,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: "/api/auth" },
   );
   await app.register(workspaceRoutes({ db: options.db }), { prefix: "/api/workspaces" });
+  await app.register(
+    inviteRoutes({ db: options.db, rateLimit: options.inviteRateLimit ?? INVITE_RATE_LIMIT }),
+    { prefix: "/api" },
+  );
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

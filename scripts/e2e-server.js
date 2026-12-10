@@ -40,6 +40,8 @@ const env = {
   ...process.env,
   DATABASE_URL: testDatabaseUrl,
   NODE_ENV: "test",
+  // The suite registers more accounts than the 5-per-hour production limit allows.
+  TEST_REGISTER_LIMIT_PER_HOUR: "20",
   HOST: "127.0.0.1",
   PORT: port,
 };
