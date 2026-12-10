@@ -2,11 +2,11 @@ import { EMAIL_FIXTURES } from "@livecolab/shared/fixtures";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
-import { NO_AUTH_RATE_LIMITS, getCsrf, injectWithCsrf } from "../test/http.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, getCsrf, injectWithCsrf } from "../test/http.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 
 afterAll(async () => {
   await app.close();

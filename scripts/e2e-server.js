@@ -44,6 +44,8 @@ const env = {
   TEST_REGISTER_LIMIT_PER_HOUR: "20",
   HOST: "127.0.0.1",
   PORT: port,
+  // Invite links must open on this test server, which Playwright reaches at this origin.
+  APP_ORIGIN: `http://127.0.0.1:${port}`,
 };
 
 const migrate = spawnSync(process.execPath, [prismaCli, "migrate", "deploy"], {

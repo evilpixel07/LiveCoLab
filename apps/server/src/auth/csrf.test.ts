@@ -3,7 +3,13 @@ import type { InjectOptions, RouteOptions } from "fastify";
 import { afterAll, describe, expect, it } from "vitest";
 import { MUTATION_METHODS, buildApp } from "../app.js";
 import { createDb } from "../db.js";
-import { NO_AUTH_RATE_LIMITS, cookieValue, getCsrf, injectWithCsrf } from "../test/http.js";
+import {
+  NO_AUTH_RATE_LIMITS,
+  TEST_APP_ORIGIN,
+  cookieValue,
+  getCsrf,
+  injectWithCsrf,
+} from "../test/http.js";
 import { SESSION_COOKIE } from "./session.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
@@ -12,6 +18,7 @@ const db = createDb(process.env.DATABASE_URL ?? "");
 // Every route the app registers, collected from Fastify's route registry.
 const routes: { method: string; url: string }[] = [];
 const app = await buildApp({
+  appOrigin: TEST_APP_ORIGIN,
   db,
   authRateLimits: NO_AUTH_RATE_LIMITS,
   onRoute: (route: RouteOptions) => {

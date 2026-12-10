@@ -64,6 +64,16 @@ describe("AppRoutes", () => {
     expect(register).toContain("new-password");
   });
 
+  it("keeps a sign-in return path only when it is an invite page on this site", () => {
+    const kept = renderAt("/signin?next=%2Finvite%2Fabc_DEF-123", null);
+    expect(kept).toContain('href="/register?next=%2Finvite%2Fabc_DEF-123"');
+    for (const next of ["https://evil.example/invite/abc", "//evil.example/invite/abc", "/w/x"]) {
+      const html = renderAt(`/signin?next=${encodeURIComponent(next)}`, null);
+      expect(html, next).toContain('href="/register"');
+      expect(html, next).not.toContain("next=");
+    }
+  });
+
   it("marks shared charts as view only", () => {
     expect(renderAt("/s/abc", signedIn)).toContain("View only");
   });

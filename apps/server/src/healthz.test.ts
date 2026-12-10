@@ -1,14 +1,15 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import { createDb } from "./db.js";
+import { TEST_APP_ORIGIN } from "./test/http.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db });
 
 // Nothing listens on port 1, so every connection attempt is refused.
 const unreachableDb = createDb("postgresql://unreachable@127.0.0.1:1/unreachable");
-const unreachableApp = await buildApp({ db: unreachableDb });
+const unreachableApp = await buildApp({ appOrigin: TEST_APP_ORIGIN, db: unreachableDb });
 
 afterAll(async () => {
   await Promise.all([app.close(), unreachableApp.close()]);

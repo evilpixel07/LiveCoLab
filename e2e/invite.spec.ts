@@ -8,6 +8,7 @@ test.describe("invite links at 1440 px", () => {
 
   test("an admin invites an editor who registers through the link and joins", async ({
     browser,
+    baseURL,
   }) => {
     const admin = await browser.newContext({
       storageState: SIGNED_IN_STATE,
@@ -29,6 +30,8 @@ test.describe("invite links at 1440 px", () => {
       const linkField = adminPage.getByRole("textbox", { name: "Invite link" });
       await expect(linkField).toHaveValue(/\/invite\/[A-Za-z0-9_-]{43}$/);
       const link = await linkField.inputValue();
+      // The server builds the link from APP_ORIGIN, which the e2e server sets to this origin.
+      expect(link.startsWith(`${baseURL}/invite/`)).toBe(true);
       await adminPage.getByRole("button", { name: "Copy link" }).click();
       await expect(adminPage.getByText("Link copied.")).toBeVisible();
       expect(await adminPage.evaluate(() => navigator.clipboard.readText())).toBe(link);
@@ -97,4 +100,19 @@ test.describe("invite links at 1440 px", () => {
       await Promise.all([admin.close(), guest.close()]);
     }
   });
+});
+
+test("ignores a sign-in return path that is off-site or not an invite page", async ({
+  browser,
+}) => {
+  const context = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  try {
+    const page = await context.newPage();
+    for (const next of ["https://evil.example/invite/abc", "//evil.example/invite/abc", "/w/x"]) {
+      await page.goto(`/signin?next=${encodeURIComponent(next)}`);
+      await expect(page).toHaveURL(sharedWorkspacePath());
+    }
+  } finally {
+    await context.close();
+  }
 });

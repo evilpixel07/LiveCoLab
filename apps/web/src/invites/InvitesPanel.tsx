@@ -5,7 +5,7 @@ import { useAuth } from "../auth/AuthContext";
 import { AlertIcon } from "../components/icons";
 import { FailedState, LoadingSkeleton } from "../components/states";
 import { deleteJson, getJson, postJson } from "../lib/api";
-import { ROLE_LABELS, inviteLink, parseCreatedInvite, parseInvites } from "./api";
+import { ROLE_LABELS, parseCreatedInvite, parseInvites } from "./api";
 import type { InviteSummary } from "./api";
 
 const GENERIC_ERROR = "Something went wrong. Try again.";
@@ -73,7 +73,7 @@ export function InvitesPanel({ workspaceId }: { workspaceId: string }) {
       const { status, body } = await postJson(invitesUrl, { role });
       const created = status === 201 ? parseCreatedInvite(body) : null;
       if (created !== null) {
-        setLink(inviteLink(created.token));
+        setLink(created.link);
         reload();
       } else if (status === 401) {
         setUser(null);

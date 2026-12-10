@@ -16,11 +16,16 @@ import { Prisma } from "../generated/prisma/client.js";
 /** Invite page lookups and accepts per client IP (PROPOSAL, ARCHITECTURE.md section 7). */
 export const INVITE_RATE_LIMIT: RateLimit = { max: 60, timeWindowMs: 60 * 1000 };
 
-/** The admin's list shows the most recent invites only (PROPOSAL, PRD decisions). */
-const INVITE_LIST_LIMIT = 100;
+/**
+ * The admin's list shows every active invite plus the newest used, revoked, and expired ones, up
+ * to this many (PRD decisions), so an active invite can always be revoked.
+ */
+export const INACTIVE_INVITE_LIST_LIMIT = 100;
 
 export interface InviteRoutesOptions {
   db: Db;
+  /** The app's public origin. Invite links start with it; the request's Host is never used. */
+  appOrigin: string;
   /** Applies to `GET /api/invites/:token` and `POST /api/invites/:token/accept`, each. */
   rateLimit: RateLimit;
 }
@@ -83,8 +88,13 @@ type AcceptResult =
       role: WorkspaceRole;
     };
 
-export function inviteRoutes({ db, rateLimit }: InviteRoutesOptions) {
+export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) {
   const rateLimitConfig = { rateLimit: { max: rateLimit.max, timeWindow: rateLimit.timeWindowMs } };
+
+  /** The link an admin copies for an invite token. */
+  function inviteLink(token: string): string {
+    return `${appOrigin}/invite/${token}`;
+  }
 
   async function signedIn(request: FastifyRequest, reply: FastifyReply) {
     const session = await requestSession(db, request);
@@ -158,8 +168,8 @@ export function inviteRoutes({ db, rateLimit }: InviteRoutesOptions) {
   }
 
   return async function invitePlugin(app: FastifyInstance): Promise<void> {
-    // Admins create an invite with a role. The raw token is in this response only; the database
-    // keeps its hash.
+    // Admins create an invite with a role. The raw token and the link built from APP_ORIGIN are
+    // in this response only; the database keeps the token's hash.
     app.post("/workspaces/:id/invites", async (request, reply) => {
       const session = await signedIn(request, reply);
       if (session === null) return reply;
@@ -183,23 +193,37 @@ export function inviteRoutes({ db, rateLimit }: InviteRoutesOptions) {
         },
         select: summarySelect,
       });
-      return reply.code(201).send({ invite: summary(invite, now), token });
+      return reply.code(201).send({ invite: summary(invite, now), token, link: inviteLink(token) });
     });
 
-    // Admins list the workspace's invites, newest first. Tokens are never listed.
+    // Admins list the workspace's invites, newest first: all active ones and the newest inactive
+    // ones. Tokens are never listed.
     app.get("/workspaces/:id/invites", async (request, reply) => {
       const session = await signedIn(request, reply);
       if (session === null) return reply;
       const params = workspaceParamsSchema.safeParse(request.params);
       if (!params.success) return reply.code(404).send(NOT_FOUND);
       if ((await requireAdmin(params.data.id, session.user.id, reply)) === null) return reply;
-      const invites = await db.invite.findMany({
-        where: { workspaceId: params.data.id },
-        orderBy: [{ createdAt: "desc" }, { id: "desc" }],
-        take: INVITE_LIST_LIMIT,
-        select: summarySelect,
-      });
       const now = new Date();
+      const activeWhere = { usedAt: null, revokedAt: null, expiresAt: { gt: now } };
+      const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
+      const [active, inactive] = await Promise.all([
+        db.invite.findMany({
+          where: { workspaceId: params.data.id, ...activeWhere },
+          orderBy: [...orderBy],
+          select: summarySelect,
+        }),
+        db.invite.findMany({
+          where: { workspaceId: params.data.id, NOT: activeWhere },
+          orderBy: [...orderBy],
+          take: INACTIVE_INVITE_LIST_LIMIT,
+          select: summarySelect,
+        }),
+      ]);
+      const invites = [...active, ...inactive].sort(
+        (a, b) =>
+          b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+      );
       return { invites: invites.map((invite) => summary(invite, now)) };
     });
 

@@ -1,14 +1,14 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
-import { injectWithCsrf } from "../test/http.js";
+import { TEST_APP_ORIGIN, injectWithCsrf } from "../test/http.js";
 import { AUTH_RATE_LIMITS } from "./routes.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
 // The default PROPOSAL limits: 5 failed sign-ins per minute per IP and email, 20 sign-ins per
 // minute per IP, 5 registrations per hour per IP.
-const app = await buildApp({ db });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db });
 
 afterAll(async () => {
   await app.close();

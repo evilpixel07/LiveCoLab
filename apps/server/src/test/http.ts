@@ -1,6 +1,9 @@
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from "fastify";
 import type { AuthRateLimits } from "../auth/routes.js";
 
+/** The public origin server tests configure (`AppOptions.appOrigin`); never a real host. */
+export const TEST_APP_ORIGIN = "https://livecolab.test";
+
 /** Limits high enough that tests about other behavior never reach them. */
 export const NO_AUTH_RATE_LIMITS: AuthRateLimits = {
   loginFailuresPerIpAndEmail: { max: 1_000_000, timeWindowMs: 60_000 },

@@ -1,14 +1,15 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
-import { NO_AUTH_RATE_LIMITS, cookieValue, injectWithCsrf } from "../test/http.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } from "../test/http.js";
 import { INVALID_CREDENTIALS } from "./routes.js";
 import { SESSION_ABSOLUTE_TTL_MS, SESSION_COOKIE, hashSessionToken } from "./session.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 const productionApp = await buildApp({
+  appOrigin: TEST_APP_ORIGIN,
   db,
   nodeEnv: "production",
   authRateLimits: NO_AUTH_RATE_LIMITS,

@@ -3,13 +3,14 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
 import { createDb } from "../db.js";
-import { NO_AUTH_RATE_LIMITS, cookieValue, injectWithCsrf } from "../test/http.js";
-import { hashInviteToken } from "./routes.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } from "../test/http.js";
+import { INACTIVE_INVITE_LIST_LIMIT, hashInviteToken } from "./routes.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
 const NO_INVITE_LIMIT = { max: 1_000_000, timeWindowMs: 60_000 };
 const app = await buildApp({
+  appOrigin: TEST_APP_ORIGIN,
   db,
   authRateLimits: NO_AUTH_RATE_LIMITS,
   inviteRateLimit: NO_INVITE_LIMIT,
@@ -108,7 +109,9 @@ describe("POST /api/workspaces/:id/invites", () => {
         expiresAt: expect.any(String),
       },
       token: expect.stringMatching(/^[A-Za-z0-9_-]{43}$/),
+      link: expect.any(String),
     });
+    expect(response.json<{ link: string }>().link).toBe(`${TEST_APP_ORIGIN}/invite/${body.token}`);
     const stored = await db.invite.findUniqueOrThrow({ where: { id: body.invite.id } });
     expect(stored.tokenHash).toBe(hashInviteToken(body.token));
     expect(stored.tokenHash).not.toContain(body.token);
@@ -162,6 +165,44 @@ describe("POST /api/workspaces/:id/invites", () => {
     expect(create.statusCode).toBe(404);
     expect((await get(outsider, `/api/workspaces/${workspaceId}/invites`)).statusCode).toBe(404);
     expect(await db.invite.count({ where: { workspaceId } })).toBe(0);
+  });
+
+  it("builds the link from the configured origin, never the request's host", async () => {
+    const admin = await register(app, "admin");
+    const workspaceId = await createWorkspace(admin, "Links");
+    const response = await injectWithCsrf(app, {
+      method: "POST",
+      url: `/api/workspaces/${workspaceId}/invites`,
+      payload: { role: "viewer" },
+      headers: {
+        host: "evil.example",
+        origin: "https://evil.example",
+        "x-forwarded-host": "evil.example",
+        "x-forwarded-proto": "http",
+      },
+      cookies: { [SESSION_COOKIE]: admin.session },
+    });
+    expect(response.statusCode).toBe(201);
+    const body = response.json<{ token: string; link: string }>();
+    expect(body.link).toBe(`${TEST_APP_ORIGIN}/invite/${body.token}`);
+    expect(response.body).not.toContain("evil.example");
+  });
+
+  it("lets an admin invite admins, but only in a workspace they administer", async () => {
+    const admin = await register(app, "admin");
+    const otherAdmin = await register(app, "other-admin");
+    const workspaceId = await createWorkspace(admin, "Admins");
+    await createWorkspace(otherAdmin, "Other admins");
+    const invite = await createInvite(admin, workspaceId, "admin");
+    const stored = await db.invite.findUniqueOrThrow({ where: { id: invite.id } });
+    expect(stored.role).toBe("admin");
+    // Being an admin elsewhere grants nothing here.
+    const create = await send(otherAdmin, "POST", `/api/workspaces/${workspaceId}/invites`, {
+      role: "admin",
+    });
+    expect(create.statusCode).toBe(404);
+    expect((await get(otherAdmin, `/api/workspaces/${workspaceId}/invites`)).statusCode).toBe(404);
+    expect(await db.invite.count({ where: { workspaceId } })).toBe(1);
   });
 
   it("rejects an unknown role or unexpected fields", async () => {
@@ -354,7 +395,86 @@ describe("GET /api/invites/:token and accept", () => {
   });
 });
 
+describe("GET /api/workspaces/:id/invites", () => {
+  it("lists every active invite and the newest inactive ones, newest first", async () => {
+    const admin = await register(app, "admin");
+    const workspaceId = await createWorkspace(admin, "Many invites");
+    const start = Date.now() - 24 * 60 * 60 * 1000;
+    const expiresAt = new Date(Date.now() + 60 * 60 * 1000);
+    const at = (minute: number) => new Date(start + minute * 60 * 1000);
+    const row = (minute: number, state: object = {}) => ({
+      workspaceId,
+      tokenHash: hashInviteToken(randomBytes(32).toString("base64url")),
+      role: "viewer" as const,
+      expiresAt,
+      createdById: admin.id,
+      createdAt: at(minute),
+      ...state,
+    });
+    // Oldest first: 2 active invites, then 110 revoked, used, or expired ones, then 101 active.
+    const inactiveState = (i: number) =>
+      [
+        { revokedAt: at(i) },
+        { usedAt: at(i), usedById: admin.id },
+        { expiresAt: new Date(Date.now() - 1000) },
+      ][i % 3];
+    await db.invite.createMany({
+      data: [
+        row(0),
+        row(1),
+        ...Array.from({ length: 110 }, (_, i) => row(2 + i, inactiveState(i))),
+        ...Array.from({ length: 101 }, (_, i) => row(200 + i)),
+      ],
+    });
+    const response = await get(admin, `/api/workspaces/${workspaceId}/invites`);
+    expect(response.statusCode).toBe(200);
+    const invites = response.json<{ invites: { status: string; createdAt: string }[] }>().invites;
+    const active = invites.filter((invite) => invite.status === "active");
+    const inactive = invites.filter((invite) => invite.status !== "active");
+    expect(active).toHaveLength(103);
+    expect(inactive).toHaveLength(INACTIVE_INVITE_LIST_LIMIT);
+    // The two oldest active invites are still listed, after the newest 100 inactive ones.
+    expect(invites.slice(-2).map((invite) => invite.createdAt)).toEqual([
+      at(1).toISOString(),
+      at(0).toISOString(),
+    ]);
+    expect(inactive.at(-1)?.createdAt).toBe(at(12).toISOString());
+    const times = invites.map((invite) => Date.parse(invite.createdAt));
+    expect(times).toEqual([...times].sort((a, b) => b - a));
+    // The oldest active invite can be revoked from the list.
+    const oldest = await db.invite.findFirstOrThrow({
+      where: { workspaceId, createdAt: at(0) },
+      select: { id: true },
+    });
+    expect((await send(admin, "DELETE", `/api/invites/${oldest.id}`)).statusCode).toBe(204);
+  });
+});
+
 describe("DELETE /api/invites/:inviteId", () => {
+  it("keeps a used invite used and changes nothing on a second revoke", async () => {
+    const admin = await register(app, "admin");
+    const guest = await register(app, "guest");
+    const workspaceId = await createWorkspace(admin, "Idempotent");
+    const used = await createInvite(admin, workspaceId, "editor");
+    expect((await send(guest, "POST", `/api/invites/${used.token}/accept`)).statusCode).toBe(201);
+    const usedBefore = await db.invite.findUniqueOrThrow({ where: { id: used.id } });
+    expect((await send(admin, "DELETE", `/api/invites/${used.id}`)).statusCode).toBe(204);
+    expect(await db.invite.findUniqueOrThrow({ where: { id: used.id } })).toEqual(usedBefore);
+    expect(usedBefore.revokedAt).toBeNull();
+    // Revoking does not remove the member; member management does that.
+    expect(await membershipOf(workspaceId, guest)).toEqual({ role: "editor" });
+    const revoked = await createInvite(admin, workspaceId, "viewer");
+    expect((await send(admin, "DELETE", `/api/invites/${revoked.id}`)).statusCode).toBe(204);
+    const revokedBefore = await db.invite.findUniqueOrThrow({ where: { id: revoked.id } });
+    expect(revokedBefore.revokedAt).not.toBeNull();
+    expect((await send(admin, "DELETE", `/api/invites/${revoked.id}`)).statusCode).toBe(204);
+    expect(await db.invite.findUniqueOrThrow({ where: { id: revoked.id } })).toEqual(revokedBefore);
+    const list = await get(admin, `/api/workspaces/${workspaceId}/invites`);
+    expect(
+      list.json<{ invites: { id: string; status: string }[] }>().invites.map((i) => i.status),
+    ).toEqual(["revoked", "used"]);
+  });
+
   it("lets only the invite's workspace admins revoke it", async () => {
     const admin = await register(app, "admin");
     const editor = await register(app, "editor");
@@ -379,6 +499,7 @@ describe("DELETE /api/invites/:inviteId", () => {
 describe("invite rate limit", () => {
   it("limits invite lookups per IP with 429", async () => {
     const limited = await buildApp({
+      appOrigin: TEST_APP_ORIGIN,
       db,
       authRateLimits: NO_AUTH_RATE_LIMITS,
       inviteRateLimit: { max: 3, timeWindowMs: 60_000 },

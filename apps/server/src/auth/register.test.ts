@@ -3,12 +3,12 @@ import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
 import { DUPLICATE_EMAIL_MESSAGE } from "./routes.js";
-import { NO_AUTH_RATE_LIMITS, injectWithCsrf } from "../test/http.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, injectWithCsrf } from "../test/http.js";
 import { SESSION_COOKIE, hashSessionToken } from "./session.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 
 afterAll(async () => {
   await app.close();

@@ -17,11 +17,6 @@ export function invitePath(token: string): string {
   return `/invite/${encodeURIComponent(token)}`;
 }
 
-/** The full link an admin copies. */
-export function inviteLink(token: string, origin = window.location.origin): string {
-  return `${origin}${invitePath(token)}`;
-}
-
 /**
  * The page sign-in and registration return to. Only invite pages qualify, so `next` cannot
  * send a user to another site or any other page (PRD decisions).

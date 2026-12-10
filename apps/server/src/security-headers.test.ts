@@ -1,11 +1,12 @@
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "./app.js";
 import { createDb } from "./db.js";
+import { TEST_APP_ORIGIN } from "./test/http.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db });
-const productionApp = await buildApp({ db, nodeEnv: "production" });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db });
+const productionApp = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, nodeEnv: "production" });
 
 afterAll(async () => {
   await Promise.all([app.close(), productionApp.close()]);

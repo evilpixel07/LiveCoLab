@@ -1,7 +1,7 @@
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
-import { NO_AUTH_RATE_LIMITS, cookieValue, injectWithCsrf } from "../test/http.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } from "../test/http.js";
 import {
   SESSION_ABSOLUTE_TTL_MS,
   SESSION_COOKIE,
@@ -11,7 +11,7 @@ import {
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
-const app = await buildApp({ db, authRateLimits: NO_AUTH_RATE_LIMITS });
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 
 afterAll(async () => {
   await app.close();

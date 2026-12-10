@@ -24,6 +24,8 @@ import { workspaceRoutes } from "./workspaces/routes.js";
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
   db: Db;
+  /** The app's public origin (`Config.appOrigin`). Invite links are built from it. */
+  appOrigin: string;
   /** Production adds `Secure` cookies and `upgrade-insecure-requests`. Default: development. */
   nodeEnv?: Config["nodeEnv"];
   logger?: FastifyServerOptions["logger"];
@@ -133,7 +135,11 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   );
   await app.register(workspaceRoutes({ db: options.db }), { prefix: "/api/workspaces" });
   await app.register(
-    inviteRoutes({ db: options.db, rateLimit: options.inviteRateLimit ?? INVITE_RATE_LIMIT }),
+    inviteRoutes({
+      db: options.db,
+      appOrigin: options.appOrigin,
+      rateLimit: options.inviteRateLimit ?? INVITE_RATE_LIMIT,
+    }),
     { prefix: "/api" },
   );
 

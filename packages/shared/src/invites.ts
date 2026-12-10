@@ -29,10 +29,14 @@ export const inviteSummarySchema = z.object({
 });
 export type InviteSummary = z.infer<typeof inviteSummarySchema>;
 
-/** Response of `POST /api/workspaces/:id/invites`: the raw token, returned only this once. */
+/**
+ * Response of `POST /api/workspaces/:id/invites`: the raw token and the link to copy, built by
+ * the server from its configured public origin. Both are returned only this once.
+ */
 export const inviteCreatedResponseSchema = z.object({
   invite: inviteSummarySchema,
   token: inviteTokenSchema,
+  link: z.url({ protocol: /^https?$/ }),
 });
 
 /** Response of `GET /api/workspaces/:id/invites`. */

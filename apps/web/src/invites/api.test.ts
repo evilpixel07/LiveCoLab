@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { inviteLink, inviteReturnPath, withNext } from "./api";
+import { inviteReturnPath, withNext } from "./api";
 
 describe("inviteReturnPath", () => {
   it("accepts only invite pages on this site", () => {
@@ -20,8 +20,7 @@ describe("inviteReturnPath", () => {
 });
 
 describe("invite links", () => {
-  it("builds the copied link and the sign-in return path", () => {
-    expect(inviteLink("tok", "https://app.example")).toBe("https://app.example/invite/tok");
+  it("builds the sign-in return path", () => {
     expect(withNext("/signin", "/invite/tok")).toBe("/signin?next=%2Finvite%2Ftok");
     expect(withNext("/signin", null)).toBe("/signin");
   });
