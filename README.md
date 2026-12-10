@@ -43,6 +43,8 @@ Environment variables are listed in `.env.example`.
 
 ### Authentication and request security
 
+- The web app has a registration screen at `/register` and a sign-in screen at `/signin`. Both check fields inline with the same limits as the server (email up to 254 characters, display name 3 to 80 characters, password 8 to 256 characters) and show the server's field errors next to the fields. After registering or signing in, you land on the workspace overview (a placeholder workspace until workspaces exist). Signing out is in the account menu in the app header. Signed-out visitors to app routes (`/w/...`) are sent to `/signin`.
+- The Playwright run first registers one shared account through the API and reuses its cookies in the tests of signed-in screens, so a run stays under the registration limit below.
 - `POST /api/auth/register`, `POST /api/auth/login`, and `POST /api/auth/logout` manage sessions; `GET /api/auth/me` returns the signed-in user. The session cookie is `HttpOnly`, `SameSite=Lax`, and `Secure` when `NODE_ENV=production`. Sessions expire after 7 days without use or 30 days after sign-in, whichever comes first.
 - Every POST, PUT, PATCH, and DELETE needs an `x-csrf-token` header. A client calls `GET /api/auth/csrf` first (no sign-in needed); the response sets the CSRF secret cookie and returns `{ "token": "..." }` to send in the header. Requests without a valid token get 403.
 - Sign-in is limited to 5 failed attempts per minute per IP and email and 20 attempts per minute per IP; registration to 5 per hour per IP. Over-limit requests get 429.

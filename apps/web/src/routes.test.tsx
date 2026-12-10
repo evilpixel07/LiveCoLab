@@ -1,23 +1,29 @@
 import { renderToString } from "react-dom/server";
 import { MemoryRouter } from "react-router";
 import { describe, expect, it } from "vitest";
+import { AuthContext } from "./auth/AuthContext";
+import type { AuthUser } from "./auth/AuthContext";
 import { AppRoutes } from "./routes";
 
-function renderAt(path: string): string {
+const signedIn: AuthUser = { id: "u1", email: "ada@example.test", displayName: "Ada" };
+
+function renderAt(path: string, user: AuthUser): string {
   return renderToString(
-    <MemoryRouter initialEntries={[path]}>
-      <AppRoutes />
-    </MemoryRouter>,
+    <AuthContext.Provider value={{ user, setUser: () => undefined }}>
+      <MemoryRouter initialEntries={[path]}>
+        <AppRoutes />
+      </MemoryRouter>
+    </AuthContext.Provider>,
   );
 }
 
 describe("AppRoutes", () => {
   it("renders the workspace shell for a deep link", () => {
-    expect(renderAt("/w/x/charts/1")).toContain("Workspace x");
+    expect(renderAt("/w/x/charts/1", signedIn)).toContain("Workspace x");
   });
 
   it("renders the rail and the inspector tabs in the workspace shell", () => {
-    const html = renderAt("/w/x");
+    const html = renderAt("/w/x", signedIn);
     for (const label of ["Charts", "Datasets", "Settings", "Configure", "Comments", "History"]) {
       expect(html).toContain(label);
     }
@@ -26,14 +32,35 @@ describe("AppRoutes", () => {
   });
 
   it("titles the header after the current workspace section", () => {
-    expect(renderAt("/w/x/datasets")).toMatch(/<h1[^>]*>Datasets<\/h1>/);
+    expect(renderAt("/w/x/datasets", signedIn)).toMatch(/<h1[^>]*>Datasets<\/h1>/);
+  });
+
+  it("puts the account menu in the workspace header", () => {
+    expect(renderAt("/w/x", signedIn)).toContain('aria-label="Account menu"');
+  });
+
+  it("shows the workspace shell only to signed-in users", () => {
+    expect(renderAt("/w/x", undefined)).toContain("Checking your session");
+    expect(renderAt("/w/x", null)).not.toContain("Workspace x");
+  });
+
+  it("renders the sign-in and registration forms with labeled fields", () => {
+    const signIn = renderAt("/signin", null);
+    expect(signIn).toMatch(/<h1[^>]*>Sign in<\/h1>/);
+    expect(signIn).toContain('<label class="field-label" for="email">Email</label>');
+    expect(signIn).toContain('<label class="field-label" for="password">Password</label>');
+
+    const register = renderAt("/register", null);
+    expect(register).toMatch(/<h1[^>]*>Create your account<\/h1>/);
+    expect(register).toContain('<label class="field-label" for="displayName">Display name</label>');
+    expect(register).toContain("new-password");
   });
 
   it("marks shared charts as view only", () => {
-    expect(renderAt("/s/abc")).toContain("View only");
+    expect(renderAt("/s/abc", signedIn)).toContain("View only");
   });
 
   it("renders the not-found page for an unknown path", () => {
-    expect(renderAt("/nope")).toContain("Page not found");
+    expect(renderAt("/nope", signedIn)).toContain("Page not found");
   });
 });

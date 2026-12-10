@@ -1,32 +1,17 @@
-import AxeBuilder from "@axe-core/playwright";
 import type { Locator, Page } from "@playwright/test";
+import { expectNoAxeViolations, expectVisibleFocusRing } from "./a11y";
+import { SIGNED_IN_STATE } from "./auth-state";
 import { expect, test } from "./fixtures";
 
 const workspace = "/w/demo";
 
-/** Runs axe's WCAG 2.1 A and AA rules (color contrast included) on the current page. */
-async function expectNoAxeViolations(page: Page) {
-  const results = await new AxeBuilder({ page })
-    .withTags(["wcag2a", "wcag2aa", "wcag21a", "wcag21aa"])
-    .analyze();
-  const violations = results.violations.map(
-    (violation) =>
-      `${violation.id}: ${violation.nodes.map((node) => node.target.join(" ")).join(", ")}`,
-  );
-  expect(violations).toEqual([]);
-  // The contrast rule must have run and found text to check, not skipped the page.
-  expect(results.passes.map((rule) => rule.id)).toContain("color-contrast");
-}
+// App routes need a session.
+test.use({ storageState: SIGNED_IN_STATE });
 
-/** The focused element shows a solid outline at least 2 px wide. */
-async function expectVisibleFocusRing(target: Locator) {
-  await expect(target).toBeFocused();
-  const ring = await target.evaluate((element) => {
-    const style = getComputedStyle(element);
-    return { style: style.outlineStyle, width: parseFloat(style.outlineWidth) };
-  });
-  expect(ring.style).toBe("solid");
-  expect(ring.width).toBeGreaterThanOrEqual(2);
+/** Opens the workspace and waits until the session check has let the shell render. */
+async function openWorkspace(page: Page) {
+  await page.goto(workspace);
+  await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
 }
 
 async function expectTouchTargets(scope: Locator) {
@@ -45,7 +30,7 @@ test.describe("app shell at 1440 px", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
   test("shows the rail and the inspector tabs inline", async ({ page }) => {
-    await page.goto(workspace);
+    await openWorkspace(page);
     await expect(page.getByRole("button", { name: "Open navigation" })).toHaveCount(0);
     // Inter comes from the app's own origin.
     expect(
@@ -90,7 +75,9 @@ test.describe("app shell at 1440 px", () => {
   });
 
   test("shows a visible focus ring for keyboard focus", async ({ page }) => {
-    await page.goto(workspace);
+    await openWorkspace(page);
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("button", { name: "Account menu" }));
     await page.keyboard.press("Tab");
     await expectVisibleFocusRing(page.getByRole("link", { name: "Charts" }));
     await page.keyboard.press("Tab");
@@ -102,7 +89,7 @@ test.describe("app shell at 360 px", () => {
   test.use({ viewport: { width: 360, height: 740 }, hasTouch: true });
 
   test("collapses the rail into a drawer", async ({ page }) => {
-    await page.goto(workspace);
+    await openWorkspace(page);
     await expect(page.getByRole("navigation", { name: "Workspace" })).toHaveCount(0);
     expect(
       await page.evaluate(
@@ -131,7 +118,7 @@ test.describe("app shell at 360 px", () => {
   });
 
   test("opens inspector sections as sheets", async ({ page }) => {
-    await page.goto(workspace);
+    await openWorkspace(page);
     await expect(page.getByRole("complementary", { name: "Inspector" })).toHaveCount(0);
 
     const launcher = page.getByRole("button", { name: "History" });
@@ -154,14 +141,14 @@ test.describe("app shell at 360 px", () => {
   });
 
   test("shows a visible focus ring for keyboard focus", async ({ page }) => {
-    await page.goto(workspace);
+    await openWorkspace(page);
     await page.keyboard.press("Tab");
     await expectVisibleFocusRing(page.getByRole("button", { name: "Open navigation" }));
   });
 
   test("turns off sheet animation when reduced motion is preferred", async ({ page }) => {
     await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.goto(workspace);
+    await openWorkspace(page);
     await page.getByRole("button", { name: "Open navigation" }).click();
     const duration = await page
       .getByRole("dialog", { name: "Navigation" })

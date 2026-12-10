@@ -4,6 +4,7 @@ import { NavLink } from "react-router";
 import { ChartIcon, DatasetIcon, MenuIcon, SettingsIcon } from "../components/icons";
 import { Sheet } from "../components/Sheet";
 import { useMediaQuery } from "../lib/useMediaQuery";
+import { AccountMenu } from "./AccountMenu";
 import { Inspector, inspectorSections } from "./Inspector";
 import type { InspectorContent, InspectorSectionId } from "./Inspector";
 
@@ -105,6 +106,7 @@ export function AppShell({
           <div className="shell-slot" data-slot="share">
             {share}
           </div>
+          <AccountMenu />
         </div>
       </header>
       <div className="shell-body">

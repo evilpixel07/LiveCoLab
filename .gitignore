@@ -10,6 +10,7 @@ coverage/
 # Playwright
 playwright-report/
 test-results/
+.auth/
 
 # Local caches and tooling output
 .cache/

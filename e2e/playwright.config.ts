@@ -20,7 +20,11 @@ export default defineConfig({
     baseURL,
     trace: "retain-on-failure",
   },
-  projects: [{ name: "chromium", use: { ...devices["Desktop Chrome"] } }],
+  projects: [
+    // Registers the shared signed-in account that the app-shell tests use.
+    { name: "setup", testMatch: "auth.setup.ts", use: { ...devices["Desktop Chrome"] } },
+    { name: "chromium", dependencies: ["setup"], use: { ...devices["Desktop Chrome"] } },
+  ],
   webServer: {
     // Starts the built server (run `pnpm build` first; `pnpm e2e` does) on the test database.
     command: `node ../scripts/e2e-server.js ${port}`,

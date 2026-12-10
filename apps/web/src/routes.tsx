@@ -1,6 +1,8 @@
 import { APP_NAME } from "@livecolab/shared";
 import type { ReactNode } from "react";
 import { Link, Route, Routes, useParams } from "react-router";
+import { RequireAuth } from "./auth/AuthContext";
+import { RegisterPage, SignInPage } from "./auth/AuthScreens";
 import { ViewOnlyBadge } from "./components/states";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
@@ -44,9 +46,16 @@ export function AppRoutes() {
   return (
     <Routes>
       <Route path="/" element={<Placeholder title={APP_NAME} />} />
-      <Route path="/signin" element={<Placeholder title="Sign in" />} />
-      <Route path="/register" element={<Placeholder title="Create account" />} />
-      <Route path="/w/:workspaceId/*" element={<WorkspacePage />} />
+      <Route path="/signin" element={<SignInPage />} />
+      <Route path="/register" element={<RegisterPage />} />
+      <Route
+        path="/w/:workspaceId/*"
+        element={
+          <RequireAuth>
+            <WorkspacePage />
+          </RequireAuth>
+        }
+      />
       <Route path="/s/:token" element={<SharedChartPage />} />
       <Route path="/embed/:token" element={<EmbedPage />} />
       <Route path="*" element={<Placeholder title="Page not found" />} />

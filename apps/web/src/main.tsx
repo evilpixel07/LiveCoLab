@@ -1,6 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
 import { BrowserRouter } from "react-router";
+import { AuthProvider } from "./auth/AuthContext";
 import { AppRoutes } from "./routes";
 import "./styles/index.css";
 
@@ -11,8 +12,10 @@ if (container === null) {
 
 createRoot(container).render(
   <StrictMode>
-    <BrowserRouter>
-      <AppRoutes />
-    </BrowserRouter>
+    <AuthProvider>
+      <BrowserRouter>
+        <AppRoutes />
+      </BrowserRouter>
+    </AuthProvider>
   </StrictMode>,
 );

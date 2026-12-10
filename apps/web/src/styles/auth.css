@@ -1,0 +1,152 @@
+/* Sign-in and registration: one centered white form on the light canvas. */
+.auth-page {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-6);
+  min-height: 100vh;
+  padding: var(--space-8) var(--space-4);
+}
+
+.auth-wordmark {
+  font-size: var(--text-panel-title-size);
+  line-height: var(--text-panel-title-line);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+  text-decoration: none;
+}
+
+.auth-wordmark:hover {
+  color: var(--color-primary-hover);
+}
+
+.auth-card {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+  max-width: 400px;
+  padding: var(--space-8) var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.auth-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.auth-submit {
+  width: 100%;
+}
+
+.auth-submit[aria-disabled="true"] {
+  cursor: progress;
+}
+
+.auth-switch {
+  color: var(--color-text-muted);
+}
+
+.auth-loading {
+  max-width: 640px;
+  margin: 0 auto;
+  padding: var(--space-8) var(--space-4);
+}
+
+/* Form fields: the label stays above the input; hints and errors sit below it. */
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.field-label {
+  font-weight: var(--font-weight-semibold);
+}
+
+.field-input {
+  min-height: var(--control-height);
+  padding: 0 var(--space-3);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.field-input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.field-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+  color: var(--color-danger);
+}
+
+.field-error .icon {
+  margin-top: 2px;
+}
+
+.form-error {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-danger-bg);
+  color: var(--color-text);
+}
+
+.form-error .icon {
+  color: var(--color-danger);
+}
+
+/* Account menu in the app header. */
+.account-menu {
+  position: relative;
+}
+
+.account-menu-panel {
+  position: absolute;
+  top: calc(100% + var(--space-1));
+  right: 0;
+  z-index: 2;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: max-content;
+  min-width: 200px;
+  max-width: min(320px, calc(100vw - 2 * var(--space-4)));
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  box-shadow: var(--shadow-menu);
+}
+
+.account-menu-panel[hidden] {
+  display: none;
+}
+
+.account-menu-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.account-menu-name,
+.account-menu-email {
+  overflow-wrap: anywhere;
+}
+
+.account-menu-action {
+  margin-top: var(--space-2);
+}
+
+.account-menu-action[aria-disabled="true"] {
+  cursor: progress;
+}

@@ -1,0 +1,211 @@
+import type { Locator, Page } from "@playwright/test";
+import { expectNoAxeViolations, expectVisibleFocusRing } from "./a11y";
+import { sharedAccountEmail } from "./auth-state";
+import { expect, test } from "./fixtures";
+
+// Every test starts signed out. Registration is limited to 5 per hour per IP, so only the
+// tests that must create an account register one.
+
+const INVALID_CREDENTIALS = "The email or password is incorrect.";
+const RATE_LIMITED = "Too many failed sign-in attempts. Try again later.";
+
+function uniqueEmail(label: string): string {
+  return `${label}-${Date.now()}-${Math.random().toString(36).slice(2, 8)}@example.test`;
+}
+
+/** Waits for the next response from an auth endpoint and returns its status. */
+function nextStatus(page: Page, endpoint: string): Promise<number> {
+  return page
+    .waitForResponse((response) => response.url().endsWith(endpoint))
+    .then((response) => response.status());
+}
+
+/**
+ * Presses Tab until the target has focus. After a screen change the browser decides where
+ * the next Tab starts, so this allows a few presses instead of assuming one.
+ */
+async function tabTo(page: Page, target: Locator) {
+  for (let presses = 0; presses < 6; presses += 1) {
+    await page.keyboard.press("Tab");
+    if (await target.evaluate((element) => element === document.activeElement)) return;
+  }
+  await expect(target).toBeFocused();
+}
+
+test.describe("sign-in and registration at 1440 px", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("registers, signs out, and signs back in", async ({ page }) => {
+    const email = uniqueEmail("register");
+    const password = "a long enough password";
+
+    // Signed-out visitors to app routes go to the sign-in screen.
+    await page.goto("/w/demo");
+    await expect(page).toHaveURL(/\/signin$/);
+    await page.getByRole("link", { name: "Create an account" }).click();
+    await expect(page).toHaveURL(/\/register$/);
+
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Display name").fill("Ada Lovelace");
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Create account" }).click();
+    await expect(page).toHaveURL(/\/w\/demo$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+
+    const menu = page.getByRole("button", { name: "Account menu" });
+    await menu.click();
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await expect(page.getByText("Ada Lovelace")).toBeVisible();
+    await expect(page.getByText(email)).toBeVisible();
+    await page.getByRole("button", { name: "Sign out" }).click();
+    await expect(page).toHaveURL(/\/signin$/);
+    await page.goto("/w/demo");
+    await expect(page).toHaveURL(/\/signin$/);
+
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill(password);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/w\/demo$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+  });
+
+  test("shows the server's generic error for a wrong password and its rate-limit message", async ({
+    page,
+  }) => {
+    const email = sharedAccountEmail();
+    await page.goto("/signin");
+    const alert = page.getByRole("alert");
+
+    // An unknown email gets the same message as a wrong password.
+    await page.getByLabel("Email").fill(uniqueEmail("unknown"));
+    await page.getByLabel("Password").fill("not the password");
+    let status = nextStatus(page, "/api/auth/login");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    expect(await status).toBe(401);
+    await expect(alert).toHaveText(INVALID_CREDENTIALS);
+
+    await page.getByLabel("Email").fill(email);
+    for (let attempt = 1; attempt <= 5; attempt += 1) {
+      status = nextStatus(page, "/api/auth/login");
+      await page.getByRole("button", { name: "Sign in" }).click();
+      expect(await status, `attempt ${attempt}`).toBe(401);
+      await expect(alert).toHaveText(INVALID_CREDENTIALS);
+    }
+    await expect(page).toHaveURL(/\/signin$/);
+
+    // The sixth failure within a minute is refused with 429 and the server's message.
+    status = nextStatus(page, "/api/auth/login");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    expect(await status).toBe(429);
+    await expect(alert).toHaveText(RATE_LIMITED);
+  });
+
+  test("shows inline errors next to the fields", async ({ page }) => {
+    const registerRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/auth/register")) registerRequests.push(request.url());
+    });
+    await page.goto("/register");
+    const email = page.getByLabel("Email");
+    const displayName = page.getByLabel("Display name");
+    const password = page.getByLabel("Password");
+
+    await email.fill("not-an-email");
+    await displayName.fill("Al");
+    await password.fill("7-chars");
+    await page.getByRole("button", { name: "Create account" }).click();
+
+    // Client checks match the server's limits, so nothing is sent.
+    await expect(email).toHaveAttribute("aria-invalid", "true");
+    await expect(email).toHaveAccessibleDescription("Enter a valid email address.");
+    await expect(displayName).toHaveAccessibleDescription(
+      "Shown to people in your workspaces. 3 to 80 characters. Use a display name of at least 3 characters.",
+    );
+    await expect(password).toHaveAttribute("aria-invalid", "true");
+    await expect(password).toHaveAccessibleDescription(
+      "At least 8 characters. Use at least 8 characters.",
+    );
+    await expect(email).toBeFocused();
+    expect(registerRequests).toEqual([]);
+    await expectNoAxeViolations(page);
+
+    // Fixing a field clears its error as the user types.
+    await password.fill("long enough now");
+    await expect(password).not.toHaveAttribute("aria-invalid", "true");
+    await expect(password).toHaveAccessibleDescription("At least 8 characters.");
+
+    // A taken email comes back from the server and shows next to the email field.
+    await email.fill(sharedAccountEmail());
+    await displayName.fill("Another tester");
+    const status = nextStatus(page, "/api/auth/register");
+    await page.getByRole("button", { name: "Create account" }).click();
+    expect(await status).toBe(409);
+    await expect(email).toHaveAccessibleDescription(
+      "Could not create the account with this email.",
+    );
+    await expect(email).toBeFocused();
+    await expect(page).toHaveURL(/\/register$/);
+  });
+
+  test("passes axe on both screens", async ({ page }) => {
+    await page.goto("/signin");
+    await expect(page.getByRole("heading", { level: 1, name: "Sign in" })).toBeVisible();
+    await expectNoAxeViolations(page);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page.getByLabel("Email")).toHaveAccessibleDescription("Enter an email address.");
+    await expectNoAxeViolations(page);
+
+    await page.goto("/register");
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your account" }),
+    ).toBeVisible();
+    await expectNoAxeViolations(page);
+  });
+
+  test("can be completed with the keyboard only", async ({ page }) => {
+    const email = uniqueEmail("keyboard");
+    const password = "typed on the keyboard";
+    await page.goto("/register");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
+
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("link", { name: "LiveCoLab" }));
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByLabel("Email"));
+    await page.keyboard.type(email);
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Display name")).toBeFocused();
+    await page.keyboard.type("Keyboard user");
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Password")).toBeFocused();
+    await page.keyboard.type(password);
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("button", { name: "Create account" }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/demo$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+
+    const menu = page.getByRole("button", { name: "Account menu" });
+    await tabTo(page, menu);
+    await expectVisibleFocusRing(menu);
+    await page.keyboard.press("Enter");
+    await expect(menu).toHaveAttribute("aria-expanded", "true");
+    await page.keyboard.press("Escape");
+    await expect(menu).toHaveAttribute("aria-expanded", "false");
+    await expect(menu).toBeFocused();
+    await page.keyboard.press("Enter");
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("button", { name: "Sign out" }));
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/signin$/);
+
+    await tabTo(page, page.getByLabel("Email"));
+    await page.keyboard.type(email);
+    await page.keyboard.press("Tab");
+    await expect(page.getByLabel("Password")).toBeFocused();
+    await page.keyboard.type(password);
+    await page.keyboard.press("Enter");
+    await expect(page).toHaveURL(/\/w\/demo$/);
+    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+  });
+});

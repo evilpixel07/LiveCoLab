@@ -1,4 +1,8 @@
+import { SIGNED_IN_STATE } from "./auth-state";
 import { expect, test } from "./fixtures";
+
+// The workspace needs a session; the sign-in screens are checked after signing out.
+test.use({ storageState: SIGNED_IN_STATE });
 
 test("the built app renders under the strict CSP without violations", async ({ page }) => {
   // Collected from the first script on each page, before any app code runs.
@@ -11,17 +15,29 @@ test("the built app renders under the strict CSP without violations", async ({ p
   });
   const consoleErrors: string[] = [];
   page.on("console", (message) => {
-    if (message.type() === "error") consoleErrors.push(message.text());
+    // Signed out, the session check answers 401, which the browser logs as a failed load.
+    const signedOutCheck = message.location().url.endsWith("/api/auth/me");
+    if (message.type() === "error" && !signedOutCheck) consoleErrors.push(message.text());
   });
 
-  for (const path of ["/", "/w/demo"]) {
+  async function visit(path: string, heading: string) {
     const response = await page.goto(path);
     const csp = response?.headers()["content-security-policy"] ?? "";
     expect(csp, path).toContain("default-src 'self'");
     expect(csp, path).toContain("script-src 'self'");
     expect(csp, path).toContain("style-src 'self'");
-    await expect(page.getByRole("heading", { level: 1 }), path).toBeVisible();
+    await expect(page.getByRole("heading", { level: 1, name: heading }), path).toBeVisible();
+    expect(
+      await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
+      path,
+    ).toEqual([]);
   }
+
+  await visit("/", "LiveCoLab");
+  await visit("/w/demo", "Charts");
+  await page.context().clearCookies();
+  await visit("/signin", "Sign in");
+  await visit("/register", "Create your account");
 
   // Styles applied and the self-hosted font loaded, so neither was blocked.
   expect(
@@ -37,9 +53,5 @@ test("the built app renders under the strict CSP without violations", async ({ p
   expect(
     await page.evaluate(() => getComputedStyle(document.body).fontFamily.includes("Inter")),
   ).toBe(true);
-
-  expect(
-    await page.evaluate(() => (window as unknown as { cspViolations: string[] }).cspViolations),
-  ).toEqual([]);
   expect(consoleErrors).toEqual([]);
 });
