@@ -4,6 +4,12 @@ export interface ApiResponse {
   body: unknown;
 }
 
+/** Error codes the server sends with a 403 when the CSRF token or its secret cookie is bad. */
+const CSRF_ERROR_CODES: ReadonlySet<unknown> = new Set([
+  "FST_CSRF_MISSING_SECRET",
+  "FST_CSRF_INVALID_TOKEN",
+]);
+
 let csrfToken: Promise<string> | null = null;
 
 async function fetchCsrfToken(): Promise<string> {
@@ -19,8 +25,8 @@ async function fetchCsrfToken(): Promise<string> {
 }
 
 /**
- * The CSRF token for `x-csrf-token`. Fetched once, on the first mutation, because the response
- * also sets the secret cookie the token is checked against.
+ * The CSRF token for `x-csrf-token`. Fetched when a mutation first needs it, because the
+ * response also sets the secret cookie the token is checked against, and cached until cleared.
  */
 function getCsrfToken(): Promise<string> {
   csrfToken ??= fetchCsrfToken().catch((err: unknown) => {
@@ -28,6 +34,24 @@ function getCsrfToken(): Promise<string> {
     throw err;
   });
   return csrfToken;
+}
+
+/**
+ * Drops the cached CSRF token, so the next mutation fetches a fresh one. Called when the
+ * session changes and when the server rejects the token (PRD decision D14).
+ */
+export function clearCsrfToken(): void {
+  csrfToken = null;
+}
+
+function errorField(body: unknown, field: "code" | "error"): unknown {
+  return typeof body === "object" && body !== null && field in body
+    ? (body as Record<string, unknown>)[field]
+    : undefined;
+}
+
+function isCsrfRejection({ status, body }: ApiResponse): boolean {
+  return status === 403 && CSRF_ERROR_CODES.has(errorField(body, "code"));
 }
 
 async function readBody(response: Response): Promise<unknown> {
@@ -45,8 +69,7 @@ export async function getJson(path: string): Promise<ApiResponse> {
   return { status: response.status, body: await readBody(response) };
 }
 
-/** POSTs a JSON body with the CSRF token. Rejects only when the server cannot be reached. */
-export async function postJson(path: string, body: object = {}): Promise<ApiResponse> {
+async function postWithToken(path: string, body: object): Promise<ApiResponse> {
   const token = await getCsrfToken();
   const response = await fetch(path, {
     method: "POST",
@@ -54,4 +77,25 @@ export async function postJson(path: string, body: object = {}): Promise<ApiResp
     body: JSON.stringify(body),
   });
   return { status: response.status, body: await readBody(response) };
+}
+
+/**
+ * POSTs a JSON body with the CSRF token. Rejects only when the server cannot be reached.
+ *
+ * A CSRF rejection is retried once with a fresh token: the server refuses it before the route
+ * runs, so nothing has changed, and the cause (an expired or missing secret cookie) is not the
+ * user's to fix. A second rejection is returned to the caller. Other failures are not retried.
+ */
+export async function postJson(path: string, body: object = {}): Promise<ApiResponse> {
+  let response = await postWithToken(path, body);
+  if (isCsrfRejection(response)) {
+    clearCsrfToken();
+    response = await postWithToken(path, body);
+    if (isCsrfRejection(response)) clearCsrfToken();
+  }
+  // The server answers `unauthenticated` when the session has ended.
+  if (response.status === 401 && errorField(response.body, "error") === "unauthenticated") {
+    clearCsrfToken();
+  }
+  return response;
 }

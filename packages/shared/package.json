@@ -5,6 +5,10 @@
   "description": "Shared schemas, operation types, permission resolver, and transformation engine.",
   "type": "module",
   "exports": {
-    ".": "./src/index.ts"
+    ".": "./src/index.ts",
+    "./fixtures": "./src/fixtures.ts"
+  },
+  "dependencies": {
+    "zod": "4.6.7"
   }
 }

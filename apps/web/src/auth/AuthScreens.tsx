@@ -3,8 +3,8 @@ import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link, Navigate } from "react-router";
 import { AlertIcon } from "../components/icons";
-import { postJson } from "../lib/api";
-import { WORKSPACE_OVERVIEW_PATH, parseUser, useAuth } from "./AuthContext";
+import { WORKSPACE_OVERVIEW_PATH, useAuth } from "./AuthContext";
+import { startSession } from "./session";
 import { checkDisplayName, checkEmail, checkPassword } from "./validation";
 
 const GENERIC_ERROR = "Something went wrong. Try again.";
@@ -66,7 +66,7 @@ function AuthForm<K extends string>({
   fields: readonly FieldSpec<K>[];
   submitLabel: string;
   busyLabel: string;
-  endpoint: string;
+  endpoint: "/api/auth/register" | "/api/auth/login";
   footer: ReactNode;
 }) {
   const { user, setUser } = useAuth();
@@ -117,8 +117,10 @@ function AuthForm<K extends string>({
     setErrors({});
     setSubmitting(true);
     try {
-      const { status, body } = await postJson(endpoint, values);
-      const signedIn = status === 200 || status === 201 ? parseUser(body) : null;
+      const {
+        user: signedIn,
+        response: { status, body },
+      } = await startSession(endpoint, values);
       if (signedIn !== null) {
         // The signed-in state sends this screen to the workspace overview.
         setUser(signedIn);

@@ -1,4 +1,5 @@
 import { randomBytes } from "node:crypto";
+import { displayNameSchema, emailSchema, passwordSchema } from "@livecolab/shared";
 import argon2 from "argon2";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
@@ -43,38 +44,19 @@ export interface AuthRoutesOptions {
   rateLimits: AuthRateLimits;
 }
 
-// Registration limits are owner-set (PRD decision D12).
+// Registration limits are owner-set (PRD decision D12). The field schemas are shared with the
+// web app's inline checks.
 const registerBodySchema = z.strictObject({
-  email: z
-    .string({ error: "Enter an email address." })
-    .trim()
-    .toLowerCase()
-    .max(254, { error: "Use an email address of at most 254 characters." })
-    .pipe(z.email({ error: "Enter a valid email address." })),
-  displayName: z
-    .string({ error: "Enter a display name." })
-    .trim()
-    .min(3, { error: "Use a display name of at least 3 characters." })
-    .max(80, { error: "Use a display name of at most 80 characters." }),
-  password: z
-    .string({ error: "Enter a password." })
-    .min(8, { error: "Use at least 8 characters." })
-    .max(256, { error: "Use a password of at most 256 characters." }),
+  email: emailSchema,
+  displayName: displayNameSchema,
+  password: passwordSchema,
 });
 
 // Sign-in uses the same email and password limits as registration (PRD decision D13). A
 // well-formed body that matches no account is reported as invalid credentials.
 const loginBodySchema = z.strictObject({
-  email: z
-    .string({ error: "Enter an email address." })
-    .trim()
-    .toLowerCase()
-    .max(254, { error: "Use an email address of at most 254 characters." })
-    .pipe(z.email({ error: "Enter a valid email address." })),
-  password: z
-    .string({ error: "Enter a password." })
-    .min(8, { error: "Use at least 8 characters." })
-    .max(256, { error: "Use a password of at most 256 characters." }),
+  email: emailSchema,
+  password: passwordSchema,
 });
 
 // Logout takes no input. A client may send no body or an empty JSON object.
@@ -124,8 +106,9 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
       },
     });
 
-    // The first request of a client fetches this token and sends it as `x-csrf-token` on every
-    // POST, PUT, PATCH, and DELETE, including register and login.
+    // A client fetches this token before its first POST, PUT, PATCH, or DELETE (register and
+    // login included), sends it as `x-csrf-token`, and fetches a new one after a session change
+    // or a CSRF rejection (PRD decision D14).
     app.get("/csrf", async (_request, reply) => {
       reply.header("cache-control", "no-store");
       return { token: reply.generateCsrf() };

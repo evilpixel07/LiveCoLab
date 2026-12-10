@@ -38,6 +38,10 @@ test.describe("sign-in and registration at 1440 px", () => {
   test("registers, signs out, and signs back in", async ({ page }) => {
     const email = uniqueEmail("register");
     const password = "a long enough password";
+    let csrfFetches = 0;
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/auth/csrf")) csrfFetches += 1;
+    });
 
     // Signed-out visitors to app routes go to the sign-in screen.
     await page.goto("/w/demo");
@@ -61,12 +65,30 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expect(page).toHaveURL(/\/signin$/);
     await page.goto("/w/demo");
     await expect(page).toHaveURL(/\/signin$/);
+    // The CSRF token is fetched on demand: for registering, and again after it for signing out.
+    expect(csrfFetches).toBe(2);
 
+    // The session changed at sign-out, so a failed sign-in fetches a new token and keeps it.
     await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Password").fill("not the password");
+    const status = nextStatus(page, "/api/auth/login");
+    await page.getByRole("button", { name: "Sign in" }).click();
+    expect(await status).toBe(401);
+    expect(csrfFetches).toBe(3);
+
+    // Without its secret cookie the cached token is rejected; the client fetches a fresh token
+    // and retries once, so the sign-in succeeds.
+    await page.context().clearCookies({ name: "livecolab_csrf" });
+    const loginStatuses: number[] = [];
+    page.on("response", (response) => {
+      if (response.url().endsWith("/api/auth/login")) loginStatuses.push(response.status());
+    });
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
     await expect(page).toHaveURL(/\/w\/demo$/);
     await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    expect(loginStatuses).toEqual([403, 200]);
+    expect(csrfFetches).toBe(4);
   });
 
   test("shows the server's generic error for a wrong password and its rate-limit message", async ({
@@ -130,16 +152,21 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expectNoAxeViolations(page);
 
     // Fixing a field clears its error as the user types.
-    await password.fill("long enough now");
+    // The shortest allowed values pass: an 8-character password and a 3-character name.
+    await password.fill("8 chars!");
     await expect(password).not.toHaveAttribute("aria-invalid", "true");
     await expect(password).toHaveAccessibleDescription("At least 8 characters.");
+    await displayName.fill("Ada");
+    await expect(displayName).not.toHaveAttribute("aria-invalid", "true");
 
-    // A taken email comes back from the server and shows next to the email field.
+    // A taken email comes back from the server and shows next to the email field; the server
+    // accepts the other fields.
     await email.fill(sharedAccountEmail());
-    await displayName.fill("Another tester");
     const status = nextStatus(page, "/api/auth/register");
     await page.getByRole("button", { name: "Create account" }).click();
     expect(await status).toBe(409);
+    await expect(displayName).not.toHaveAttribute("aria-invalid", "true");
+    await expect(password).not.toHaveAttribute("aria-invalid", "true");
     await expect(email).toHaveAccessibleDescription(
       "Could not create the account with this email.",
     );

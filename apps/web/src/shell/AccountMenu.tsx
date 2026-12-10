@@ -1,8 +1,8 @@
 import { useEffect, useRef, useState } from "react";
 import type { FocusEvent } from "react";
 import { useAuth } from "../auth/AuthContext";
+import { endSession } from "../auth/session";
 import { AlertIcon, UserIcon } from "../components/icons";
-import { postJson } from "../lib/api";
 
 /** Header menu with the signed-in account and the sign-out control. */
 export function AccountMenu() {
@@ -51,9 +51,8 @@ export function AccountMenu() {
     setSigningOut(true);
     setError(null);
     try {
-      const { status } = await postJson("/api/auth/logout");
-      // 401 means the session had already ended; either way the user is signed out.
-      if (status === 204 || status === 401) {
+      // A 401 means the session had already ended; either way the user is signed out.
+      if (await endSession()) {
         setUser(null);
         return;
       }
