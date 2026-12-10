@@ -112,10 +112,16 @@ describe("POST /api/auth/login", () => {
     expect(await db.session.count()).toBe(sessionsBefore);
   });
 
-  it("rejects missing fields and extra fields without creating a session", async () => {
+  it("rejects missing, malformed, short, and extra fields without creating a session", async () => {
     const sessionsBefore = await db.session.count();
 
-    for (const body of [{}, { email: "a@example.com" }, { email: 1, password: [] }]) {
+    for (const body of [
+      {},
+      { email: "a@example.com" },
+      { email: 1, password: [] },
+      { email: "not-an-email", password: PASSWORD },
+      { email: "known@example.com", password: "1234567" },
+    ]) {
       const response = await login(body);
       expect(response.statusCode).toBe(400);
       expect(response.json<{ error: string }>().error).toBe("invalid_input");

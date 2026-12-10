@@ -43,7 +43,7 @@ export interface AuthRoutesOptions {
   rateLimits: AuthRateLimits;
 }
 
-// Length limits beyond the 10-character password minimum are PROPOSALs (PRD decisions table).
+// Registration limits are owner-set (PRD decision D12).
 const registerBodySchema = z.strictObject({
   email: z
     .string({ error: "Enter an email address." })
@@ -54,26 +54,26 @@ const registerBodySchema = z.strictObject({
   displayName: z
     .string({ error: "Enter a display name." })
     .trim()
-    .min(1, { error: "Enter a display name." })
+    .min(3, { error: "Use a display name of at least 3 characters." })
     .max(80, { error: "Use a display name of at most 80 characters." }),
   password: z
     .string({ error: "Enter a password." })
-    .min(10, { error: "Use at least 10 characters." })
+    .min(8, { error: "Use at least 8 characters." })
     .max(256, { error: "Use a password of at most 256 characters." }),
 });
 
-// Sign-in checks only presence and the same upper bounds as registration; any other mismatch
-// is reported as invalid credentials so the response says nothing about the account.
+// Sign-in uses the same email and password limits as registration (PRD decision D13). A
+// well-formed body that matches no account is reported as invalid credentials.
 const loginBodySchema = z.strictObject({
   email: z
     .string({ error: "Enter an email address." })
     .trim()
     .toLowerCase()
-    .min(1, { error: "Enter an email address." })
-    .max(254, { error: "Use an email address of at most 254 characters." }),
+    .max(254, { error: "Use an email address of at most 254 characters." })
+    .pipe(z.email({ error: "Enter a valid email address." })),
   password: z
     .string({ error: "Enter a password." })
-    .min(1, { error: "Enter a password." })
+    .min(8, { error: "Use at least 8 characters." })
     .max(256, { error: "Use a password of at most 256 characters." }),
 });
 

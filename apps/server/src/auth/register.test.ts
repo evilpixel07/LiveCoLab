@@ -99,19 +99,35 @@ describe("POST /api/auth/register", () => {
     expect(await db.user.count()).toBe(usersBefore);
   });
 
-  it("rejects a 9-character password without creating a user row", async () => {
+  it("rejects a 7-character password without creating a user row", async () => {
     const usersBefore = await db.user.count();
 
     const response = await register({
       email: "short@example.com",
       displayName: "Short",
-      password: "123456789",
+      password: "1234567",
     });
 
     expect(response.statusCode).toBe(400);
     const body = response.json<{ error: string; fields: Record<string, string> }>();
-    expect(body.fields).toEqual({ password: "Use at least 10 characters." });
+    expect(body.fields).toEqual({ password: "Use at least 8 characters." });
     expect(await db.user.count({ where: { email: "short@example.com" } })).toBe(0);
+    expect(await db.user.count()).toBe(usersBefore);
+  });
+
+  it("rejects a 2-character display name without creating a user row", async () => {
+    const usersBefore = await db.user.count();
+
+    const response = await register({
+      email: "tiny-name@example.com",
+      displayName: " Al ",
+      password: PASSWORD,
+    });
+
+    expect(response.statusCode).toBe(400);
+    const body = response.json<{ error: string; fields: Record<string, string> }>();
+    expect(body.fields).toEqual({ displayName: "Use a display name of at least 3 characters." });
+    expect(await db.user.count({ where: { email: "tiny-name@example.com" } })).toBe(0);
     expect(await db.user.count()).toBe(usersBefore);
   });
 
