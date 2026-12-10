@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import type { FastifyRequest } from "fastify";
 import type { Db } from "../db.js";
 
 /** Name of the cookie that carries the raw session token. */
@@ -96,4 +97,13 @@ export async function findActiveSession(
     });
   }
   return { sessionId: session.id, user: session.user };
+}
+
+/** The active session for the request's session cookie, or null when it has none or it ended. */
+export async function requestSession(
+  db: Db,
+  request: FastifyRequest,
+): Promise<ActiveSession | null> {
+  const token = request.cookies[SESSION_COOKIE];
+  return token === undefined ? null : findActiveSession(db, token);
 }

@@ -19,10 +19,10 @@ export interface AuthState {
 }
 
 /**
- * Where register and sign-in land. A placeholder workspace until workspaces exist; then it
- * becomes the user's own workspace overview.
+ * Where register and sign-in land. It opens the user's first workspace, or the
+ * create-workspace screen when they have none.
  */
-export const WORKSPACE_OVERVIEW_PATH = "/w/demo";
+export const WORKSPACES_PATH = "/w";
 
 export const AuthContext = createContext<AuthState>({
   user: undefined,

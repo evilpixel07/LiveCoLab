@@ -1,4 +1,4 @@
-import { SIGNED_IN_STATE } from "./auth-state";
+import { SIGNED_IN_STATE, sharedWorkspacePath } from "./auth-state";
 import { expect, test } from "./fixtures";
 
 // The workspace needs a session; the sign-in screens are checked after signing out.
@@ -34,7 +34,7 @@ test("the built app renders under the strict CSP without violations", async ({ p
   }
 
   await visit("/", "LiveCoLab");
-  await visit("/w/demo", "Charts");
+  await visit(sharedWorkspacePath(), "Charts");
   await page.context().clearCookies();
   await visit("/signin", "Sign in");
   await visit("/register", "Create your account");

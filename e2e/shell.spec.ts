@@ -1,16 +1,14 @@
 import type { Locator, Page } from "@playwright/test";
 import { expectNoAxeViolations, expectVisibleFocusRing } from "./a11y";
-import { SIGNED_IN_STATE } from "./auth-state";
+import { SIGNED_IN_STATE, sharedWorkspacePath } from "./auth-state";
 import { expect, test } from "./fixtures";
-
-const workspace = "/w/demo";
 
 // App routes need a session.
 test.use({ storageState: SIGNED_IN_STATE });
 
 /** Opens the workspace and waits until the session check has let the shell render. */
 async function openWorkspace(page: Page) {
-  await page.goto(workspace);
+  await page.goto(sharedWorkspacePath());
   await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
 }
 
@@ -51,7 +49,7 @@ test.describe("app shell at 1440 px", () => {
       "page",
     );
     await rail.getByRole("link", { name: "Datasets" }).click();
-    await expect(page).toHaveURL(/\/w\/demo\/datasets$/);
+    await expect(page).toHaveURL(`${sharedWorkspacePath()}/datasets`);
     await expect(page.getByRole("heading", { level: 1, name: "Datasets" })).toBeVisible();
     await expect(rail.getByRole("link", { name: "Datasets" })).toHaveAttribute(
       "aria-current",
@@ -107,7 +105,7 @@ test.describe("app shell at 360 px", () => {
 
     await drawer.getByRole("link", { name: "Settings" }).click();
     await expect(drawer).toBeHidden();
-    await expect(page).toHaveURL(/\/w\/demo\/settings$/);
+    await expect(page).toHaveURL(`${sharedWorkspacePath()}/settings`);
     await expect(page.getByRole("heading", { level: 1, name: "Settings" })).toBeVisible();
     await expect(menu).toBeFocused();
 

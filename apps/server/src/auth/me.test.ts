@@ -41,7 +41,23 @@ describe("GET /api/auth/me", () => {
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
       user: { id: expect.any(String), email: "me@example.com", displayName: "Me Tester" },
+      memberships: [],
     });
+  });
+
+  it("includes each workspace membership with its role", async () => {
+    const token = await registerAndGetToken("member@example.com");
+    const created = await injectWithCsrf(app, {
+      method: "POST",
+      url: "/api/workspaces",
+      payload: { name: "My team" },
+      cookies: { [SESSION_COOKIE]: token },
+    });
+    expect(created.statusCode).toBe(201);
+    const { id } = created.json<{ workspace: { id: string } }>().workspace;
+    expect((await me(token)).json<{ memberships: unknown }>().memberships).toEqual([
+      { role: "admin", workspace: { id, name: "My team" } },
+    ]);
   });
 
   it("returns 401 without a session cookie or with an unknown token", async () => {

@@ -5,7 +5,7 @@ import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { SESSION_COOKIE, findActiveSession, newSession } from "./session.js";
+import { SESSION_COOKIE, findActiveSession, newSession, requestSession } from "./session.js";
 
 /** Shown for an email that is already registered; it must not confirm that the account exists. */
 export const DUPLICATE_EMAIL_MESSAGE = "Could not create the account with this email.";
@@ -63,7 +63,7 @@ const loginBodySchema = z.strictObject({
 const emptyBodySchema = z.strictObject({}).optional();
 
 /** Maps Zod issues to one message per top-level field, for inline form errors. */
-function fieldErrors(error: z.ZodError): Record<string, string> {
+export function fieldErrors(error: z.ZodError): Record<string, string> {
   const fields: Record<string, string> = {};
   for (const issue of error.issues) {
     const key = issue.code === "unrecognized_keys" ? "_" : String(issue.path[0] ?? "_");
@@ -210,14 +210,18 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
       return reply.code(204).send();
     });
 
-    // Memberships are added to this response when workspaces exist.
+    // The user and every workspace they belong to, oldest membership first.
     app.get("/me", async (request, reply) => {
-      const token = request.cookies[SESSION_COOKIE];
-      const session = token === undefined ? null : await findActiveSession(db, token);
+      const session = await requestSession(db, request);
       if (session === null) {
         return reply.code(401).send({ error: "unauthenticated" });
       }
-      return { user: session.user };
+      const memberships = await db.membership.findMany({
+        where: { userId: session.user.id },
+        orderBy: [{ createdAt: "asc" }, { id: "asc" }],
+        select: { role: true, workspace: { select: { id: true, name: true } } },
+      });
+      return { user: session.user, memberships };
     });
   };
 }

@@ -13,6 +13,7 @@ import Fastify, {
 import { AUTH_RATE_LIMITS, authRoutes, type AuthRateLimits } from "./auth/routes.js";
 import type { Config } from "./config.js";
 import { pingDb, type Db } from "./db.js";
+import { workspaceRoutes } from "./workspaces/routes.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
@@ -122,6 +123,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
     { prefix: "/api/auth" },
   );
+  await app.register(workspaceRoutes({ db: options.db }), { prefix: "/api/workspaces" });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

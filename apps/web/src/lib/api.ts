@@ -64,9 +64,19 @@ async function readBody(response: Response): Promise<unknown> {
   }
 }
 
+/** The server answers `unauthenticated` when the session has ended; its token goes with it. */
+function clearTokenIfSessionEnded(response: ApiResponse): void {
+  if (response.status === 401 && errorField(response.body, "error") === "unauthenticated") {
+    clearCsrfToken();
+  }
+}
+
+/** GETs JSON. Rejects only when the server cannot be reached. */
 export async function getJson(path: string): Promise<ApiResponse> {
-  const response = await fetch(path, { headers: { accept: "application/json" } });
-  return { status: response.status, body: await readBody(response) };
+  const fetched = await fetch(path, { headers: { accept: "application/json" } });
+  const response = { status: fetched.status, body: await readBody(fetched) };
+  clearTokenIfSessionEnded(response);
+  return response;
 }
 
 async function postWithToken(path: string, body: object): Promise<ApiResponse> {
@@ -93,9 +103,6 @@ export async function postJson(path: string, body: object = {}): Promise<ApiResp
     response = await postWithToken(path, body);
     if (isCsrfRejection(response)) clearCsrfToken();
   }
-  // The server answers `unauthenticated` when the session has ended.
-  if (response.status === 401 && errorField(response.body, "error") === "unauthenticated") {
-    clearCsrfToken();
-  }
+  clearTokenIfSessionEnded(response);
   return response;
 }

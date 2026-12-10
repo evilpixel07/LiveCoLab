@@ -4,6 +4,7 @@ import { Link, Route, Routes, useParams } from "react-router";
 import { RequireAuth } from "./auth/AuthContext";
 import { RegisterPage, SignInPage } from "./auth/AuthScreens";
 import { ViewOnlyBadge } from "./components/states";
+import { WorkspaceHome } from "./workspace/WorkspaceHome";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
 // Placeholder pages for the planned routes. Later tasks replace each one.
@@ -48,6 +49,14 @@ export function AppRoutes() {
       <Route path="/" element={<Placeholder title={APP_NAME} />} />
       <Route path="/signin" element={<SignInPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route
+        path="/w"
+        element={
+          <RequireAuth>
+            <WorkspaceHome />
+          </RequireAuth>
+        }
+      />
       <Route
         path="/w/:workspaceId/*"
         element={

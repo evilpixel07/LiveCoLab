@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link, Navigate } from "react-router";
 import { AlertIcon } from "../components/icons";
-import { WORKSPACE_OVERVIEW_PATH, useAuth } from "./AuthContext";
+import { WORKSPACES_PATH, useAuth } from "./AuthContext";
 import { startSession } from "./session";
 import { checkDisplayName, checkEmail, checkPassword } from "./validation";
 
@@ -79,7 +79,7 @@ function AuthForm<K extends string>({
   const inputs = useRef(new Map<K, HTMLInputElement>());
 
   if (user) {
-    return <Navigate to={WORKSPACE_OVERVIEW_PATH} replace />;
+    return <Navigate to={WORKSPACES_PATH} replace />;
   }
 
   function showErrors(next: Errors<K>) {
@@ -122,7 +122,7 @@ function AuthForm<K extends string>({
         response: { status, body },
       } = await startSession(endpoint, values);
       if (signedIn !== null) {
-        // The signed-in state sends this screen to the workspace overview.
+        // The signed-in state sends this screen to the user's workspace.
         setUser(signedIn);
         return;
       }

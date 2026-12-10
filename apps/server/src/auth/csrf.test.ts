@@ -37,15 +37,20 @@ const validBodies: Record<string, object> = {
     password: PASSWORD,
   },
   "POST /api/auth/login": { email: EMAIL, password: PASSWORD },
+  "POST /api/workspaces": { name: "Created without a token" },
+  "POST /api/workspaces/": { name: "Created without a token" },
+  "PATCH /api/workspaces/:id": { name: "Renamed without a token" },
 };
 
 /** Everything a mutation could change. Grows with the schema. */
 async function snapshot() {
-  const [users, sessions] = await Promise.all([
+  const [users, sessions, workspaces, memberships] = await Promise.all([
     db.user.findMany({ orderBy: { id: "asc" } }),
     db.session.findMany({ orderBy: { id: "asc" } }),
+    db.workspace.findMany({ orderBy: { id: "asc" } }),
+    db.membership.findMany({ orderBy: { id: "asc" } }),
   ]);
-  return { users, sessions };
+  return { users, sessions, workspaces, memberships };
 }
 
 describe("GET /api/auth/csrf", () => {
@@ -69,6 +74,8 @@ describe("CSRF protection on state-changing routes", () => {
         "POST /api/auth/register",
         "POST /api/auth/login",
         "POST /api/auth/logout",
+        "POST /api/workspaces",
+        "PATCH /api/workspaces/:id",
       ]),
     );
   });
@@ -92,6 +99,15 @@ describe("CSRF protection on state-changing routes", () => {
       }),
       SESSION_COOKIE,
     );
+    // A workspace the user administers, so `:id` routes would otherwise act on it.
+    const created = await injectWithCsrf(app, {
+      method: "POST",
+      url: "/api/workspaces",
+      payload: { name: "Owned" },
+      cookies: { [SESSION_COOKIE]: session },
+    });
+    expect(created.statusCode).toBe(201);
+    const workspaceId = created.json<{ workspace: { id: string } }>().workspace.id;
     const own = await getCsrf(app);
     const other = await getCsrf(app);
 
@@ -105,7 +121,9 @@ describe("CSRF protection on state-changing routes", () => {
 
     expect(mutationRoutes.length).toBeGreaterThan(0);
     for (const route of mutationRoutes) {
-      const url = route.url.replace(/:[^/]+/g, randomUUID());
+      const url = route.url.startsWith("/api/workspaces/:id")
+        ? route.url.replace(":id", workspaceId)
+        : route.url.replace(/:[^/]+/g, randomUUID());
       for (const attempt of attempts) {
         const before = await snapshot();
         const response = await app.inject({

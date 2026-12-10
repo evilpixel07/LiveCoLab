@@ -2,11 +2,11 @@
 // The connection string comes from prisma.config.ts.
 
 generator client {
-  provider               = "prisma-client"
-  output                 = "../src/generated/prisma"
-  runtime                = "nodejs"
-  moduleFormat           = "esm"
-  importFileExtension    = "js"
+  provider            = "prisma-client"
+  output              = "../src/generated/prisma"
+  runtime             = "nodejs"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
 }
 
 datasource db {
@@ -14,14 +14,17 @@ datasource db {
 }
 
 model User {
-  id           String    @id @default(uuid()) @db.Uuid
+  id                String       @id @default(uuid()) @db.Uuid
   /// Stored lowercased; the API lowercases before every insert and lookup.
-  email        String    @unique
-  displayName  String    @map("display_name")
+  email             String       @unique
+  displayName       String       @map("display_name")
   /// Argon2id hash in PHC string format. The plain password is never stored.
-  passwordHash String    @map("password_hash")
-  createdAt    DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
-  sessions     Session[]
+  passwordHash      String       @map("password_hash")
+  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  sessions          Session[]
+  memberships       Membership[]
+  /// Workspaces this user created. A workspace keeps its creator, so a creator cannot be deleted.
+  createdWorkspaces Workspace[]
 
   @@map("users")
 }
@@ -39,4 +42,38 @@ model Session {
 
   @@index([userId])
   @@map("sessions")
+}
+
+/// Workspace roles, lowest to highest (ARCHITECTURE.md section 6.1).
+enum WorkspaceRole {
+  viewer
+  editor
+  admin
+
+  @@map("workspace_role")
+}
+
+model Workspace {
+  id          String       @id @default(uuid()) @db.Uuid
+  name        String
+  createdById String       @map("created_by") @db.Uuid
+  createdBy   User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  memberships Membership[]
+
+  @@map("workspaces")
+}
+
+model Membership {
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @map("workspace_id") @db.Uuid
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  userId      String        @map("user_id") @db.Uuid
+  user        User          @relation(fields: [userId], references: [id], onDelete: Cascade)
+  role        WorkspaceRole
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([workspaceId, userId])
+  @@index([userId])
+  @@map("memberships")
 }

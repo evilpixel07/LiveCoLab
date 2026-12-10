@@ -1,0 +1,80 @@
+import { expectNoAxeViolations } from "./a11y";
+import { SIGNED_IN_STATE } from "./auth-state";
+import { expect, test } from "./fixtures";
+
+// Registration is limited to 5 per hour per IP, so this file registers one account.
+
+test.describe("workspaces at 1440 px", () => {
+  test.use({ viewport: { width: 1440, height: 900 } });
+
+  test("creates a workspace and sees its overview with the empty state", async ({
+    page,
+    browser,
+  }) => {
+    const email = `workspace-${Date.now()}@example.test`;
+    await page.goto("/register");
+    await page.getByLabel("Email").fill(email);
+    await page.getByLabel("Display name").fill("Grace Hopper");
+    await page.getByLabel("Password").fill("a long enough password");
+    await page.getByRole("button", { name: "Create account" }).click();
+
+    // No workspace yet: the create-workspace screen.
+    await expect(page).toHaveURL(/\/w$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your workspace" }),
+    ).toBeVisible();
+    await expectNoAxeViolations(page);
+
+    // A blank name is caught before any request.
+    const name = page.getByLabel("Workspace name");
+    const createRequests: string[] = [];
+    page.on("request", (request) => {
+      if (request.url().endsWith("/api/workspaces")) createRequests.push(request.method());
+    });
+    await page.getByRole("button", { name: "Create workspace" }).click();
+    await expect(name).toHaveAttribute("aria-invalid", "true");
+    await expect(name).toHaveAccessibleDescription(
+      "Shown to everyone in the workspace. Up to 80 characters. Enter a workspace name.",
+    );
+    await expect(name).toBeFocused();
+    expect(createRequests).toEqual([]);
+
+    await name.fill("  Research team  ");
+    await expect(name).not.toHaveAttribute("aria-invalid", "true");
+    await page.getByRole("button", { name: "Create workspace" }).click();
+
+    // The creator lands on the new workspace's overview.
+    await expect(page).toHaveURL(/\/w\/[0-9a-f-]{36}$/);
+    const overview = page.url();
+    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    await expect(page.getByRole("banner")).toContainText("Research team");
+    await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toBeVisible();
+    const createChart = page.getByRole("button", { name: "Create chart" });
+    await expect(createChart).toBeVisible();
+    await expect(createChart).toHaveAttribute("aria-disabled", "true");
+    await expectNoAxeViolations(page);
+
+    // The workspace is stored: a reload shows it, and /w now opens it.
+    await page.reload();
+    await expect(page.getByRole("banner")).toContainText("Research team");
+    await page.goto("/w");
+    await expect(page).toHaveURL(overview);
+    await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toBeVisible();
+
+    // Another account is not a member, so the workspace is not found for it.
+    const other = await browser.newContext({ storageState: SIGNED_IN_STATE });
+    try {
+      const otherPage = await other.newPage();
+      const response = otherPage.waitForResponse((r) => r.url().includes("/api/workspaces/"));
+      await otherPage.goto(overview);
+      expect((await response).status()).toBe(404);
+      await expect(
+        otherPage.getByRole("heading", { level: 1, name: "Workspace not found" }),
+      ).toBeVisible();
+      await expect(otherPage.getByText("Research team")).toHaveCount(0);
+      await expectNoAxeViolations(otherPage);
+    } finally {
+      await other.close();
+    }
+  });
+});

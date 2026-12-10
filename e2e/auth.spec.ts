@@ -44,7 +44,7 @@ test.describe("sign-in and registration at 1440 px", () => {
     });
 
     // Signed-out visitors to app routes go to the sign-in screen.
-    await page.goto("/w/demo");
+    await page.goto("/w");
     await expect(page).toHaveURL(/\/signin$/);
     await page.getByRole("link", { name: "Create an account" }).click();
     await expect(page).toHaveURL(/\/register$/);
@@ -53,8 +53,11 @@ test.describe("sign-in and registration at 1440 px", () => {
     await page.getByLabel("Display name").fill("Ada Lovelace");
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Create account" }).click();
-    await expect(page).toHaveURL(/\/w\/demo$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    // A new account has no workspace yet, so it lands on the create-workspace screen.
+    await expect(page).toHaveURL(/\/w$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your workspace" }),
+    ).toBeVisible();
 
     const menu = page.getByRole("button", { name: "Account menu" });
     await menu.click();
@@ -63,7 +66,7 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expect(page.getByText(email)).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/signin$/);
-    await page.goto("/w/demo");
+    await page.goto("/w");
     await expect(page).toHaveURL(/\/signin$/);
     // The CSRF token is fetched on demand: for registering, and again after it for signing out.
     expect(csrfFetches).toBe(2);
@@ -85,8 +88,11 @@ test.describe("sign-in and registration at 1440 px", () => {
     });
     await page.getByLabel("Password").fill(password);
     await page.getByRole("button", { name: "Sign in" }).click();
-    await expect(page).toHaveURL(/\/w\/demo$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    // A new account has no workspace yet, so it lands on the create-workspace screen.
+    await expect(page).toHaveURL(/\/w$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your workspace" }),
+    ).toBeVisible();
     expect(loginStatuses).toEqual([403, 200]);
     expect(csrfFetches).toBe(4);
   });
@@ -209,8 +215,11 @@ test.describe("sign-in and registration at 1440 px", () => {
     await page.keyboard.press("Tab");
     await expectVisibleFocusRing(page.getByRole("button", { name: "Create account" }));
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/w\/demo$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    // A new account has no workspace yet, so it lands on the create-workspace screen.
+    await expect(page).toHaveURL(/\/w$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your workspace" }),
+    ).toBeVisible();
 
     const menu = page.getByRole("button", { name: "Account menu" });
     await tabTo(page, menu);
@@ -232,7 +241,10 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expect(page.getByLabel("Password")).toBeFocused();
     await page.keyboard.type(password);
     await page.keyboard.press("Enter");
-    await expect(page).toHaveURL(/\/w\/demo$/);
-    await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
+    // A new account has no workspace yet, so it lands on the create-workspace screen.
+    await expect(page).toHaveURL(/\/w$/);
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your workspace" }),
+    ).toBeVisible();
   });
 });

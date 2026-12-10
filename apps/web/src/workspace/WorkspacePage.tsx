@@ -1,11 +1,15 @@
+import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { generatePath, Link, useParams } from "react-router";
-import { EmptyState } from "../components/states";
+import { useAuth } from "../auth/AuthContext";
+import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
+import { getJson } from "../lib/api";
 import { AppShell } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
+import { parseWorkspace } from "./api";
+import type { Workspace } from "./api";
 
-// Until workspaces exist (a later task), the shell shows each section's empty state.
-
+// No chart is open on these pages, so each inspector section shows its empty state.
 const inspector: InspectorContent = {
   configure: (
     <EmptyState title="Nothing to configure" headingLevel={3}>
@@ -24,10 +28,100 @@ const inspector: InspectorContent = {
   ),
 };
 
+type LoadState =
+  | { kind: "loading" }
+  | { kind: "loaded"; workspace: Workspace }
+  | { kind: "not-found" }
+  | { kind: "failed" };
+
+/**
+ * The workspace overview lists its charts. Charts do not exist yet, so the list is always
+ * empty; the empty state offers Create chart to editors and admins, disabled until chart
+ * creation exists (PROPOSAL, PRD decisions).
+ */
+function ChartsOverview({ workspace }: { workspace: Workspace }) {
+  const canCreate = workspace.role !== "viewer";
+  return (
+    <EmptyState
+      title="No charts yet"
+      action={
+        canCreate ? (
+          <>
+            <button
+              type="button"
+              className="button button-primary"
+              aria-disabled="true"
+              aria-describedby="create-chart-note"
+            >
+              Create chart
+            </button>
+            <p id="create-chart-note" className="meta">
+              Chart creation is not available yet.
+            </p>
+          </>
+        ) : undefined
+      }
+    >
+      {canCreate
+        ? "Create a chart from a dataset and it appears here."
+        : "Charts that editors create appear here."}
+    </EmptyState>
+  );
+}
+
+/** Shown to non-members and for unknown workspace IDs; the server answers 404 for both. */
+function WorkspaceNotFound() {
+  return (
+    <main className="auth-loading">
+      <h1 className="page-title">Workspace not found</h1>
+      <EmptyState
+        title="This workspace isn’t available"
+        action={<Link to="/w">Go to your workspaces</Link>}
+      >
+        It doesn’t exist, or the account you’re signed in with isn’t a member.
+      </EmptyState>
+    </main>
+  );
+}
+
 export function WorkspacePage() {
+  const { setUser } = useAuth();
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
   const section = params["*"] ?? "";
+  const [state, setState] = useState<LoadState>({ kind: "loading" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let active = true;
+    setState({ kind: "loading" });
+    getJson(`/api/workspaces/${encodeURIComponent(workspaceId)}`).then(
+      ({ status, body }) => {
+        if (!active) return;
+        if (status === 401) {
+          setUser(null);
+          return;
+        }
+        if (status === 404) {
+          setState({ kind: "not-found" });
+          return;
+        }
+        const workspace = status === 200 ? parseWorkspace(body) : null;
+        setState(workspace === null ? { kind: "failed" } : { kind: "loaded", workspace });
+      },
+      () => {
+        if (active) setState({ kind: "failed" });
+      },
+    );
+    return () => {
+      active = false;
+    };
+  }, [workspaceId, attempt, setUser]);
+
+  if (state.kind === "not-found") {
+    return <WorkspaceNotFound />;
+  }
+
   const links = {
     charts: generatePath("/w/:workspaceId", { workspaceId }),
     datasets: generatePath("/w/:workspaceId/datasets", { workspaceId }),
@@ -38,11 +132,7 @@ export function WorkspacePage() {
   let content: ReactNode;
   if (section === "") {
     title = "Charts";
-    content = (
-      <EmptyState title="No charts yet">
-        Create a chart from a dataset and it appears here.
-      </EmptyState>
-    );
+    content = state.kind === "loaded" ? <ChartsOverview workspace={state.workspace} /> : null;
   } else if (section === "datasets") {
     title = "Datasets";
     content = (
@@ -64,9 +154,19 @@ export function WorkspacePage() {
     );
   }
 
+  if (state.kind === "loading") {
+    content = <LoadingSkeleton shape="table" label="Loading the workspace" />;
+  } else if (state.kind === "failed") {
+    content = (
+      <FailedState title="Could not load this workspace" onRetry={() => setAttempt((n) => n + 1)}>
+        Check your connection and try again.
+      </FailedState>
+    );
+  }
+
   return (
     <AppShell
-      workspaceName={`Workspace ${workspaceId}`}
+      workspaceName={state.kind === "loaded" ? state.workspace.name : ""}
       title={title}
       links={links}
       inspector={inspector}

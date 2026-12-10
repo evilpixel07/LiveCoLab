@@ -18,8 +18,15 @@ function renderAt(path: string, user: AuthUser): string {
 }
 
 describe("AppRoutes", () => {
-  it("renders the workspace shell for a deep link", () => {
-    expect(renderAt("/w/x/charts/1", signedIn)).toContain("Workspace x");
+  it("renders the workspace shell for a deep link while the workspace loads", () => {
+    const html = renderAt("/w/x/charts/1", signedIn);
+    expect(html).toContain('aria-label="Workspace"');
+    expect(html).toContain("Loading the workspace");
+  });
+
+  it("loads the signed-in user's workspaces at /w", () => {
+    expect(renderAt("/w", signedIn)).toContain("Loading your workspaces");
+    expect(renderAt("/w", undefined)).toContain("Checking your session");
   });
 
   it("renders the rail and the inspector tabs in the workspace shell", () => {
@@ -41,7 +48,8 @@ describe("AppRoutes", () => {
 
   it("shows the workspace shell only to signed-in users", () => {
     expect(renderAt("/w/x", undefined)).toContain("Checking your session");
-    expect(renderAt("/w/x", null)).not.toContain("Workspace x");
+    expect(renderAt("/w/x", null)).not.toContain("Loading the workspace");
+    expect(renderAt("/w", null)).not.toContain("Loading your workspaces");
   });
 
   it("renders the sign-in and registration forms with labeled fields", () => {
