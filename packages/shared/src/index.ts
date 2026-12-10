@@ -17,6 +17,24 @@ export {
   type InviteSummary,
 } from "./invites.js";
 export {
+  PERMISSION_ACTIONS,
+  can,
+  effectiveChartLevel,
+  resourceWorkspaceId,
+  type AuthoredResource,
+  type ChartLevel,
+  type ChartOverrideLevel,
+  type ChartResource,
+  type DatasetResource,
+  type Membership,
+  type PermissionAction,
+  type Principal,
+  type Resource,
+  type TokenPrincipal,
+  type UserPrincipal,
+  type WorkspaceResource,
+} from "./permissions/index.js";
+export {
   workspaceBodySchema,
   workspaceListResponseSchema,
   workspaceNameSchema,

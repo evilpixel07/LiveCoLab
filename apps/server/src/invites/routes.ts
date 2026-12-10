@@ -4,6 +4,7 @@ import {
   INVITE_TTL_MS,
   inviteCreateBodySchema,
   inviteTokenSchema,
+  type WorkspaceResource,
   type WorkspaceRole,
 } from "@livecolab/shared";
 import type { FastifyInstance, FastifyReply, FastifyRequest } from "fastify";
@@ -11,6 +12,7 @@ import { z } from "zod";
 import { fieldErrors, type RateLimit } from "../auth/routes.js";
 import { requestSession } from "../auth/session.js";
 import type { Db } from "../db.js";
+import { permissionGuard, workspaceLoader, type ResourceLoader } from "../permissions/guard.js";
 import { Prisma } from "../generated/prisma/client.js";
 
 /** Invite page lookups and accepts per client IP (PROPOSAL, ARCHITECTURE.md section 7). */
@@ -30,14 +32,11 @@ export interface InviteRoutesOptions {
   rateLimit: RateLimit;
 }
 
-const workspaceParamsSchema = z.strictObject({ id: z.uuid() });
 const inviteIdParamsSchema = z.strictObject({ inviteId: z.uuid() });
 const tokenParamsSchema = z.strictObject({ token: inviteTokenSchema });
 // Accept takes no input. A client may send no body or an empty JSON object.
 const emptyBodySchema = z.strictObject({}).optional();
 
-const NOT_FOUND = { error: "not_found" } as const;
-const FORBIDDEN = { error: "forbidden" } as const;
 const INVITE_INVALID = { error: "invite_invalid", message: INVITE_INVALID_MESSAGE } as const;
 
 /** SHA-256 of an invite token, hex encoded. Only this value is stored in the database. */
@@ -104,30 +103,20 @@ export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) 
     return session;
   }
 
-  /**
-   * The caller's role in a workspace, or null after answering 404 (not a member) or 403 (not an
-   * admin). This is the minimal admin check until the shared `can()` resolver replaces it.
-   */
-  async function requireAdmin(
-    workspaceId: string,
-    userId: string,
-    reply: FastifyReply,
-  ): Promise<WorkspaceRole | null> {
-    const membership = await db.membership.findUnique({
-      where: { workspaceId_userId: { workspaceId, userId } },
-      select: { role: true },
+  /** Loads the invite named by the `:inviteId` parameter, with its stored workspace. */
+  const loadInvite: ResourceLoader<WorkspaceResource & { inviteId: string }> = async (request) => {
+    const params = inviteIdParamsSchema.safeParse(request.params);
+    if (!params.success) return null;
+    const invite = await db.invite.findUnique({
+      where: { id: params.data.inviteId },
+      select: { id: true, workspaceId: true },
     });
-    if (membership === null) {
-      await reply.code(404).send(NOT_FOUND);
-      return null;
-    }
-    if (membership.role !== "admin") {
-      await reply.code(403).send(FORBIDDEN);
-      return null;
-    }
-    return membership.role;
-  }
-
+    return invite === null
+      ? null
+      : { kind: "workspace", workspaceId: invite.workspaceId, inviteId: invite.id };
+  };
+  const manageInvites = permissionGuard(db, "member.manage", workspaceLoader(db));
+  const manageInvite = permissionGuard(db, "member.manage", loadInvite);
   /**
    * Marks the invite used and creates the membership in one transaction. The conditional update
    * lets only one accept use an invite. A caller who is already a member keeps their role, and
@@ -170,88 +159,88 @@ export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) 
   return async function invitePlugin(app: FastifyInstance): Promise<void> {
     // Admins create an invite with a role. The raw token and the link built from APP_ORIGIN are
     // in this response only; the database keeps the token's hash.
-    app.post("/workspaces/:id/invites", async (request, reply) => {
-      const session = await signedIn(request, reply);
-      if (session === null) return reply;
-      const params = workspaceParamsSchema.safeParse(request.params);
-      if (!params.success) return reply.code(404).send(NOT_FOUND);
-      if ((await requireAdmin(params.data.id, session.user.id, reply)) === null) return reply;
-      const parsed = inviteCreateBodySchema.safeParse(request.body);
-      if (!parsed.success) {
-        return reply.code(400).send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
-      }
-      const token = randomBytes(32).toString("base64url");
-      const now = new Date();
-      const invite = await db.invite.create({
-        data: {
-          workspaceId: params.data.id,
-          tokenHash: hashInviteToken(token),
-          role: parsed.data.role,
-          expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
-          createdById: session.user.id,
-          createdAt: now,
-        },
-        select: summarySelect,
-      });
-      return reply.code(201).send({ invite: summary(invite, now), token, link: inviteLink(token) });
-    });
+    app.post(
+      "/workspaces/:id/invites",
+      { preHandler: manageInvites.preHandler },
+      async (request, reply) => {
+        const { session, resource } = manageInvites.access(request);
+        const parsed = inviteCreateBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply
+            .code(400)
+            .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
+        }
+        const token = randomBytes(32).toString("base64url");
+        const now = new Date();
+        const invite = await db.invite.create({
+          data: {
+            workspaceId: resource.workspaceId,
+            tokenHash: hashInviteToken(token),
+            role: parsed.data.role,
+            expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
+            createdById: session.user.id,
+            createdAt: now,
+          },
+          select: summarySelect,
+        });
+        return reply
+          .code(201)
+          .send({ invite: summary(invite, now), token, link: inviteLink(token) });
+      },
+    );
 
     // Admins list the workspace's invites, newest first: all active ones and the newest inactive
     // ones. Tokens are never listed.
-    app.get("/workspaces/:id/invites", async (request, reply) => {
-      const session = await signedIn(request, reply);
-      if (session === null) return reply;
-      const params = workspaceParamsSchema.safeParse(request.params);
-      if (!params.success) return reply.code(404).send(NOT_FOUND);
-      if ((await requireAdmin(params.data.id, session.user.id, reply)) === null) return reply;
-      const now = new Date();
-      const activeWhere = { usedAt: null, revokedAt: null, expiresAt: { gt: now } };
-      const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
-      const [active, inactive] = await Promise.all([
-        db.invite.findMany({
-          where: { workspaceId: params.data.id, ...activeWhere },
-          orderBy: [...orderBy],
-          select: summarySelect,
-        }),
-        db.invite.findMany({
-          where: { workspaceId: params.data.id, NOT: activeWhere },
-          orderBy: [...orderBy],
-          take: INACTIVE_INVITE_LIST_LIMIT,
-          select: summarySelect,
-        }),
-      ]);
-      const invites = [...active, ...inactive].sort(
-        (a, b) =>
-          b.createdAt.getTime() - a.createdAt.getTime() || (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
-      );
-      return { invites: invites.map((invite) => summary(invite, now)) };
-    });
+    app.get(
+      "/workspaces/:id/invites",
+      { preHandler: manageInvites.preHandler },
+      async (request) => {
+        const { resource } = manageInvites.access(request);
+        const now = new Date();
+        const activeWhere = { usedAt: null, revokedAt: null, expiresAt: { gt: now } };
+        const orderBy = [{ createdAt: "desc" }, { id: "desc" }] as const;
+        const [active, inactive] = await Promise.all([
+          db.invite.findMany({
+            where: { workspaceId: resource.workspaceId, ...activeWhere },
+            orderBy: [...orderBy],
+            select: summarySelect,
+          }),
+          db.invite.findMany({
+            where: { workspaceId: resource.workspaceId, NOT: activeWhere },
+            orderBy: [...orderBy],
+            take: INACTIVE_INVITE_LIST_LIMIT,
+            select: summarySelect,
+          }),
+        ]);
+        const invites = [...active, ...inactive].sort(
+          (a, b) =>
+            b.createdAt.getTime() - a.createdAt.getTime() ||
+            (a.id < b.id ? 1 : a.id > b.id ? -1 : 0),
+        );
+        return { invites: invites.map((invite) => summary(invite, now)) };
+      },
+    );
 
     // Admins revoke an invite. The workspace comes from the stored invite. Revoking an invite
     // that is already used or revoked changes nothing.
-    app.delete("/invites/:inviteId", async (request, reply) => {
-      const session = await signedIn(request, reply);
-      if (session === null) return reply;
-      const params = inviteIdParamsSchema.safeParse(request.params);
-      if (!params.success) return reply.code(404).send(NOT_FOUND);
-      const invite = await db.invite.findUnique({
-        where: { id: params.data.inviteId },
-        select: { workspaceId: true },
-      });
-      if (invite === null) return reply.code(404).send(NOT_FOUND);
-      if ((await requireAdmin(invite.workspaceId, session.user.id, reply)) === null) return reply;
-      // The admin condition is part of the update, like workspace rename.
-      await db.invite.updateMany({
-        where: {
-          id: params.data.inviteId,
-          usedAt: null,
-          revokedAt: null,
-          workspace: { memberships: { some: { userId: session.user.id, role: "admin" } } },
-        },
-        data: { revokedAt: new Date() },
-      });
-      return reply.code(204).send();
-    });
+    app.delete(
+      "/invites/:inviteId",
+      { preHandler: manageInvite.preHandler },
+      async (request, reply) => {
+        const { session, resource } = manageInvite.access(request);
+        // The admin condition is part of the update, like workspace rename.
+        await db.invite.updateMany({
+          where: {
+            id: resource.inviteId,
+            usedAt: null,
+            revokedAt: null,
+            workspace: { memberships: { some: { userId: session.user.id, role: "admin" } } },
+          },
+          data: { revokedAt: new Date() },
+        });
+        return reply.code(204).send();
+      },
+    );
 
     // A signed-in user sees which workspace and role the invite is for. Unknown, malformed,
     // expired, used, and revoked tokens all get the same answer.
