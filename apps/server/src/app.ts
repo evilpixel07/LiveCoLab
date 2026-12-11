@@ -40,6 +40,8 @@ export interface AppOptions {
   authRateLimits?: AuthRateLimits;
   /** Overrides the per-IP limit on invite lookups and accepts. Default: `INVITE_RATE_LIMIT`. */
   inviteRateLimit?: RateLimit;
+  /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
+  sessionSweepIntervalMs?: number;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -137,6 +139,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
   });
 
+  // Before the routes, so they can reach `app.realtime` to cut off sockets after a change.
+  attachSocketServer(app, {
+    db: options.db,
+    appOrigin: options.appOrigin,
+    sessionSweepIntervalMs: options.sessionSweepIntervalMs,
+  });
+
   await app.register(
     authRoutes({
       db: options.db,
@@ -155,7 +164,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: "/api" },
   );
   await app.register(chartRoutes({ db: options.db }), { prefix: "/api" });
-  attachSocketServer(app, { db: options.db, appOrigin: options.appOrigin });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

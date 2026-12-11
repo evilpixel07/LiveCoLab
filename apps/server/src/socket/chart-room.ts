@@ -1,8 +1,12 @@
 import {
   chartJoinPayloadSchema,
   chartLeavePayloadSchema,
+  effectiveChartLevel,
   type ChartJoinAck,
   type ChartLeaveAck,
+  type ChartLevel,
+  type ChartResource,
+  type Membership,
 } from "@livecolab/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { ActiveSession } from "../auth/session.js";
@@ -37,8 +41,35 @@ function replier<T>(ack: unknown): (response: T) => void {
   };
 }
 
+/** What `userId` may do on a chart they can view, judged against stored records. */
+export interface ChartViewAccess {
+  resource: ChartResource;
+  membership: Membership;
+  level: Exclude<ChartLevel, "none">;
+}
+
+/**
+ * The user's current access to a chart: the stored chart and its workspace, checked for
+ * `chart.view` with `can()` against the user's stored membership. Null for an unknown chart, a
+ * non-member, and a member without view access. `chart:join` and live revocation both use it.
+ */
+export async function chartViewAccess(
+  db: Db,
+  chartId: string,
+  userId: string,
+): Promise<ChartViewAccess | null> {
+  const resource = await loadChartResource(db, chartId, userId);
+  if (resource === null) return null;
+  const access = await authorize(db, userId, "chart.view", resource);
+  if (!access.ok) return null;
+  const level = effectiveChartLevel(access.membership, resource, resource.override);
+  // `chart.view` passed, so the level is at least view.
+  if (level === "none") return null;
+  return { resource, membership: access.membership, level };
+}
+
 /** Takes the socket out of a chart's room and forgets its level there. */
-async function leaveChart(socket: RealtimeSocket, chartId: string): Promise<void> {
+export async function leaveChart(socket: RealtimeSocket, chartId: string): Promise<void> {
   // Chart IDs are validated UUIDs, so they are safe object keys.
   // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
   delete socket.data.charts[chartId];
@@ -59,8 +90,12 @@ async function leaveChart(socket: RealtimeSocket, chartId: string): Promise<void
  * read is still delivered. Operations can therefore arrive before the snapshot; a client applies
  * those with a revision above the snapshot's and ignores the rest.
  *
- * Not here yet: `sinceRevision` and `chart:replay` (reconnect), `op:submit`, and pushing
- * `access:changed` when access changes while a socket is in the room (live revocation).
+ * Access is checked again after the socket joins the room. An access change committed after the
+ * first check is then either seen by the second check or, when it commits later, finds the
+ * socket in the room when `recomputeChartAccess` runs, so a join cannot keep a level that a
+ * committed change removed.
+ *
+ * Not here yet: `sinceRevision` and `chart:replay` (reconnect) and `op:submit`.
  */
 export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoomDeps): void {
   const { db, log, currentSession, endSession } = deps;
@@ -77,21 +112,23 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       const session = await currentSession(socket);
       if (session === null) return UNAUTHENTICATED;
       const userId = session.user.id;
-      const resource = await loadChartResource(db, chartId, userId);
-      const access = resource === null ? null : await authorize(db, userId, "chart.view", resource);
-      if (resource === null || access === null || !access.ok) {
+      const access = await chartViewAccess(db, chartId, userId);
+      if (access === null) {
         await leaveChart(socket, chartId);
         return NOT_FOUND;
       }
       await socket.join(chartRoom(chartId));
-      const snapshot = await readChartSnapshot(db, resource, access.membership);
-      if (snapshot === null) {
+      socket.data.charts[chartId] = access.level;
+      const snapshot = await readChartSnapshot(db, access.resource, access.membership);
+      const current = snapshot === null ? null : await chartViewAccess(db, chartId, userId);
+      // Not in the room any more: live revocation evicted the socket while this join ran.
+      if (snapshot === null || current === null || !socket.rooms.has(chartRoom(chartId))) {
         await leaveChart(socket, chartId);
         return NOT_FOUND;
       }
-      socket.data.charts[chartId] = snapshot.level;
-      socket.emit("chart:snapshot", { chartId, ...snapshot });
-      return { ok: true, chartId, level: snapshot.level };
+      socket.data.charts[chartId] = current.level;
+      socket.emit("chart:snapshot", { chartId, ...snapshot, level: current.level });
+      return { ok: true, chartId, level: current.level };
     };
     join().then(
       (response) => {

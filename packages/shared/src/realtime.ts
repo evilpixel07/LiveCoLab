@@ -23,5 +23,15 @@ export type ChartRoomErrorCode =
 export type ChartJoinAck =
   { ok: true; chartId: string; level: ChartLevel } | { ok: false; code: ChartRoomErrorCode };
 
+/**
+ * `access:changed`: the caller's level on a joined chart changed after a committed access
+ * change. `none` means the socket has left the chart's room and receives nothing more for it;
+ * any other level means it stays subscribed at that level.
+ */
+export interface AccessChangedPayload {
+  chartId: string;
+  level: ChartLevel;
+}
+
 /** Acknowledgement of `chart:leave`. */
 export type ChartLeaveAck = { ok: true } | { ok: false; code: ChartRoomErrorCode };

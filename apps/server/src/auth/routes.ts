@@ -200,13 +200,13 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
       if (session === null) {
         return reply.code(401).send({ error: "unauthenticated" });
       }
-      // Revokes only this session; the user's other sessions stay valid. When the Socket.IO
-      // server exists, logout also emits `session:revoked` to this session's sockets after this
-      // update commits and disconnects them.
+      // Revokes only this session; the user's other sessions and their sockets stay valid.
       await db.session.updateMany({
         where: { id: session.sessionId, revokedAt: null },
         data: { revokedAt: new Date() },
       });
+      // The revocation has committed: tell this session's sockets and disconnect them.
+      app.realtime.endSession(session.sessionId);
       return reply.code(204).send();
     });
 

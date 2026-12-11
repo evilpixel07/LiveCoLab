@@ -2,7 +2,22 @@ import type { AddressInfo } from "node:net";
 import type { FastifyInstance } from "fastify";
 import { io, type Socket } from "socket.io-client";
 import { SESSION_COOKIE } from "../auth/session.js";
+import { chartRoom } from "../socket/chart-room.js";
 import { TEST_APP_ORIGIN } from "./http.js";
+
+/** The event `broadcastToChart` sends. */
+export const TEST_BROADCAST = "test:broadcast";
+
+/**
+ * Sends a test-only event to everyone in a chart's room, standing in for the chart updates the
+ * operation pipeline will broadcast. Production code never sends it.
+ */
+export function broadcastToChart(app: FastifyInstance, chartId: string, seq: number): void {
+  const room = app.io.to(chartRoom(chartId)) as unknown as {
+    emit(event: string, payload: unknown): boolean;
+  };
+  room.emit(TEST_BROADCAST, { chartId, seq });
+}
 
 /** Starts the app on a free loopback port and returns its base URL. */
 export async function listen(app: FastifyInstance): Promise<string> {

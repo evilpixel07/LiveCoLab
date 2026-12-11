@@ -49,6 +49,7 @@ export {
 export {
   chartJoinPayloadSchema,
   chartLeavePayloadSchema,
+  type AccessChangedPayload,
   type ChartJoinAck,
   type ChartLeaveAck,
   type ChartRoomErrorCode,

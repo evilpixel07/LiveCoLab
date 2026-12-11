@@ -1,15 +1,17 @@
-import type { ChartLevel } from "@livecolab/shared";
+import type { AccessChangedPayload, ChartLevel } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
 import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/session.js";
 import type { ChartSnapshot } from "../charts/snapshot.js";
 import type { Db } from "../db.js";
 import { registerChartRoomHandlers } from "./chart-room.js";
+import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
 export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
   "session:revoked": (payload: Record<string, never>) => void;
+  "access:changed": (payload: AccessChangedPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
@@ -33,12 +35,15 @@ declare module "fastify" {
   interface FastifyInstance {
     /** The Socket.IO server on this app's HTTP server. */
     io: RealtimeServer;
+    /** Cuts off connected sockets when a session ends or access drops. */
+    realtime: Revocation;
   }
 }
 
 /**
- * Largest message a client may send, in bytes (PROPOSAL, PRD decisions). Socket.IO's default is
- * 1 MB; no client event needs more than the 16 KB operation cap plus framing.
+ * Largest message a client may send: 64 KiB (65,536 bytes, owner-approved, PRD decision D21).
+ * Socket.IO's default is 1 MB; no client event needs more than the 16 KB operation cap plus
+ * framing.
  */
 export const SOCKET_MAX_MESSAGE_BYTES = 64 * 1024;
 
@@ -46,6 +51,8 @@ export interface SocketServerOptions {
   db: Db;
   /** Handshakes must come from this Origin (`Config.appOrigin`). */
   appOrigin: string;
+  /** How often to end the sessions of sockets whose session expired. Default: 30 s. */
+  sessionSweepIntervalMs?: number;
 }
 
 /** The rooms a socket joins at connection, used to reach one session or every session of a user. */
@@ -61,8 +68,12 @@ export function userRoom(userId: string): string {
  * (ARCHITECTURE.md sections 6.3 and 7). A handshake is refused unless its Origin is
  * `appOrigin` and its session cookie names an active session, checked exactly as HTTP requests
  * are. Accepted sockets join `session:<id>` and `user:<id>` and may join chart rooms.
+ * `app.realtime` cuts connected sockets off when their session ends or their access drops.
  */
-export function attachSocketServer(app: FastifyInstance, { db, appOrigin }: SocketServerOptions) {
+export function attachSocketServer(
+  app: FastifyInstance,
+  { db, appOrigin, sessionSweepIntervalMs = SESSION_SWEEP_INTERVAL_MS }: SocketServerOptions,
+) {
   const io: RealtimeServer = new Server(app.server, {
     path: "/socket.io",
     serveClient: false,
@@ -110,11 +121,22 @@ export function attachSocketServer(app: FastifyInstance, { db, appOrigin }: Sock
     registerChartRoomHandlers(socket, { db, log: app.log, currentSession, endSession });
   });
 
+  const realtime = createRevocation({ io, db });
+  // Sessions that expire, rather than log out, have no event to react to, so a timer finds them.
+  const sweep = setInterval(() => {
+    realtime.sweepEndedSessions().catch((err: unknown) => {
+      app.log.error({ err }, "socket session sweep failed");
+    });
+  }, sessionSweepIntervalMs);
+  sweep.unref();
+
   // Upgraded connections are not tracked by the HTTP server, so close them before it closes.
   app.addHook("preClose", async () => {
+    clearInterval(sweep);
     io.local.disconnectSockets(true);
     io.engine.close();
   });
 
   app.decorate("io", io);
+  app.decorate("realtime", realtime);
 }
