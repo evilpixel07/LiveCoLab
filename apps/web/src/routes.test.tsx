@@ -9,7 +9,9 @@ const signedIn: AuthUser = { id: "u1", email: "ada@example.test", displayName: "
 
 function renderAt(path: string, user: AuthUser): string {
   return renderToString(
-    <AuthContext.Provider value={{ user, setUser: () => undefined }}>
+    <AuthContext.Provider
+      value={{ user, setUser: () => undefined, signOut: () => Promise.resolve(false) }}
+    >
       <MemoryRouter initialEntries={[path]}>
         <AppRoutes />
       </MemoryRouter>

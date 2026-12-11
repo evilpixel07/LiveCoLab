@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useState } from "react";
+import { createContext, useCallback, useContext, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Navigate } from "react-router";
 import { LoadingSkeleton } from "../components/states";
@@ -11,6 +11,7 @@ import {
   discardPendingEdits,
   sessionEndedNotice,
 } from "../charts/pendingStorage";
+import { ownSignOut } from "./session";
 
 export interface User {
   id: string;
@@ -30,6 +31,11 @@ export interface AuthState {
    * Cleared when someone signs in.
    */
   sessionNotice?: string | null;
+  /**
+   * Signs out from this tab without reporting it as a server-ended session. True when the
+   * session has ended (204, or 401 when it had already ended).
+   */
+  signOut: () => Promise<boolean>;
 }
 
 /**
@@ -41,6 +47,7 @@ export const WORKSPACES_PATH = "/w";
 export const AuthContext = createContext<AuthState>({
   user: undefined,
   setUser: () => undefined,
+  signOut: () => Promise.resolve(false),
 });
 
 export function useAuth(): AuthState {
@@ -91,24 +98,38 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // When the server ends the session (logout elsewhere, expiry, or a revocation while offline),
   // the tab's unsaved edits are discarded with a count notice and the user goes to sign-in.
   const [sessionNotice, setSessionNotice] = useState<string | null>(null);
+  // This tab's own sign-out is not reported as a server-ended session.
+  const [signOutTracker] = useState(() => ownSignOut());
+  const signOut = useCallback(async () => {
+    const ended = await signOutTracker.run();
+    if (ended) {
+      setSessionNotice(null);
+      setUser(null);
+    }
+    return ended;
+  }, [signOutTracker]);
   useEffect(() => {
     if (userId === undefined) return;
     setSessionNotice(null);
+    signOutTracker.reset();
     const connection = connectRealtime();
-    const unwatch = watchSession(connection, () => {
-      const discarded = discardPendingEdits(browserSessionStorage());
-      setSessionNotice(sessionEndedNotice(discarded));
-      setUser(null);
-    });
+    const unwatch = watchSession(
+      connection,
+      signOutTracker.guard(() => {
+        const discarded = discardPendingEdits(browserSessionStorage());
+        setSessionNotice(sessionEndedNotice(discarded));
+        setUser(null);
+      }),
+    );
     setSocket(connection);
     return () => {
       unwatch();
       connection.disconnect();
       setSocket(null);
     };
-  }, [userId]);
+  }, [userId, signOutTracker]);
   return (
-    <AuthContext.Provider value={{ user, setUser, sessionNotice }}>
+    <AuthContext.Provider value={{ user, setUser, sessionNotice, signOut }}>
       <RealtimeContext.Provider value={socket}>{children}</RealtimeContext.Provider>
     </AuthContext.Provider>
   );

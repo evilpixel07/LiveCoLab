@@ -10,6 +10,7 @@ import type {
 } from "@livecolab/shared";
 import type { Socket } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { ownSignOut } from "../auth/session";
 import { RECONNECT_BACKOFF, backoffDelay, watchSession } from "../realtime/socket";
 import { discardPendingEdits, pendingStorageKey, sessionEndedNotice } from "./pendingStorage";
 import {
@@ -484,13 +485,43 @@ describe("session end", () => {
   });
 
   /** What the auth provider does when the session ends: discard with a count, then sign in. */
-  function watch(socket: FakeSocket) {
+  function watch(socket: FakeSocket, signOut = ownSignOut(() => Promise.resolve(true))) {
     const notices: string[] = [];
-    watchSession(socket as unknown as Socket, () => {
-      notices.push(sessionEndedNotice(discardPendingEdits(storage)));
-    });
+    watchSession(
+      socket as unknown as Socket,
+      signOut.guard(() => {
+        notices.push(sessionEndedNotice(discardPendingEdits(storage)));
+      }),
+    );
     return notices;
   }
+
+  it("shows no session notice for this tab's own sign-out", async () => {
+    const socket = new FakeSocket();
+    // The logout route sends session:revoked to this tab's socket before it replies.
+    const signOut = ownSignOut(() => {
+      socket.emit("session:revoked", {});
+      return Promise.resolve(true);
+    });
+    const notices = watch(socket, signOut);
+    expect(await signOut.run()).toBe(true);
+    socket.emit("session:revoked", {});
+    expect(notices).toEqual([]);
+  });
+
+  it("reports a later server-ended session after a failed sign-out", async () => {
+    const socket = new FakeSocket();
+    let attempt = 0;
+    const signOut = ownSignOut(() => {
+      attempt += 1;
+      return attempt === 1 ? Promise.resolve(false) : Promise.reject(new Error("offline"));
+    });
+    const notices = watch(socket, signOut);
+    expect(await signOut.run()).toBe(false);
+    await expect(signOut.run()).rejects.toThrow("offline");
+    socket.emit("session:revoked", {});
+    expect(notices).toEqual(["Your session ended. Sign in again to continue."]);
+  });
 
   it("discards every mirrored queue with a count on session:revoked", () => {
     const store = readyStore();

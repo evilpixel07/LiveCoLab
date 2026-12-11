@@ -1,12 +1,11 @@
 import { useEffect, useRef, useState } from "react";
 import type { FocusEvent } from "react";
 import { useAuth } from "../auth/AuthContext";
-import { endSession } from "../auth/session";
 import { AlertIcon, UserIcon } from "../components/icons";
 
 /** Header menu with the signed-in account and the sign-out control. */
 export function AccountMenu() {
-  const { user, setUser } = useAuth();
+  const { user, signOut: endSession } = useAuth();
   const [open, setOpen] = useState(false);
   const [signingOut, setSigningOut] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -52,10 +51,7 @@ export function AccountMenu() {
     setError(null);
     try {
       // A 401 means the session had already ended; either way the user is signed out.
-      if (await endSession()) {
-        setUser(null);
-        return;
-      }
+      if (await endSession()) return;
       setError("Could not sign out. Try again.");
     } catch {
       setError("Could not reach the server. Check your connection and try again.");
