@@ -1,9 +1,16 @@
-import type { AccessChangedPayload, ChartLevel } from "@livecolab/shared";
+import type {
+  AccessChangedPayload,
+  ChartLevel,
+  OpAppliedPayload,
+  OpRejectedPayload,
+} from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
 import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/session.js";
 import type { ChartSnapshot } from "../charts/snapshot.js";
 import type { Db } from "../db.js";
+import { OrderedDelivery } from "../ops/ordered-delivery.js";
+import { registerOpHandlers } from "../ops/pipeline.js";
 import { registerChartRoomHandlers } from "./chart-room.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
@@ -12,12 +19,15 @@ export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
   "session:revoked": (payload: Record<string, never>) => void;
   "access:changed": (payload: AccessChangedPayload) => void;
+  "op:applied": (payload: OpAppliedPayload) => void;
+  "op:rejected": (payload: OpRejectedPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
 export interface ClientToServerEvents {
   "chart:join": (payload: unknown, ack: unknown) => void;
   "chart:leave": (payload: unknown, ack: unknown) => void;
+  "op:submit": (payload: unknown, ack: unknown) => void;
 }
 
 /** What the handshake stores on each socket. */
@@ -116,9 +126,11 @@ export function attachSocketServer(
     );
   });
 
+  const delivery = new OrderedDelivery();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
     registerChartRoomHandlers(socket, { db, log: app.log, currentSession, endSession });
+    registerOpHandlers(socket, { db, io, log: app.log, delivery, currentSession, endSession });
   });
 
   const realtime = createRevocation({ io, db });

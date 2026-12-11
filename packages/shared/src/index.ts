@@ -29,6 +29,18 @@ export {
   type InviteSummary,
 } from "./invites.js";
 export {
+  OP_MAX_PAYLOAD_BYTES,
+  OP_RATE_LIMIT,
+  opSubmitPayloadSchema,
+  type CellValue,
+  type OpAppliedPayload,
+  type OpRejectedPayload,
+  type OpRejectionCode,
+  type OpSubmitAck,
+  type OpSubmitPayload,
+  type SetFieldPath,
+} from "./operations.js";
+export {
   PERMISSION_ACTIONS,
   can,
   effectiveChartLevel,

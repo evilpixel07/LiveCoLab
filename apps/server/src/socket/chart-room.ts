@@ -34,7 +34,7 @@ const UNAUTHENTICATED = { ok: false, code: "unauthenticated" } as const;
 const UNAVAILABLE = { ok: false, code: "unavailable" } as const;
 
 /** The client's acknowledgement callback, or a no-op when it sent none. */
-function replier<T>(ack: unknown): (response: T) => void {
+export function replier<T>(ack: unknown): (response: T) => void {
   if (typeof ack !== "function") return () => undefined;
   return (response) => {
     (ack as (response: T) => void)(response);
@@ -95,7 +95,8 @@ export async function leaveChart(socket: RealtimeSocket, chartId: string): Promi
  * socket in the room when `recomputeChartAccess` runs, so a join cannot keep a level that a
  * committed change removed.
  *
- * Not here yet: `sinceRevision` and `chart:replay` (reconnect) and `op:submit`.
+ * Not here yet: `sinceRevision` and `chart:replay` (reconnect). `op:submit` is in
+ * `ops/pipeline.ts`.
  */
 export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoomDeps): void {
   const { db, log, currentSession, endSession } = deps;
