@@ -12,11 +12,18 @@ const envSchema = z.object({
     z.string({ error: "DATABASE_URL is required" }).min(1),
   ),
   APP_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
+  OP_RETENTION: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
   TEST_REGISTER_LIMIT_PER_HOUR: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).optional(),
   ),
 });
+
+/**
+ * How many of the newest operations per chart and per dataset a rejoining client may catch up
+ * on with `chart:replay` when `OP_RETENTION` is unset (PRD decision D3).
+ */
+export const DEFAULT_OP_RETENTION = 1000;
 
 /** The app's public origin in development when APP_ORIGIN is unset: the Vite dev server. */
 export const DEVELOPMENT_APP_ORIGIN = "http://localhost:5173";
@@ -31,6 +38,12 @@ export interface Config {
    * (invite links) are built from it, never from the request's Host header.
    */
   appOrigin: string;
+  /**
+   * How many of the newest operations per chart and per dataset a reconnecting client may catch
+   * up on with a replay instead of a full snapshot (PRD decision D3). `OP_RETENTION`; default
+   * 1,000.
+   */
+  opRetention: number;
   /**
    * Registrations allowed per IP per hour instead of the default 5, so the end-to-end suite can
    * create more accounts than one hour's limit. Honored only when NODE_ENV is test.
@@ -80,6 +93,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     port: parsed.PORT,
     databaseUrl: parsed.DATABASE_URL,
     appOrigin: parseAppOrigin(parsed.APP_ORIGIN, parsed.NODE_ENV),
+    opRetention: parsed.OP_RETENTION ?? DEFAULT_OP_RETENTION,
     testRegisterLimitPerHour:
       parsed.NODE_ENV === "test" ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
   };

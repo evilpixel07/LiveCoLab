@@ -1,8 +1,12 @@
 import {
+  OP_RATE_LIMIT,
+  chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
   opSubmitPayloadSchema,
+  type AccessChangedPayload,
   type CellValue,
   type ChartJoinAck,
+  type ChartJoinPayload,
   type ChartLevel,
   type ChartType,
   type DatasetColumn,
@@ -11,19 +15,22 @@ import {
   type OpRejectionCode,
   type OpSubmitAck,
   type OpSubmitPayload,
+  type ReplayedOp,
   type SetFieldPath,
 } from "@livecolab/shared";
 import { pendingStorageKey } from "./pendingStorage";
 
-// The client chart store (ARCHITECTURE.md section 4.5): confirmed state built only from
-// snapshots and server-ordered operations, the user's pending operations on top of it, and the
-// rendered state the editor shows.
-//
-// Not here yet (reconnect, a later task): `chart:join` with `sinceRevision` and `chart:replay`,
-// resubmitting pending operations after a socket reconnect, the "Reconnecting…" status, the
-// pending-queue cap, and handling `session:revoked` and `access:changed`. After a reconnect the
-// store only rejoins and takes a fresh snapshot; a pending operation whose ack was lost in the
-// disconnect stays pending until then.
+// The client chart store (ARCHITECTURE.md sections 4.5 and 5): confirmed state built only from
+// snapshots, replays, and server-ordered operations, the user's pending operations on top of it,
+// and the rendered state the editor shows. It also carries the pending queue across dropped
+// connections: it rejoins with its last revisions, applies the replay or snapshot, and resends
+// the queue in order with the original `opId`s.
+
+/**
+ * Most edits a user can have waiting to be saved, such as while offline (PROPOSAL,
+ * ARCHITECTURE.md section 15). At the cap, editing pauses until edits are saved.
+ */
+export const PENDING_LIMIT = 100;
 
 export interface ChartRow {
   id: string;
@@ -48,12 +55,16 @@ export type ChartStatus = "loading" | "ready" | "not_found" | "failed";
 /** What the editor renders. A new object after every change, so React sees each one. */
 export interface ChartView {
   status: ChartStatus;
-  /** The caller's level from the last snapshot; null before the first one. */
+  /** The caller's level from the last snapshot, join, or access change; null before the first. */
   level: Exclude<ChartLevel, "none"> | null;
   /** Confirmed state plus pending operations, in order. Null before the first snapshot. */
   chart: ChartState | null;
   pendingCount: number;
-  /** A short notice about an edit that was not saved, naming the field and the reason. */
+  /** "reconnecting" while the connection is down; edits are queued until it returns. */
+  connection: "online" | "reconnecting";
+  /** The pending queue is at `PENDING_LIMIT`, so editing is paused. */
+  paused: boolean;
+  /** A short notice about edits that were not saved: which field and why, or how many. */
   message: string | null;
 }
 
@@ -66,8 +77,12 @@ export type EditResult = { ok: true } | { ok: false; error: string };
 
 /** The socket events the store uses, so tests can drive it without a server. */
 export interface ChartChannel {
-  join(chartId: string, onAck: (ack: ChartJoinAck) => void): void;
+  /** Whether the connection is up now. */
+  connected(): boolean;
+  /** Sends `chart:join`; dropped while disconnected (the store joins again on connect). */
+  join(payload: ChartJoinPayload, onAck: (ack: ChartJoinAck) => void): void;
   leave(chartId: string): void;
+  /** Sends `op:submit`; dropped while disconnected (the store resends after it rejoins). */
   submit(op: OpSubmitPayload, onAck: (ack: OpSubmitAck) => void): void;
   /** Subscribes to the chart events; returns the unsubscribe function. */
   listen(handlers: ChartChannelHandlers): () => void;
@@ -75,10 +90,14 @@ export interface ChartChannel {
 
 export interface ChartChannelHandlers {
   snapshot: (payload: unknown) => void;
+  replay: (payload: unknown) => void;
   applied: (payload: OpAppliedPayload) => void;
   rejected: (payload: OpRejectedPayload) => void;
-  /** The connection dropped and came back; the socket is no longer in the chart's room. */
-  reconnected: () => void;
+  accessChanged: (payload: AccessChangedPayload) => void;
+  /** The connection came up, at first or after a drop; the socket is in no chart room yet. */
+  connected: () => void;
+  /** The connection dropped; Socket.IO keeps trying to reconnect. */
+  disconnected: () => void;
 }
 
 /** Where the pending queue is mirrored: `sessionStorage` in the browser. */
@@ -93,9 +112,13 @@ export interface ChartStoreOptions {
   channel: ChartChannel;
   storage: PendingStorage | null;
   newOpId?: () => string;
+  /** Monotonic milliseconds, for pacing sends. Default: `performance.now`. */
+  now?: () => number;
+  /** Runs `task` after `ms`; returns a cancel function. Default: `setTimeout`. */
+  schedule?: (task: () => void, ms: number) => () => void;
 }
 
-/** A committed operation, from `op:applied` or from the ack of the user's own operation. */
+/** A committed operation, from `op:applied`, a replay, or the ack of the user's own operation. */
 type Committed = Pick<OpAppliedPayload, "opId" | "scope" | "scopeId" | "revision"> & Change;
 
 type Change =
@@ -125,6 +148,14 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
 };
 
 const VIEW_ONLY = "You can only view this chart.";
+const PAUSED = "Editing is paused until your waiting edits are saved.";
+const NOW_VIEW_ONLY = "you can now only view this chart";
+const NO_ACCESS = "you no longer have access to this chart";
+
+/** "1 edit wasn’t saved" or "3 edits weren’t saved". */
+export function unsavedEdits(count: number): string {
+  return count === 1 ? "1 edit wasn’t saved" : `${count} edits weren’t saved`;
+}
 
 /** `config` with `value` at `path`, copying objects along the way. */
 function withPath(
@@ -163,6 +194,14 @@ function applyChange(state: ChartState, change: Change): ChartState {
   }
 }
 
+/** Whether `ops` are exactly the revisions after `from` up to `to`, all in scope `scopeId`. */
+function continues(ops: readonly ReplayedOp[], scopeId: string, from: number, to: number): boolean {
+  return (
+    ops.length === to - from &&
+    ops.every((op, index) => op.scopeId === scopeId && op.revision === from + 1 + index)
+  );
+}
+
 function readPending(
   storage: PendingStorage | null,
   userId: string,
@@ -182,22 +221,31 @@ function readPending(
 }
 
 /**
- * One open chart. `start()` subscribes and sends `chart:join`; `stop()` undoes it. React reads
+ * One open chart. `start()` subscribes and joins once connected; `stop()` undoes it. React reads
  * it through `subscribe` and `getView` (`useSyncExternalStore`).
  *
- * - Confirmed state changes only from snapshots and committed operations, applied in revision
- *   order per scope (chart revision and dataset revision). A committed operation is applied
- *   once: its `opId` and revision are checked, so the user's own `op:applied` after its ack is
- *   ignored.
- * - A revision that is not the next one means something was missed: the store requests a
- *   resync (`chart:join` again, answered with a fresh snapshot) and holds later operations until
- *   the snapshot arrives.
+ * - Confirmed state changes only from snapshots, replays, and committed operations, applied in
+ *   revision order per scope (chart revision and dataset revision). A committed operation is
+ *   applied once: its `opId` and revision are checked, so the user's own `op:applied` after its
+ *   ack, or an already-committed operation's original ack, changes nothing.
+ * - Every join after the first snapshot sends the last confirmed revisions
+ *   (`sinceRevision`, `sinceDatasetRevision`). The server answers with `chart:replay` (only the
+ *   missed operations) or a fresh `chart:snapshot`. A replay that does not continue exactly from
+ *   those revisions is not used; the store asks for a snapshot instead. Committed operations that
+ *   arrive while either is awaited are held and applied after it.
+ * - A revision that is not the next one means something was missed: the store rejoins the same
+ *   way.
+ * - When the connection drops, the view shows "reconnecting" and edits keep being queued, up to
+ *   `PENDING_LIMIT`. After each successful join, every pending operation not yet sent on the
+ *   current connection is sent, in order, with its original `opId`; the server answers an
+ *   already-committed one with its original ack. Sends are paced to the server's per-user rate
+ *   limit (`OP_RATE_LIMIT`) so a long queue is not refused with `rate_limited`.
  * - Pending operations are mirrored to `storage` under the signed-in user's key, so a reload
- *   keeps them and another user who signs in to the tab never restores or sends them. On load, the mirrored
- *   queue is shown at once and sent again, in order with the original `opId`s, after the first
- *   successful join; the server answers an already-committed `opId` with its original ack.
- * - A rejection drops the operation from the queue, re-renders from the confirmed state and the
- *   remaining pending operations, and sets a short message.
+ *   keeps them and another user who signs in to the tab never restores or sends them.
+ * - A rejection drops the operation from the queue and re-renders from the confirmed state and
+ *   the remaining pending operations. Losing edit access (a rejoin at view, `access:changed`)
+ *   discards the whole queue. Either way the notice names the field and reason, or says how many
+ *   edits were not saved. Signing out after a revoked session is handled by the auth provider.
  */
 export class ChartStore {
   private readonly chartId: string;
@@ -206,21 +254,32 @@ export class ChartStore {
   private readonly channel: ChartChannel;
   private readonly storage: PendingStorage | null;
   private readonly newOpId: () => string;
+  private readonly now: () => number;
+  private readonly schedule: (task: () => void, ms: number) => () => void;
 
   private confirmed: ChartState | null = null;
   private revision = 0;
   private datasetRevision = 0;
   private pending: OpSubmitPayload[];
-  /** Operations restored from storage, sent again after the first successful join. */
-  private restored: OpSubmitPayload[];
+  /** Pending operations already sent on the current connection. */
+  private readonly sent = new Set<string>();
   /** Committed operations applied since the last snapshot. */
   private readonly appliedOpIds = new Set<string>();
-  /** Committed operations that arrived while a snapshot was awaited. */
+  /** Committed operations that arrived while a snapshot or replay was awaited. */
   private held: Committed[] = [];
   private syncing = true;
+  private online = false;
+  /** The last `chart:join` on the current connection succeeded. */
+  private joined = false;
   private status: ChartStatus = "loading";
   private level: ChartView["level"] = null;
   private message: string | null = null;
+  /** Edits not saved since the notice was last dismissed. */
+  private unsaved = 0;
+  /** Send budget mirroring the server's token bucket. */
+  private tokens: number = OP_RATE_LIMIT.burst;
+  private tokensAt: number;
+  private cancelFlush: (() => void) | null = null;
   private unlisten: (() => void) | null = null;
   private readonly listeners = new Set<() => void>();
   private view: ChartView;
@@ -232,8 +291,15 @@ export class ChartStore {
     this.channel = options.channel;
     this.storage = options.storage;
     this.newOpId = options.newOpId ?? (() => crypto.randomUUID());
+    this.now = options.now ?? (() => performance.now());
+    this.schedule =
+      options.schedule ??
+      ((task, ms) => {
+        const timer = setTimeout(task, ms);
+        return () => clearTimeout(timer);
+      });
+    this.tokensAt = this.now();
     this.pending = readPending(this.storage, this.userId, this.chartId);
-    this.restored = [...this.pending];
     this.view = this.buildView();
   }
 
@@ -255,17 +321,24 @@ export class ChartStore {
     if (this.unlisten !== null) return;
     this.unlisten = this.channel.listen({
       snapshot: (payload) => this.onSnapshot(payload),
+      replay: (payload) => this.onReplay(payload),
       applied: (payload) => this.intake(payload),
       rejected: ({ opId, code }) => this.onRejected(opId, code),
-      reconnected: () => this.resync(),
+      accessChanged: (payload) => this.onAccessChanged(payload),
+      connected: () => this.onConnected(),
+      disconnected: () => this.onDisconnected(),
     });
-    this.join();
+    this.online = this.channel.connected();
+    if (this.online) this.join();
+    this.update();
   }
 
   stop(): void {
     if (this.unlisten === null) return;
     this.unlisten();
     this.unlisten = null;
+    this.cancelFlush?.();
+    this.cancelFlush = null;
     this.channel.leave(this.chartId);
   }
 
@@ -278,18 +351,21 @@ export class ChartStore {
 
   dismissMessage(): void {
     this.message = null;
+    this.unsaved = 0;
     this.update();
   }
 
   /**
    * Validates the edit with the shared operation schema (the server uses the same one), applies
-   * it optimistically, queues it, and sends it. An empty text cell becomes `null`.
+   * it optimistically, queues it, and sends it when connected. An empty text cell becomes
+   * `null`. Refused at `PENDING_LIMIT` pending edits.
    */
   edit(edit: ChartEdit): EditResult {
     const confirmed = this.confirmed;
     if (confirmed === null || this.level === null || this.level === "view") {
       return { ok: false, error: VIEW_ONLY };
     }
+    if (this.pending.length >= PENDING_LIMIT) return { ok: false, error: PAUSED };
     const base = { opId: this.newOpId(), chartId: this.chartId };
     const draft =
       edit.kind === "setField"
@@ -308,8 +384,39 @@ export class ChartStore {
     this.pending = [...this.pending, op];
     this.persist();
     this.update();
-    this.send(op);
+    this.flush();
     return { ok: true };
+  }
+
+  /** Takes one send from the budget, or returns how many milliseconds until one is available. */
+  private takeToken(): number {
+    const time = this.now();
+    const { burst, perSecond } = OP_RATE_LIMIT;
+    this.tokens = Math.min(burst, this.tokens + ((time - this.tokensAt) / 1000) * perSecond);
+    this.tokensAt = time;
+    if (this.tokens >= 1) {
+      this.tokens -= 1;
+      return 0;
+    }
+    return Math.ceil(((1 - this.tokens) / perSecond) * 1000);
+  }
+
+  /** Sends, in order, the pending operations not yet sent on this connection. */
+  private flush(): void {
+    if (!this.online || !this.joined || this.cancelFlush !== null) return;
+    for (const op of this.pending) {
+      if (this.sent.has(op.opId)) continue;
+      const wait = this.takeToken();
+      if (wait > 0) {
+        this.cancelFlush = this.schedule(() => {
+          this.cancelFlush = null;
+          this.flush();
+        }, wait);
+        return;
+      }
+      this.sent.add(op.opId);
+      this.send(op);
+    }
   }
 
   private send(op: OpSubmitPayload): void {
@@ -334,31 +441,65 @@ export class ChartStore {
     });
   }
 
-  private join(): void {
+  /** `chart:join`, with the last confirmed revisions once there are any (`full` leaves them out). */
+  private join(full = false): void {
     this.syncing = true;
     this.held = [];
-    this.channel.join(this.chartId, (ack) => this.onJoinAck(ack));
+    this.joined = false;
+    const payload: ChartJoinPayload =
+      this.confirmed === null || full
+        ? { chartId: this.chartId }
+        : {
+            chartId: this.chartId,
+            sinceRevision: this.revision,
+            sinceDatasetRevision: this.datasetRevision,
+          };
+    this.channel.join(payload, (ack) => this.onJoinAck(ack));
   }
 
   private resync(): void {
-    if (this.syncing) return;
+    // Offline, the next connection rejoins anyway.
+    if (this.syncing || !this.online) return;
     this.join();
+  }
+
+  private onConnected(): void {
+    this.online = true;
+    this.join();
+    this.update();
+  }
+
+  private onDisconnected(): void {
+    this.online = false;
+    this.joined = false;
+    // Nothing sent on the old connection will be answered; it is all sent again after rejoining.
+    this.sent.clear();
+    this.held = [];
+    this.cancelFlush?.();
+    this.cancelFlush = null;
+    this.update();
   }
 
   private onJoinAck(ack: ChartJoinAck): void {
     if (!ack.ok) {
       this.syncing = false;
+      if (ack.code === "unauthenticated") {
+        // The session ended; the auth provider discards the queue and goes to sign-in.
+        return;
+      }
       // A malformed chart ID in the address is as unknown as a missing chart.
-      this.status = ack.code === "not_found" || ack.code === "invalid" ? "not_found" : "failed";
+      const gone = ack.code === "not_found" || ack.code === "invalid";
+      this.status = gone ? "not_found" : "failed";
+      if (gone) this.loseAccess();
       this.update();
       return;
     }
     if (this.status !== "ready") return;
-    const restored = this.restored;
-    this.restored = [];
-    for (const op of restored) {
-      if (this.pending.some((p) => p.opId === op.opId)) this.send(op);
-    }
+    this.joined = true;
+    if (ack.level !== "none") this.level = ack.level;
+    if (this.level === "view") this.discardPending(NOW_VIEW_ONLY);
+    this.flush();
+    this.update();
   }
 
   private onSnapshot(payload: unknown): void {
@@ -368,6 +509,7 @@ export class ChartStore {
     if (snapshot.chart.workspaceId !== this.workspaceId) {
       this.syncing = false;
       this.status = "not_found";
+      this.loseAccess();
       this.update();
       return;
     }
@@ -386,15 +528,79 @@ export class ChartStore {
     this.level = snapshot.level;
     this.status = "ready";
     this.appliedOpIds.clear();
+    this.finishSync();
+  }
+
+  /**
+   * `chart:replay`: the operations committed after the revisions this store sent, applied in
+   * order. One that does not continue exactly from the confirmed revisions is not used, and a
+   * full snapshot is requested instead.
+   */
+  private onReplay(payload: unknown): void {
+    const parsed = chartReplayPayloadSchema.safeParse(payload);
+    if (!parsed.success || parsed.data.chartId !== this.chartId) return;
+    const confirmed = this.confirmed;
+    if (!this.syncing || confirmed === null) return;
+    const replay = parsed.data;
+    const usable =
+      continues(replay.chartOps, this.chartId, this.revision, replay.revision) &&
+      continues(
+        replay.datasetOps,
+        confirmed.datasetId,
+        this.datasetRevision,
+        replay.datasetRevision,
+      );
+    if (!usable) {
+      this.join(true);
+      return;
+    }
     this.syncing = false;
-    // Operations committed after the snapshot was read; older ones are already in it.
+    for (const op of [...replay.chartOps, ...replay.datasetOps]) {
+      this.applyCommitted(op as Committed);
+    }
+    this.finishSync();
+  }
+
+  /** Applies the operations held while syncing; older ones are already included. */
+  private finishSync(): void {
+    this.syncing = false;
     const held = this.held;
     this.held = [];
     for (const committed of held) this.intake(committed);
     this.update();
   }
 
-  /** Holds a committed operation while a snapshot is awaited, or applies it. */
+  private onAccessChanged({ chartId, level }: AccessChangedPayload): void {
+    if (chartId !== this.chartId) return;
+    if (level === "none") {
+      this.status = "not_found";
+      this.joined = false;
+      this.loseAccess();
+    } else {
+      this.level = level;
+      if (level === "view") this.discardPending(NOW_VIEW_ONLY);
+    }
+    this.update();
+  }
+
+  /** The chart can no longer be viewed: nothing more can be edited or saved. */
+  private loseAccess(): void {
+    this.level = null;
+    this.discardPending(NO_ACCESS);
+  }
+
+  /** Drops every pending operation with a notice that says how many were not saved. */
+  private discardPending(reason: string): void {
+    const count = this.pending.length;
+    if (count === 0) return;
+    this.pending = [];
+    this.sent.clear();
+    this.persist();
+    this.unsaved += count;
+    this.message = `${unsavedEdits(this.unsaved)}: ${reason}.`;
+  }
+
+  /** Holds a committed operation while a snapshot or replay is awaited, or applies it. */
   private intake(committed: Committed): void {
     if (this.syncing) {
       this.held.push(committed);
@@ -419,7 +625,7 @@ export class ChartStore {
     if (isChart) this.revision = committed.revision;
     else this.datasetRevision = committed.revision;
     this.appliedOpIds.add(committed.opId);
-    // The user's own `op:applied` can arrive before its ack.
+    // The user's own operation can arrive before its ack, or in a replay after a lost ack.
     this.removePending(committed.opId);
     this.update();
   }
@@ -428,7 +634,9 @@ export class ChartStore {
     const op = this.pending.find((p) => p.opId === opId);
     if (op === undefined) return;
     this.removePending(op.opId);
-    this.message = `Couldn’t save ${this.describe(op)}: ${REJECTION_REASONS[code]}.`;
+    this.unsaved += 1;
+    const detail = `Couldn’t save ${this.describe(op)}: ${REJECTION_REASONS[code]}.`;
+    this.message = this.unsaved === 1 ? detail : `${unsavedEdits(this.unsaved)}. Latest: ${detail}`;
     this.update();
   }
 
@@ -446,6 +654,7 @@ export class ChartStore {
   private removePending(opId: string): void {
     if (!this.pending.some((p) => p.opId === opId)) return;
     this.pending = this.pending.filter((p) => p.opId !== opId);
+    this.sent.delete(opId);
     this.persist();
   }
 
@@ -467,6 +676,8 @@ export class ChartStore {
       level: this.level,
       chart: confirmed === null ? null : this.pending.reduce(applyChange, confirmed),
       pendingCount: this.pending.length,
+      connection: this.online ? "online" : "reconnecting",
+      paused: this.pending.length >= PENDING_LIMIT,
       message: this.message,
     };
   }

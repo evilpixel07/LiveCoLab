@@ -32,6 +32,7 @@ const app = await buildApp({
     serializers: { req: serializeRequest },
   },
   webDistDir: hasWebBuild ? webDistDir : undefined,
+  opRetention: config.opRetention,
   authRateLimits:
     config.testRegisterLimitPerHour === undefined
       ? undefined

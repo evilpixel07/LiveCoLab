@@ -19,6 +19,40 @@ export function browserSessionStorage(): Storage | null {
 }
 
 /**
+ * Removes every mirrored pending edit and returns how many there were, for the notice shown
+ * when a session ends with edits that were not saved.
+ */
+export function discardPendingEdits(
+  storage: Pick<Storage, "length" | "key" | "getItem" | "removeItem"> | null,
+): number {
+  if (storage === null) return 0;
+  let count = 0;
+  try {
+    for (let i = 0; i < storage.length; i += 1) {
+      const key = storage.key(i);
+      if (!key?.startsWith(PREFIX)) continue;
+      try {
+        const queue: unknown = JSON.parse(storage.getItem(key) ?? "[]");
+        if (Array.isArray(queue)) count += queue.length;
+      } catch {
+        // A malformed entry holds no edits the editor would send.
+      }
+    }
+  } catch {
+    // Storage disabled: nothing was mirrored.
+  }
+  clearPendingEdits(storage, null);
+  return count;
+}
+
+/** The sign-in notice after a session ended, saying how many unsaved edits were discarded. */
+export function sessionEndedNotice(discarded: number): string {
+  if (discarded === 0) return "Your session ended. Sign in again to continue.";
+  const edits = discarded === 1 ? "1 unsaved edit was" : `${discarded} unsaved edits were`;
+  return `Your session ended, so ${edits} discarded. Sign in again to continue.`;
+}
+
+/**
  * Removes mirrored pending edits that do not belong to `keepUserId`; with null, removes them
  * all. Called on sign-out and whenever a different user signs in, so one user's unsaved edits
  * are never sent under another user's session.

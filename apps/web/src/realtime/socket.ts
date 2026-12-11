@@ -1,5 +1,7 @@
 import type {
+  AccessChangedPayload,
   ChartJoinAck,
+  ChartJoinPayload,
   OpAppliedPayload,
   OpRejectedPayload,
   OpSubmitAck,
@@ -9,16 +11,70 @@ import { createContext, useContext, type Context } from "react";
 import { io, type Socket } from "socket.io-client";
 import type { ChartChannel, ChartChannelHandlers } from "../charts/store";
 
+/** Reconnect backoff: 1 s doubling to at most 30 s, each delay varied by up to ±50 %. */
+export const RECONNECT_BACKOFF = { minMs: 1000, maxMs: 30_000, jitter: 0.5 } as const;
+
 /**
  * Opens the signed-in user's Socket.IO connection to this site, WebSocket transport only. The
  * browser sends the session cookie and the page's Origin with the handshake, and the server
- * refuses it without both. The caller closes it with `disconnect()` when the session changes.
- *
- * Reconnect handling beyond rejoining an open chart (`session:revoked`, replay, resubmission)
- * comes with the reconnect work.
+ * refuses it without both. A dropped connection is retried with `RECONNECT_BACKOFF`. The caller
+ * closes it with `disconnect()` when the session changes.
  */
 export function connectRealtime(): Socket {
-  return io({ transports: ["websocket"] });
+  return io({
+    transports: ["websocket"],
+    reconnectionDelay: RECONNECT_BACKOFF.minMs,
+    reconnectionDelayMax: RECONNECT_BACKOFF.maxMs,
+    randomizationFactor: RECONNECT_BACKOFF.jitter,
+  });
+}
+
+/** The delay before retry number `attempt` (0 first), the same backoff Socket.IO uses. */
+export function backoffDelay(attempt: number, random: () => number = Math.random): number {
+  const { minMs, maxMs, jitter } = RECONNECT_BACKOFF;
+  const base = Math.min(maxMs, minMs * 2 ** attempt);
+  const varied = base * (1 + jitter * (random() * 2 - 1));
+  return Math.round(Math.min(maxMs, Math.max(minMs, varied)));
+}
+
+/**
+ * Calls `onEnded` once when the socket's session ends: the server sent `session:revoked`, or a
+ * (re)connection was refused with `unauthenticated` because the session was revoked or expired
+ * while the user was offline. A connection refused for another reason (such as `unavailable`)
+ * stops Socket.IO's own retries, so it is retried here with the same backoff. Returns the
+ * function that stops watching.
+ */
+export function watchSession(socket: Socket, onEnded: () => void): () => void {
+  let ended = false;
+  let attempt = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const end = () => {
+    if (ended) return;
+    ended = true;
+    onEnded();
+  };
+  const onConnectError = (err: Error) => {
+    if (err.message === "unauthenticated") {
+      end();
+      return;
+    }
+    if (socket.active || ended) return;
+    clearTimeout(retry);
+    retry = setTimeout(() => socket.connect(), backoffDelay(attempt));
+    attempt += 1;
+  };
+  const onConnect = () => {
+    attempt = 0;
+  };
+  socket.on("session:revoked", end);
+  socket.on("connect_error", onConnectError);
+  socket.on("connect", onConnect);
+  return () => {
+    clearTimeout(retry);
+    socket.off("session:revoked", end);
+    socket.off("connect_error", onConnectError);
+    socket.off("connect", onConnect);
+  };
 }
 
 /** The signed-in user's connection; null while signed out. */
@@ -28,31 +84,49 @@ export function useRealtime(): Socket | null {
   return useContext(RealtimeContext);
 }
 
-/** The chart events of `socket`, for the chart store. */
+/**
+ * The chart events of `socket`, for the chart store. Joins and submissions are not sent while
+ * the socket is disconnected (Socket.IO would buffer them and send them on reconnect, before the
+ * store has rejoined); the store sends them again once it has.
+ */
 export function chartChannel(socket: Socket): ChartChannel {
   return {
-    join(chartId, onAck) {
-      socket.emit("chart:join", { chartId }, (ack: ChartJoinAck) => onAck(ack));
+    connected() {
+      return socket.connected;
+    },
+    join(payload: ChartJoinPayload, onAck) {
+      if (!socket.connected) return;
+      socket.emit("chart:join", payload, (ack: ChartJoinAck) => onAck(ack));
     },
     leave(chartId) {
+      if (!socket.connected) return;
       socket.emit("chart:leave", { chartId });
     },
     submit(op: OpSubmitPayload, onAck) {
+      if (!socket.connected) return;
       socket.emit("op:submit", op, (ack: OpSubmitAck) => onAck(ack));
     },
     listen(handlers: ChartChannelHandlers) {
       const applied = (payload: OpAppliedPayload) => handlers.applied(payload);
       const rejected = (payload: OpRejectedPayload) => handlers.rejected(payload);
-      const reconnected = () => handlers.reconnected();
+      const accessChanged = (payload: AccessChangedPayload) => handlers.accessChanged(payload);
+      const connected = () => handlers.connected();
+      const disconnected = () => handlers.disconnected();
       socket.on("chart:snapshot", handlers.snapshot);
+      socket.on("chart:replay", handlers.replay);
       socket.on("op:applied", applied);
       socket.on("op:rejected", rejected);
-      socket.io.on("reconnect", reconnected);
+      socket.on("access:changed", accessChanged);
+      socket.on("connect", connected);
+      socket.on("disconnect", disconnected);
       return () => {
         socket.off("chart:snapshot", handlers.snapshot);
+        socket.off("chart:replay", handlers.replay);
         socket.off("op:applied", applied);
         socket.off("op:rejected", rejected);
-        socket.io.off("reconnect", reconnected);
+        socket.off("access:changed", accessChanged);
+        socket.off("connect", connected);
+        socket.off("disconnect", disconnected);
       };
     },
   };

@@ -45,6 +45,8 @@ export interface AppOptions {
   sessionSweepIntervalMs?: number;
   /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
   opTransactionLimits?: OpTransactionLimits;
+  /** Operations per chart and per dataset a reconnecting client may replay. Default: 1,000. */
+  opRetention?: number;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -148,6 +150,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     appOrigin: options.appOrigin,
     sessionSweepIntervalMs: options.sessionSweepIntervalMs,
     opTransactionLimits: options.opTransactionLimits,
+    opRetention: options.opRetention,
   });
 
   await app.register(

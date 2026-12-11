@@ -62,14 +62,19 @@ export {
 export {
   chartJoinPayloadSchema,
   chartLeavePayloadSchema,
+  chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
   datasetColumnSchema,
+  replayedOpSchema,
   type AccessChangedPayload,
   type ChartJoinAck,
+  type ChartJoinPayload,
   type ChartLeaveAck,
+  type ChartReplayPayload,
   type ChartRoomErrorCode,
   type ChartSnapshotPayload,
   type DatasetColumn,
+  type ReplayedOp,
 } from "./realtime.js";
 export {
   workspaceBodySchema,

@@ -22,7 +22,14 @@ import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
 import { BarChart } from "./BarChart";
 import { browserSessionStorage } from "./pendingStorage";
-import { ChartStore, rowName, type ChartEdit, type ChartState, type ChartView } from "./store";
+import {
+  ChartStore,
+  PENDING_LIMIT,
+  rowName,
+  type ChartEdit,
+  type ChartState,
+  type ChartView,
+} from "./store";
 
 const inspector: InspectorContent = {
   configure: (
@@ -47,6 +54,8 @@ const LOADING_VIEW: ChartView = {
   level: null,
   chart: null,
   pendingCount: 0,
+  connection: "online",
+  paused: false,
   message: null,
 };
 
@@ -312,19 +321,40 @@ export function ChartEditorPage({
     store?.getView ?? loadingView,
   );
 
-  const editable = view.level === "edit" || view.level === "manage";
+  const canEdit = view.level === "edit" || view.level === "manage";
+  // At the pending-queue cap, editing pauses until the queued edits are saved.
+  const editable = canEdit && !view.paused;
   let status = null;
   if (view.status === "ready") {
-    status = editable ? (
-      <SaveStatus state={view.pendingCount > 0 ? "saving" : "saved"} />
-    ) : (
-      <ViewOnlyBadge />
-    );
+    if (view.connection === "reconnecting") status = <SaveStatus state="reconnecting" />;
+    else if (canEdit) status = <SaveStatus state={view.pendingCount > 0 ? "saving" : "saved"} />;
+    else status = <ViewOnlyBadge />;
   }
+
+  const message =
+    view.message === null || store === null ? null : (
+      <div className="form-error chart-message" role="alert">
+        <AlertIcon />
+        <p>{view.message}</p>
+        <button
+          type="button"
+          className="icon-button"
+          aria-label="Dismiss"
+          onClick={() => store.dismissMessage()}
+        >
+          <CloseIcon />
+        </button>
+      </div>
+    );
 
   let content;
   if (view.status === "not_found") {
-    content = <AccessDenied actions={<Link to={links.charts}>Go to Charts</Link>} />;
+    content = (
+      <>
+        {message}
+        <AccessDenied actions={<Link to={links.charts}>Go to Charts</Link>} />
+      </>
+    );
   } else if (view.status === "failed") {
     content = (
       <FailedState title="Could not open this chart" onRetry={() => store?.retry()}>
@@ -336,20 +366,16 @@ export function ChartEditorPage({
   } else {
     content = (
       <>
-        {view.message === null ? null : (
-          <div className="form-error chart-message" role="alert">
+        {message}
+        {canEdit && view.paused ? (
+          <div className="notice-warning chart-message" role="status">
             <AlertIcon />
-            <p>{view.message}</p>
-            <button
-              type="button"
-              className="icon-button"
-              aria-label="Dismiss"
-              onClick={() => store.dismissMessage()}
-            >
-              <CloseIcon />
-            </button>
+            <p>
+              Editing is paused: {PENDING_LIMIT} edits are waiting to be saved. They’ll be sent when
+              the connection returns.
+            </p>
           </div>
-        )}
+        ) : null}
         <ChartCanvas
           chart={view.chart}
           editable={editable}

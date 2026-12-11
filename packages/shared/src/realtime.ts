@@ -5,8 +5,17 @@ import type { ChartLevel } from "./permissions/index.js";
 // Socket.IO events on the `/` namespace (ARCHITECTURE.md section 10). Every client event's
 // payload is validated with these schemas on the server.
 
-/** `chart:join`: subscribe to a chart's room and receive its snapshot. */
-export const chartJoinPayloadSchema = z.strictObject({ chartId: z.uuid() });
+/**
+ * `chart:join`: subscribe to a chart's room and receive its state. A client that already has the
+ * chart sends its last confirmed chart and dataset revisions; when the server still retains every
+ * operation after both, it answers with `chart:replay` instead of a full `chart:snapshot`.
+ */
+export const chartJoinPayloadSchema = z.strictObject({
+  chartId: z.uuid(),
+  sinceRevision: z.int().nonnegative().optional(),
+  sinceDatasetRevision: z.int().nonnegative().optional(),
+});
+export type ChartJoinPayload = z.infer<typeof chartJoinPayloadSchema>;
 
 /** `chart:leave`: stop receiving a joined chart's events. */
 export const chartLeavePayloadSchema = z.strictObject({ chartId: z.uuid() });
@@ -65,6 +74,37 @@ export const chartSnapshotPayloadSchema = z.object({
   level: z.enum(["view", "edit", "manage"]),
 });
 export type ChartSnapshotPayload = z.infer<typeof chartSnapshotPayloadSchema>;
+
+/**
+ * A committed operation in `chart:replay`, as `op:applied` sent it. `authorId` is null when the
+ * author's account no longer exists.
+ */
+export const replayedOpSchema = z.object({
+  opId: z.string(),
+  scope: z.enum(["chart", "dataset"]),
+  scopeId: z.string(),
+  revision: z.int().positive(),
+  kind: z.enum(["setField", "setCell"]),
+  target: z.unknown(),
+  value: z.unknown(),
+  authorId: z.string().nullable(),
+});
+export type ReplayedOp = z.infer<typeof replayedOpSchema>;
+
+/**
+ * `chart:replay`: the operations committed after the revisions a rejoining client sent, in
+ * revision order per scope, up to `revision` and `datasetRevision`. Sent instead of
+ * `chart:snapshot` when the server still retains all of them (ARCHITECTURE.md section 5). The
+ * web client parses it with this schema before using it.
+ */
+export const chartReplayPayloadSchema = z.object({
+  chartId: z.string(),
+  chartOps: z.array(replayedOpSchema),
+  datasetOps: z.array(replayedOpSchema),
+  revision: z.int().nonnegative(),
+  datasetRevision: z.int().nonnegative(),
+});
+export type ChartReplayPayload = z.infer<typeof chartReplayPayloadSchema>;
 
 /** Acknowledgement of `chart:leave`. */
 export type ChartLeaveAck = { ok: true } | { ok: false; code: ChartRoomErrorCode };

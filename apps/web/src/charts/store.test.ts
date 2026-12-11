@@ -1,6 +1,8 @@
 import { randomUUID } from "node:crypto";
 import type {
   ChartJoinAck,
+  ChartJoinPayload,
+  ChartLevel,
   OpAppliedPayload,
   OpRejectionCode,
   OpSubmitAck,
@@ -53,8 +55,13 @@ class FakeChannel implements ChartChannel {
   leaves = 0;
   submits: { op: OpSubmitPayload; ack: (ack: OpSubmitAck) => void }[] = [];
   handlers: ChartChannelHandlers | null = null;
+  online = true;
 
-  join(_chartId: string, onAck: (ack: ChartJoinAck) => void) {
+  connected() {
+    return this.online;
+  }
+
+  join(_payload: ChartJoinPayload, onAck: (ack: ChartJoinAck) => void) {
     this.joins.push(onAck);
   }
   leave() {
@@ -73,7 +80,8 @@ class FakeChannel implements ChartChannel {
   /** Answers the latest `chart:join` the way the server does: snapshot first, then the ack. */
   answerJoin(payload: unknown = snapshot()) {
     this.handlers?.snapshot(payload);
-    this.joins.at(-1)?.({ ok: true, chartId, level: "edit" });
+    const level = (payload as { level?: ChartLevel }).level ?? "edit";
+    this.joins.at(-1)?.({ ok: true, chartId, level });
   }
   applied(payload: OpAppliedPayload) {
     this.handlers?.applied(payload);
@@ -413,7 +421,12 @@ describe("ChartStore", () => {
 
   it("rejoins after a reconnect and leaves the chart on stop", () => {
     const store = readyStore();
-    channel.handlers?.reconnected();
+    channel.online = false;
+    channel.handlers?.disconnected();
+    expect(store.getView().connection).toBe("reconnecting");
+    channel.online = true;
+    channel.handlers?.connected();
+    expect(store.getView().connection).toBe("online");
     expect(channel.joins).toHaveLength(2);
     channel.answerJoin(snapshot({ revision: 7, title: "After reconnect" }));
     expect(store.getView().chart?.title).toBe("After reconnect");

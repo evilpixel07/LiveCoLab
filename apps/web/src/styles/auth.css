@@ -115,6 +115,21 @@
   color: var(--color-danger);
 }
 
+/* Something the user should know that is not an error, such as unsaved edits discarded. */
+.notice-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-warning-bg);
+  color: var(--color-text);
+}
+
+.notice-warning .icon {
+  color: var(--color-warning);
+}
+
 /* Account menu in the app header. */
 .account-menu {
   position: relative;

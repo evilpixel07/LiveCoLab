@@ -2,6 +2,7 @@ import {
   OP_RATE_LIMIT,
   type AccessChangedPayload,
   type ChartLevel,
+  type ChartReplayPayload,
   type OpAppliedPayload,
   type OpRejectedPayload,
 } from "@livecolab/shared";
@@ -9,6 +10,7 @@ import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
 import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/session.js";
 import type { ChartSnapshot } from "../charts/snapshot.js";
+import { DEFAULT_OP_RETENTION } from "../config.js";
 import type { Db } from "../db.js";
 import { OrderedDelivery } from "../ops/ordered-delivery.js";
 import {
@@ -23,6 +25,7 @@ import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
 export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
+  "chart:replay": (replay: ChartReplayPayload) => void;
   "session:revoked": (payload: Record<string, never>) => void;
   "access:changed": (payload: AccessChangedPayload) => void;
   "op:applied": (payload: OpAppliedPayload) => void;
@@ -71,6 +74,8 @@ export interface SocketServerOptions {
   sessionSweepIntervalMs?: number;
   /** Overrides the operation transaction limits. Default: `OP_TRANSACTION_LIMITS`. */
   opTransactionLimits?: OpTransactionLimits;
+  /** Operations per scope a rejoin may replay. Default: `DEFAULT_OP_RETENTION` (1,000). */
+  opRetention?: number;
 }
 
 /** The rooms a socket joins at connection, used to reach one session or every session of a user. */
@@ -95,6 +100,7 @@ export function attachSocketServer(
     appOrigin,
     sessionSweepIntervalMs = SESSION_SWEEP_INTERVAL_MS,
     opTransactionLimits = OP_TRANSACTION_LIMITS,
+    opRetention = DEFAULT_OP_RETENTION,
   }: SocketServerOptions,
 ) {
   const io: RealtimeServer = new Server(app.server, {
@@ -143,7 +149,13 @@ export function attachSocketServer(
   const allowUser = userTokenBuckets(OP_RATE_LIMIT);
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
-    registerChartRoomHandlers(socket, { db, log: app.log, currentSession, endSession });
+    registerChartRoomHandlers(socket, {
+      db,
+      log: app.log,
+      opRetention,
+      currentSession,
+      endSession,
+    });
     registerOpHandlers(socket, {
       db,
       io,

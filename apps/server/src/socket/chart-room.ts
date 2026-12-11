@@ -14,10 +14,13 @@ import { loadChartResource } from "../charts/access.js";
 import { readChartSnapshot } from "../charts/snapshot.js";
 import type { Db } from "../db.js";
 import { authorize } from "../permissions/guard.js";
+import { readChartReplay } from "./replay.js";
 import type { RealtimeSocket } from "./server.js";
 
 export interface ChartRoomDeps {
   db: Db;
+  /** How many operations per scope a rejoin may replay (`OP_RETENTION`, PRD decision D3). */
+  opRetention: number;
   log: FastifyBaseLogger;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
@@ -95,11 +98,16 @@ export async function leaveChart(socket: RealtimeSocket, chartId: string): Promi
  * socket in the room when `recomputeChartAccess` runs, so a join cannot keep a level that a
  * committed change removed.
  *
- * Not here yet: `sinceRevision` and `chart:replay` (reconnect). `op:submit` is in
- * `ops/pipeline.ts`.
+ * A rejoin after a reconnect or a missed operation sends `sinceRevision` and
+ * `sinceDatasetRevision`, the client's last confirmed revisions. When the server still retains
+ * every operation after both (`readChartReplay`), the socket gets `chart:replay` with exactly
+ * those operations instead of the snapshot; otherwise it gets the snapshot. Either one is sent
+ * before the ack, and access is checked the same way as for a first join.
+ *
+ * `op:submit` is in `ops/pipeline.ts`.
  */
 export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoomDeps): void {
-  const { db, log, currentSession, endSession } = deps;
+  const { db, log, opRetention, currentSession, endSession } = deps;
 
   socket.on("chart:join", (payload, ack) => {
     const reply = replier<ChartJoinAck>(ack);
@@ -108,7 +116,11 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       reply(INVALID);
       return;
     }
-    const { chartId } = parsed.data;
+    const { chartId, sinceRevision, sinceDatasetRevision } = parsed.data;
+    const since =
+      sinceRevision === undefined || sinceDatasetRevision === undefined
+        ? null
+        : { revision: sinceRevision, datasetRevision: sinceDatasetRevision };
     const join = async (): Promise<ChartJoinAck> => {
       const session = await currentSession(socket);
       if (session === null) return UNAUTHENTICATED;
@@ -120,15 +132,21 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       }
       await socket.join(chartRoom(chartId));
       socket.data.charts[chartId] = access.level;
-      const snapshot = await readChartSnapshot(db, access.resource, access.membership);
-      const current = snapshot === null ? null : await chartViewAccess(db, chartId, userId);
+      const replay = since === null ? null : await readChartReplay(db, chartId, since, opRetention);
+      const snapshot =
+        replay === null ? await readChartSnapshot(db, access.resource, access.membership) : null;
+      const found = replay !== null || snapshot !== null;
+      const current = found ? await chartViewAccess(db, chartId, userId) : null;
       // Not in the room any more: live revocation evicted the socket while this join ran.
-      if (snapshot === null || current === null || !socket.rooms.has(chartRoom(chartId))) {
+      if (current === null || !socket.rooms.has(chartRoom(chartId))) {
         await leaveChart(socket, chartId);
         return NOT_FOUND;
       }
       socket.data.charts[chartId] = current.level;
-      socket.emit("chart:snapshot", { chartId, ...snapshot, level: current.level });
+      if (replay !== null) socket.emit("chart:replay", { chartId, ...replay });
+      else if (snapshot !== null) {
+        socket.emit("chart:snapshot", { chartId, ...snapshot, level: current.level });
+      }
       return { ok: true, chartId, level: current.level };
     };
     join().then(

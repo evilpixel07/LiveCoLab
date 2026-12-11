@@ -76,7 +76,7 @@ function AuthForm<K extends string>({
   endpoint: "/api/auth/register" | "/api/auth/login";
   footer: ReactNode;
 }) {
-  const { user, setUser } = useAuth();
+  const { user, setUser, sessionNotice } = useAuth();
   const [values, setValues] = useState(
     () => Object.fromEntries(fields.map((field) => [field.name, ""])) as Values<K>,
   );
@@ -163,6 +163,12 @@ function AuthForm<K extends string>({
         </h1>
         {returnTo === null ? null : (
           <p className="auth-switch">Sign in or create an account to accept your invite.</p>
+        )}
+        {sessionNotice === null || sessionNotice === undefined ? null : (
+          <div className="notice-warning" role="status">
+            <AlertIcon />
+            <p>{sessionNotice}</p>
+          </div>
         )}
         <form className="auth-form" noValidate onSubmit={submit}>
           {formError === null ? null : (

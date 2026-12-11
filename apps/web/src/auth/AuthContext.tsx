@@ -4,8 +4,13 @@ import { Navigate } from "react-router";
 import { LoadingSkeleton } from "../components/states";
 import { getJson } from "../lib/api";
 import type { Socket } from "socket.io-client";
-import { connectRealtime, RealtimeContext } from "../realtime/socket";
-import { browserSessionStorage, clearPendingEdits } from "../charts/pendingStorage";
+import { connectRealtime, RealtimeContext, watchSession } from "../realtime/socket";
+import {
+  browserSessionStorage,
+  clearPendingEdits,
+  discardPendingEdits,
+  sessionEndedNotice,
+} from "../charts/pendingStorage";
 
 export interface User {
   id: string;
@@ -19,6 +24,12 @@ export type AuthUser = User | null | undefined;
 export interface AuthState {
   user: AuthUser;
   setUser: (user: User | null) => void;
+  /**
+   * Shown on the sign-in screen after the server ended the session (`session:revoked`, or a
+   * reconnect refused as `unauthenticated`), saying how many unsaved edits were discarded.
+   * Cleared when someone signs in.
+   */
+  sessionNotice?: string | null;
 }
 
 /**
@@ -77,17 +88,27 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   // reopened when a different user signs in.
   const userId = user?.id;
   const [socket, setSocket] = useState<Socket | null>(null);
+  // When the server ends the session (logout elsewhere, expiry, or a revocation while offline),
+  // the tab's unsaved edits are discarded with a count notice and the user goes to sign-in.
+  const [sessionNotice, setSessionNotice] = useState<string | null>(null);
   useEffect(() => {
     if (userId === undefined) return;
+    setSessionNotice(null);
     const connection = connectRealtime();
+    const unwatch = watchSession(connection, () => {
+      const discarded = discardPendingEdits(browserSessionStorage());
+      setSessionNotice(sessionEndedNotice(discarded));
+      setUser(null);
+    });
     setSocket(connection);
     return () => {
+      unwatch();
       connection.disconnect();
       setSocket(null);
     };
   }, [userId]);
   return (
-    <AuthContext.Provider value={{ user, setUser }}>
+    <AuthContext.Provider value={{ user, setUser, sessionNotice }}>
       <RealtimeContext.Provider value={socket}>{children}</RealtimeContext.Provider>
     </AuthContext.Provider>
   );

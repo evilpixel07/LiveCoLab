@@ -38,6 +38,7 @@ jobs:
       COREPACK_ENABLE_DOWNLOAD_PROMPT: "0"
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab_test
+      OP_RETENTION: "1000"
 
     steps:
       - uses: actions/checkout@v7
