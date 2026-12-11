@@ -30,6 +30,8 @@ describe("security headers", () => {
         "font-src 'self'",
         "object-src 'none'",
         "frame-ancestors 'none'",
+        // Same-origin requests and the app's own Socket.IO WebSocket, nothing else.
+        "connect-src 'self' wss://livecolab.test",
       ]) {
         expect(
           csp.split(";").map((part) => part.trim()),

@@ -1,0 +1,120 @@
+import type { ChartLevel } from "@livecolab/shared";
+import type { FastifyInstance } from "fastify";
+import { Server, type Socket } from "socket.io";
+import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/session.js";
+import type { ChartSnapshot } from "../charts/snapshot.js";
+import type { Db } from "../db.js";
+import { registerChartRoomHandlers } from "./chart-room.js";
+
+/** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
+export interface ServerToClientEvents {
+  "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
+  "session:revoked": (payload: Record<string, never>) => void;
+}
+
+/** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
+export interface ClientToServerEvents {
+  "chart:join": (payload: unknown, ack: unknown) => void;
+  "chart:leave": (payload: unknown, ack: unknown) => void;
+}
+
+/** What the handshake stores on each socket. */
+export interface SocketData {
+  sessionId: string;
+  userId: string;
+  /** The caller's level on each joined chart, by chart ID, as of its last `chart:join`. */
+  charts: Record<string, ChartLevel>;
+}
+
+export type RealtimeServer = Server<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
+export type RealtimeSocket = Socket<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
+
+declare module "fastify" {
+  interface FastifyInstance {
+    /** The Socket.IO server on this app's HTTP server. */
+    io: RealtimeServer;
+  }
+}
+
+/**
+ * Largest message a client may send, in bytes (PROPOSAL, PRD decisions). Socket.IO's default is
+ * 1 MB; no client event needs more than the 16 KB operation cap plus framing.
+ */
+export const SOCKET_MAX_MESSAGE_BYTES = 64 * 1024;
+
+export interface SocketServerOptions {
+  db: Db;
+  /** Handshakes must come from this Origin (`Config.appOrigin`). */
+  appOrigin: string;
+}
+
+/** The rooms a socket joins at connection, used to reach one session or every session of a user. */
+export function sessionRoom(sessionId: string): string {
+  return `session:${sessionId}`;
+}
+export function userRoom(userId: string): string {
+  return `user:${userId}`;
+}
+
+/**
+ * Attaches Socket.IO to the app's HTTP server at `/socket.io`, WebSocket transport only
+ * (ARCHITECTURE.md sections 6.3 and 7). A handshake is refused unless its Origin is
+ * `appOrigin` and its session cookie names an active session, checked exactly as HTTP requests
+ * are. Accepted sockets join `session:<id>` and `user:<id>` and may join chart rooms.
+ */
+export function attachSocketServer(app: FastifyInstance, { db, appOrigin }: SocketServerOptions) {
+  const io: RealtimeServer = new Server(app.server, {
+    path: "/socket.io",
+    serveClient: false,
+    transports: ["websocket"],
+    maxHttpBufferSize: SOCKET_MAX_MESSAGE_BYTES,
+    // Runs before the WebSocket upgrade. Browsers always send Origin on WebSocket handshakes, so
+    // a missing or foreign Origin is refused with 403 (SEC-11).
+    allowRequest: (request, callback) => {
+      callback(null, request.headers.origin === appOrigin);
+    },
+  });
+
+  /** The active session for the socket's handshake cookie, validated as for HTTP requests. */
+  async function currentSession(socket: RealtimeSocket): Promise<ActiveSession | null> {
+    const header = socket.handshake.headers.cookie;
+    const token = header === undefined ? undefined : app.parseCookie(header)[SESSION_COOKIE];
+    return token === undefined ? null : findActiveSession(db, token);
+  }
+
+  /** Tells the socket its session ended, then disconnects it (ARCHITECTURE.md section 6.4). */
+  function endSession(socket: RealtimeSocket): void {
+    socket.emit("session:revoked", {});
+    socket.disconnect(true);
+  }
+
+  io.use((socket, next) => {
+    currentSession(socket).then(
+      (session) => {
+        if (session === null) {
+          next(new Error("unauthenticated"));
+          return;
+        }
+        socket.data = { sessionId: session.sessionId, userId: session.user.id, charts: {} };
+        next();
+      },
+      (err: unknown) => {
+        app.log.error({ err }, "socket handshake: session lookup failed");
+        next(new Error("unavailable"));
+      },
+    );
+  });
+
+  io.on("connection", (socket) => {
+    void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
+    registerChartRoomHandlers(socket, { db, log: app.log, currentSession, endSession });
+  });
+
+  // Upgraded connections are not tracked by the HTTP server, so close them before it closes.
+  app.addHook("preClose", async () => {
+    io.local.disconnectSockets(true);
+    io.engine.close();
+  });
+
+  app.decorate("io", io);
+}

@@ -3,6 +3,7 @@ import type { ReactNode } from "react";
 import { Navigate } from "react-router";
 import { LoadingSkeleton } from "../components/states";
 import { getJson } from "../lib/api";
+import { connectRealtime } from "../realtime/socket";
 
 export interface User {
   id: string;
@@ -62,6 +63,16 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+  // One live connection per signed-in session: opened on sign-in, closed on sign-out, and
+  // reopened when a different user signs in.
+  const userId = user?.id;
+  useEffect(() => {
+    if (userId === undefined) return;
+    const socket = connectRealtime();
+    return () => {
+      socket.disconnect();
+    };
+  }, [userId]);
   return <AuthContext.Provider value={{ user, setUser }}>{children}</AuthContext.Provider>;
 }
 

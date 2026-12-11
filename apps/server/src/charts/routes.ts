@@ -5,15 +5,14 @@ import {
   SAMPLE_DATASET_NAME,
   can,
   chartCreateBodySchema,
-  effectiveChartLevel,
   type UserPrincipal,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
-import { Prisma } from "../generated/prisma/client.js";
 import { permissionGuard, workspaceLoader } from "../permissions/guard.js";
 import { chartLoader, chartOverrides } from "./access.js";
+import { readChartSnapshot } from "./snapshot.js";
 
 export interface ChartRoutesOptions {
   db: Db;
@@ -152,53 +151,13 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
     );
 
     // The chart snapshot: config and revision, the dataset's revision, columns, and rows in
-    // order, and the caller's level. Read in one repeatable-read transaction so the parts match.
+    // order, and the caller's level (the same data `chart:snapshot` sends).
     app.get("/charts/:id", { preHandler: viewChart.preHandler }, async (request, reply) => {
       const { membership, resource } = viewChart.access(request);
-      const snapshot = await db.$transaction(
-        async (tx) => {
-          const chart = await tx.chart.findUnique({
-            where: { id: resource.chartId },
-            select: {
-              id: true,
-              workspaceId: true,
-              title: true,
-              type: true,
-              config: true,
-              revision: true,
-              updatedAt: true,
-              dataset: { select: { id: true, name: true, revision: true, columns: true } },
-            },
-          });
-          if (chart === null) return null;
-          const rows = await tx.datasetRow.findMany({
-            where: { datasetId: chart.dataset.id },
-            orderBy: [{ position: "asc" }, { rowId: "asc" }],
-            select: { rowId: true, data: true },
-          });
-          return { chart, rows };
-        },
-        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
-      );
+      const snapshot = await readChartSnapshot(db, resource, membership);
       // Deleted between the guard and this read.
       if (snapshot === null) return reply.code(404).send(NOT_FOUND);
-      const { chart, rows } = snapshot;
-      return {
-        chart: {
-          id: chart.id,
-          workspaceId: chart.workspaceId,
-          title: chart.title,
-          type: chart.type,
-          dataset: { id: chart.dataset.id, name: chart.dataset.name },
-          updatedAt: chart.updatedAt,
-        },
-        config: chart.config,
-        revision: chart.revision,
-        datasetRevision: chart.dataset.revision,
-        columns: chart.dataset.columns,
-        rows: rows.map((row) => ({ id: row.rowId, data: row.data })),
-        level: effectiveChartLevel(membership, resource, resource.override),
-      };
+      return snapshot;
     });
   };
 }

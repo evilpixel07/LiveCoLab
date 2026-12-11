@@ -20,12 +20,16 @@ import type { Config } from "./config.js";
 import { chartRoutes } from "./charts/routes.js";
 import { pingDb, type Db } from "./db.js";
 import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
+import { attachSocketServer } from "./socket/server.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
   db: Db;
-  /** The app's public origin (`Config.appOrigin`). Invite links are built from it. */
+  /**
+   * The app's public origin (`Config.appOrigin`). Invite links are built from it, Socket.IO
+   * handshakes must come from it, and the CSP allows WebSocket connections to it.
+   */
   appOrigin: string;
   /** Production adds `Secure` cookies and `upgrade-insecure-requests`. Default: development. */
   nodeEnv?: Config["nodeEnv"];
@@ -53,6 +57,11 @@ function isServerPath(path: string): boolean {
 /** True when the last path segment looks like a file name, such as a missing asset. */
 function looksLikeFile(path: string): boolean {
   return /\.[^/]+$/.test(path);
+}
+
+/** The WebSocket origin matching an http or https origin: `wss://host` for `https://host`. */
+function webSocketOrigin(appOrigin: string): string {
+  return appOrigin.replace(/^http/, "ws");
 }
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
@@ -83,7 +92,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         styleSrc: ["'self'"],
         fontSrc: ["'self'"],
         imgSrc: ["'self'", "data:"],
-        connectSrc: ["'self'"],
+        // The app's own WebSocket origin is listed too, for browsers whose 'self' does not
+        // cover ws: and wss: URLs.
+        connectSrc: ["'self'", webSocketOrigin(options.appOrigin)],
         objectSrc: ["'none'"],
         formAction: ["'self'"],
         frameAncestors: ["'none'"],
@@ -144,6 +155,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: "/api" },
   );
   await app.register(chartRoutes({ db: options.db }), { prefix: "/api" });
+  attachSocketServer(app, { db: options.db, appOrigin: options.appOrigin });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

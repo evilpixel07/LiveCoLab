@@ -55,3 +55,24 @@ test("the built app renders under the strict CSP without violations", async ({ p
   ).toBe(true);
   expect(consoleErrors).toEqual([]);
 });
+
+test("the signed-in app opens a same-origin WebSocket that the server accepts", async ({
+  page,
+  baseURL,
+}) => {
+  const opened = page.waitForEvent(
+    "websocket",
+    (ws) => new URL(ws.url()).pathname === "/socket.io/",
+  );
+  await page.goto(sharedWorkspacePath());
+  const ws = await opened;
+
+  const socketUrl = new URL(ws.url());
+  expect(socketUrl.protocol).toBe("ws:");
+  expect(socketUrl.host).toBe(new URL(baseURL ?? "").host);
+  expect(socketUrl.searchParams.get("transport")).toBe("websocket");
+  // "40{...}" is Socket.IO's connect reply: the server accepted the session cookie and Origin.
+  await ws.waitForEvent("framereceived", {
+    predicate: (frame) => String(frame.payload).startsWith("40"),
+  });
+});

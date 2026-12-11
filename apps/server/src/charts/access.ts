@@ -24,25 +24,34 @@ export async function chartOverrides(
 }
 
 /**
- * Loads the chart named by the `:id` route parameter with its stored workspace and restricted
- * flag, and the caller's override on it.
+ * Loads a chart with its stored workspace and restricted flag, and `userId`'s override on it,
+ * or null when no such chart exists. HTTP routes and socket events both load charts this way.
  */
+export async function loadChartResource(
+  db: Db,
+  chartId: string,
+  userId: string,
+): Promise<ChartResource | null> {
+  const chart = await db.chart.findUnique({
+    where: { id: chartId },
+    select: { id: true, workspaceId: true, restricted: true },
+  });
+  if (chart === null) return null;
+  const overrides = await chartOverrides(db, userId, [chart.id]);
+  return {
+    kind: "chart",
+    workspaceId: chart.workspaceId,
+    chartId: chart.id,
+    restricted: chart.restricted,
+    override: overrides.get(chart.id) ?? null,
+  };
+}
+
+/** Loads the chart named by the `:id` route parameter for the guard's caller. */
 export function chartLoader(db: Db): ResourceLoader<ChartResource> {
   return async (request, caller) => {
     const params = chartParamsSchema.safeParse(request.params);
     if (!params.success) return null;
-    const chart = await db.chart.findUnique({
-      where: { id: params.data.id },
-      select: { id: true, workspaceId: true, restricted: true },
-    });
-    if (chart === null) return null;
-    const overrides = await chartOverrides(db, caller.user.id, [chart.id]);
-    return {
-      kind: "chart",
-      workspaceId: chart.workspaceId,
-      chartId: chart.id,
-      restricted: chart.restricted,
-      override: overrides.get(chart.id) ?? null,
-    };
+    return loadChartResource(db, params.data.id, caller.user.id);
   };
 }

@@ -47,6 +47,13 @@ export {
   type WorkspaceResource,
 } from "./permissions/index.js";
 export {
+  chartJoinPayloadSchema,
+  chartLeavePayloadSchema,
+  type ChartJoinAck,
+  type ChartLeaveAck,
+  type ChartRoomErrorCode,
+} from "./realtime.js";
+export {
   workspaceBodySchema,
   workspaceListResponseSchema,
   workspaceNameSchema,
