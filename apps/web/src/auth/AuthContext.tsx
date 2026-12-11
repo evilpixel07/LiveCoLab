@@ -3,7 +3,9 @@ import type { ReactNode } from "react";
 import { Navigate } from "react-router";
 import { LoadingSkeleton } from "../components/states";
 import { getJson } from "../lib/api";
-import { connectRealtime } from "../realtime/socket";
+import type { Socket } from "socket.io-client";
+import { connectRealtime, RealtimeContext } from "../realtime/socket";
+import { browserSessionStorage, clearPendingEdits } from "../charts/pendingStorage";
 
 export interface User {
   id: string;
@@ -63,17 +65,32 @@ export function AuthProvider({ children }: { children: ReactNode }) {
       active = false;
     };
   }, []);
+  // Mirrored pending chart edits belong to one user: all of them go on sign-out, and another
+  // user's go when someone signs in. Nothing is cleared while the first session check runs, so a
+  // reload keeps the user's own queue.
+  const signedInId = user === undefined ? undefined : (user?.id ?? null);
+  useEffect(() => {
+    if (signedInId === undefined) return;
+    clearPendingEdits(browserSessionStorage(), signedInId);
+  }, [signedInId]);
   // One live connection per signed-in session: opened on sign-in, closed on sign-out, and
   // reopened when a different user signs in.
   const userId = user?.id;
+  const [socket, setSocket] = useState<Socket | null>(null);
   useEffect(() => {
     if (userId === undefined) return;
-    const socket = connectRealtime();
+    const connection = connectRealtime();
+    setSocket(connection);
     return () => {
-      socket.disconnect();
+      connection.disconnect();
+      setSocket(null);
     };
   }, [userId]);
-  return <AuthContext.Provider value={{ user, setUser }}>{children}</AuthContext.Provider>;
+  return (
+    <AuthContext.Provider value={{ user, setUser }}>
+      <RealtimeContext.Provider value={socket}>{children}</RealtimeContext.Provider>
+    </AuthContext.Provider>
+  );
 }
 
 /** App routes need a session; signed-out visitors go to the sign-in screen. */

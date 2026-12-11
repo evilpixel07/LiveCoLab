@@ -1,0 +1,424 @@
+import { randomUUID } from "node:crypto";
+import type {
+  ChartJoinAck,
+  OpAppliedPayload,
+  OpRejectionCode,
+  OpSubmitAck,
+  OpSubmitPayload,
+} from "@livecolab/shared";
+import { beforeEach, describe, expect, it } from "vitest";
+import { clearPendingEdits, pendingStorageKey } from "./pendingStorage";
+import {
+  ChartStore,
+  type ChartChannel,
+  type ChartChannelHandlers,
+  type PendingStorage,
+} from "./store";
+
+const workspaceId = randomUUID();
+const chartId = randomUUID();
+const datasetId = randomUUID();
+const month = randomUUID();
+const visits = randomUUID();
+const march = randomUUID();
+const otherUser = randomUUID();
+const me = randomUUID();
+
+function snapshot(overrides: { revision?: number; datasetRevision?: number; title?: string } = {}) {
+  return {
+    chartId,
+    chart: {
+      id: chartId,
+      workspaceId,
+      title: overrides.title ?? "Monthly visits",
+      type: "bar",
+      dataset: { id: datasetId, name: "Sample data" },
+      updatedAt: new Date().toISOString(),
+    },
+    config: { xColumnId: month, yColumnIds: [visits] },
+    revision: overrides.revision ?? 0,
+    datasetRevision: overrides.datasetRevision ?? 1,
+    columns: [
+      { id: month, name: "Month", type: "string" },
+      { id: visits, name: "Visits", type: "number" },
+    ],
+    rows: [{ id: march, data: { [month]: "March", [visits]: 170 } }],
+    level: "edit",
+  };
+}
+
+/** A fake socket: records what the store sends and lets the test deliver server events. */
+class FakeChannel implements ChartChannel {
+  joins: ((ack: ChartJoinAck) => void)[] = [];
+  leaves = 0;
+  submits: { op: OpSubmitPayload; ack: (ack: OpSubmitAck) => void }[] = [];
+  handlers: ChartChannelHandlers | null = null;
+
+  join(_chartId: string, onAck: (ack: ChartJoinAck) => void) {
+    this.joins.push(onAck);
+  }
+  leave() {
+    this.leaves += 1;
+  }
+  submit(op: OpSubmitPayload, onAck: (ack: OpSubmitAck) => void) {
+    this.submits.push({ op, ack: onAck });
+  }
+  listen(handlers: ChartChannelHandlers) {
+    this.handlers = handlers;
+    return () => {
+      this.handlers = null;
+    };
+  }
+
+  /** Answers the latest `chart:join` the way the server does: snapshot first, then the ack. */
+  answerJoin(payload: unknown = snapshot()) {
+    this.handlers?.snapshot(payload);
+    this.joins.at(-1)?.({ ok: true, chartId, level: "edit" });
+  }
+  applied(payload: OpAppliedPayload) {
+    this.handlers?.applied(payload);
+  }
+  lastSubmit() {
+    const last = this.submits.at(-1);
+    if (last === undefined) throw new Error("nothing submitted");
+    return last;
+  }
+}
+
+class MemoryStorage implements PendingStorage {
+  readonly items = new Map<string, string>();
+  getItem(key: string) {
+    return this.items.get(key) ?? null;
+  }
+  setItem(key: string, value: string) {
+    this.items.set(key, value);
+  }
+  removeItem(key: string) {
+    this.items.delete(key);
+  }
+  get length() {
+    return this.items.size;
+  }
+  key(index: number) {
+    return [...this.items.keys()][index] ?? null;
+  }
+}
+
+function titleApplied(
+  revision: number,
+  value: string,
+  opId: string = randomUUID(),
+): OpAppliedPayload {
+  return {
+    opId,
+    scope: "chart",
+    scopeId: chartId,
+    kind: "setField",
+    target: "title",
+    value,
+    revision,
+    authorId: otherUser,
+  };
+}
+
+function cellApplied(revision: number, value: number | null): OpAppliedPayload {
+  return {
+    opId: randomUUID(),
+    scope: "dataset",
+    scopeId: datasetId,
+    kind: "setCell",
+    target: { datasetId, rowId: march, columnId: visits },
+    value,
+    revision,
+    authorId: otherUser,
+  };
+}
+
+let channel: FakeChannel;
+let storage: MemoryStorage;
+
+function openStore(userId: string = me): ChartStore {
+  const store = new ChartStore({ chartId, userId, workspaceId, channel, storage });
+  store.start();
+  return store;
+}
+
+function readyStore(): ChartStore {
+  const store = openStore();
+  channel.answerJoin();
+  return store;
+}
+
+beforeEach(() => {
+  channel = new FakeChannel();
+  storage = new MemoryStorage();
+});
+
+describe("ChartStore", () => {
+  it("joins the chart and renders its snapshot", () => {
+    const store = openStore();
+    expect(channel.joins).toHaveLength(1);
+    expect(store.getView().status).toBe("loading");
+    channel.answerJoin();
+    const view = store.getView();
+    expect(view.status).toBe("ready");
+    expect(view.level).toBe("edit");
+    expect(view.chart?.title).toBe("Monthly visits");
+    expect(view.chart?.rows[0]?.data[visits]).toBe(170);
+  });
+
+  it("renders pending operations over the confirmed state until they are acknowledged", () => {
+    const store = readyStore();
+    expect(store.edit({ kind: "setField", target: "title", value: "Weekly visits" })).toEqual({
+      ok: true,
+    });
+    expect(store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 200 })).toEqual({
+      ok: true,
+    });
+    const view = store.getView();
+    expect(view.chart?.title).toBe("Weekly visits");
+    expect(view.chart?.rows[0]?.data[visits]).toBe(200);
+    expect(view.pendingCount).toBe(2);
+    expect(store.getConfirmed()?.title).toBe("Monthly visits");
+    expect(store.getConfirmed()?.rows[0]?.data[visits]).toBe(170);
+
+    const [title, cell] = channel.submits;
+    expect(title?.op).toMatchObject({ scope: "chart", baseRevision: 0, target: "title" });
+    expect(cell?.op).toMatchObject({
+      scope: "dataset",
+      baseRevision: 1,
+      target: { datasetId, rowId: march, columnId: visits },
+    });
+    title?.ack({ ok: true, opId: title.op.opId, revision: 1 });
+    cell?.ack({ ok: true, opId: cell.op.opId, revision: 2 });
+    expect(store.getView().pendingCount).toBe(0);
+    expect(store.getConfirmed()?.title).toBe("Weekly visits");
+    expect(store.getConfirmed()?.rows[0]?.data[visits]).toBe(200);
+  });
+
+  it("takes a server value for a field with a pending operation into confirmed state only", () => {
+    const store = readyStore();
+    store.edit({ kind: "setField", target: "title", value: "Mine" });
+    channel.applied(titleApplied(1, "Theirs"));
+    // Confirmed has the server's value; the rendered title is still the pending one.
+    expect(store.getConfirmed()?.title).toBe("Theirs");
+    expect(store.getView().chart?.title).toBe("Mine");
+    // Mine committed later, so it wins once acknowledged.
+    const { op, ack } = channel.lastSubmit();
+    ack({ ok: true, opId: op.opId, revision: 2 });
+    expect(store.getConfirmed()?.title).toBe("Mine");
+    expect(store.getView().chart?.title).toBe("Mine");
+    expect(store.getView().pendingCount).toBe(0);
+  });
+
+  it("rolls a rejected operation back and names the field and the reason", () => {
+    const store = readyStore();
+    store.edit({ kind: "setField", target: "title", value: "Rejected title" });
+    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 300 });
+    const [title] = channel.submits;
+    title?.ack({ ok: false, opId: title.op.opId, code: "forbidden" });
+    // The rejection also arrives as `op:rejected`; the second copy changes nothing.
+    channel.handlers?.rejected({ opId: title?.op.opId ?? null, code: "forbidden" });
+
+    const view = store.getView();
+    expect(view.chart?.title).toBe("Monthly visits");
+    // The other pending operation stays rendered.
+    expect(view.chart?.rows[0]?.data[visits]).toBe(300);
+    expect(view.pendingCount).toBe(1);
+    expect(view.message).toBe("Couldn’t save the title: you can only view this chart.");
+    store.dismissMessage();
+    expect(store.getView().message).toBeNull();
+  });
+
+  it.each<[OpRejectionCode, string]>([
+    ["target_missing", "Couldn’t save Visits for March: the row no longer exists."],
+    ["unavailable", "Couldn’t save Visits for March: the server couldn’t save it, so try again."],
+  ])("names the cell in a %s rejection", (code, message) => {
+    const store = readyStore();
+    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 1 });
+    const { op } = channel.lastSubmit();
+    channel.handlers?.rejected({ opId: op.opId, code });
+    expect(store.getView().message).toBe(message);
+    expect(store.getView().chart?.rows[0]?.data[visits]).toBe(170);
+  });
+
+  it("applies its own operation once: the op:applied after the ack is ignored by opId", () => {
+    const store = readyStore();
+    store.edit({ kind: "setField", target: "title", value: "Once" });
+    const { op, ack } = channel.lastSubmit();
+    ack({ ok: true, opId: op.opId, revision: 1 });
+    const afterAck = store.getView();
+    channel.applied({ ...titleApplied(1, "Once", op.opId), authorId: "me" });
+    // Nothing changed, and no resync was requested.
+    expect(store.getView()).toBe(afterAck);
+    expect(channel.joins).toHaveLength(1);
+    // The next revision still applies.
+    channel.applied(titleApplied(2, "Next"));
+    expect(store.getView().chart?.title).toBe("Next");
+  });
+
+  it("applies its own op:applied that arrives before the ack once", () => {
+    const store = readyStore();
+    store.edit({ kind: "setField", target: "title", value: "Early" });
+    const { op, ack } = channel.lastSubmit();
+    channel.applied(titleApplied(1, "Early", op.opId));
+    expect(store.getView().pendingCount).toBe(0);
+    const before = store.getConfirmed();
+    ack({ ok: true, opId: op.opId, revision: 1 });
+    expect(store.getConfirmed()).toBe(before);
+    expect(channel.joins).toHaveLength(1);
+  });
+
+  it("requests a resync when a revision is skipped, holding later operations until the snapshot", () => {
+    const store = readyStore();
+    channel.applied(titleApplied(1, "One"));
+    channel.applied(titleApplied(3, "Three"));
+    // Revision 2 is missing: a new chart:join.
+    expect(channel.joins).toHaveLength(2);
+    expect(store.getView().chart?.title).toBe("One");
+    channel.applied(titleApplied(4, "Four"));
+    expect(store.getView().chart?.title).toBe("One");
+    // The snapshot is at revision 3; the held revision 4 applies on top of it.
+    channel.answerJoin(snapshot({ revision: 3, title: "Three" }));
+    expect(store.getView().chart?.title).toBe("Four");
+    expect(channel.joins).toHaveLength(2);
+  });
+
+  it("detects a gap in the dataset revision separately from the chart revision", () => {
+    const store = readyStore();
+    channel.applied(cellApplied(2, 10));
+    expect(store.getView().chart?.rows[0]?.data[visits]).toBe(10);
+    channel.applied(cellApplied(4, 40));
+    expect(channel.joins).toHaveLength(2);
+  });
+
+  it("applies only operations above the snapshot's revision when they arrive before it", () => {
+    const store = openStore();
+    channel.applied(titleApplied(5, "Old"));
+    channel.applied(titleApplied(6, "New"));
+    channel.answerJoin(snapshot({ revision: 5, title: "Old" }));
+    expect(store.getView().chart?.title).toBe("New");
+    expect(channel.joins).toHaveLength(1);
+  });
+
+  it("ignores operations for another chart or dataset", () => {
+    const store = readyStore();
+    channel.applied({ ...titleApplied(1, "Elsewhere"), scopeId: randomUUID() });
+    channel.applied({ ...cellApplied(2, 5), scopeId: randomUUID() });
+    expect(store.getView().chart?.title).toBe("Monthly visits");
+    expect(store.getView().chart?.rows[0]?.data[visits]).toBe(170);
+  });
+
+  it("sends an emptied cell as null, the one stored form of an empty cell", () => {
+    const store = readyStore();
+    store.edit({ kind: "setCell", rowId: march, columnId: month, value: "" });
+    expect(channel.lastSubmit().op.value).toBeNull();
+    expect(store.getView().chart?.rows[0]?.data[month]).toBeNull();
+  });
+
+  it("refuses values the shared schema rejects without queueing them", () => {
+    const store = readyStore();
+    const result = store.edit({ kind: "setField", target: "title", value: "" });
+    expect(result.ok).toBe(false);
+    expect(channel.submits).toHaveLength(0);
+    expect(store.getView().pendingCount).toBe(0);
+  });
+
+  it("refuses edits from a view-only user", () => {
+    const store = openStore();
+    channel.answerJoin({ ...snapshot(), level: "view" });
+    expect(store.getView().level).toBe("view");
+    expect(store.edit({ kind: "setField", target: "title", value: "Nope" })).toEqual({
+      ok: false,
+      error: "You can only view this chart.",
+    });
+    expect(channel.submits).toHaveLength(0);
+  });
+
+  it("mirrors the pending queue to storage and clears it once acknowledged", () => {
+    const store = readyStore();
+    store.edit({ kind: "setField", target: "title", value: "Stored" });
+    const stored = JSON.parse(storage.getItem(pendingStorageKey(me, chartId)) ?? "[]") as unknown[];
+    expect(stored).toEqual([channel.lastSubmit().op]);
+    const { op, ack } = channel.lastSubmit();
+    ack({ ok: true, opId: op.opId, revision: 1 });
+    expect(storage.getItem(pendingStorageKey(me, chartId))).toBeNull();
+  });
+
+  it("restores a mirrored queue after a reload and sends it again with the original opIds", () => {
+    const first = readyStore();
+    first.edit({ kind: "setField", target: "title", value: "Before reload" });
+    const original = channel.lastSubmit().op;
+    first.stop();
+
+    channel = new FakeChannel();
+    const reloaded = openStore();
+    // Shown at once, sent only after the join succeeds.
+    expect(reloaded.getView().pendingCount).toBe(1);
+    expect(channel.submits).toHaveLength(0);
+    channel.answerJoin();
+    expect(reloaded.getView().chart?.title).toBe("Before reload");
+    expect(channel.submits.map((s) => s.op)).toEqual([original]);
+  });
+
+  it("never restores or sends a queue another user left in the tab", () => {
+    const first = readyStore();
+    first.edit({ kind: "setField", target: "title", value: "Left by me" });
+    first.stop();
+
+    channel = new FakeChannel();
+    const next = openStore(otherUser);
+    expect(next.getView().pendingCount).toBe(0);
+    channel.answerJoin();
+    expect(next.getView().chart?.title).toBe("Monthly visits");
+    expect(channel.submits).toHaveLength(0);
+    // The other user's queue is kept under its own key and is not overwritten.
+    expect(storage.getItem(pendingStorageKey(me, chartId))).not.toBeNull();
+    expect(storage.getItem(pendingStorageKey(otherUser, chartId))).toBeNull();
+  });
+
+  it("clears mirrored queues on sign-out and keeps only the signed-in user's on sign-in", () => {
+    storage.setItem(pendingStorageKey(me, chartId), "[]");
+    storage.setItem(pendingStorageKey(otherUser, chartId), "[]");
+    storage.setItem("unrelated", "kept");
+    clearPendingEdits(storage, otherUser);
+    expect([...storage.items.keys()].sort()).toEqual(
+      [pendingStorageKey(otherUser, chartId), "unrelated"].sort(),
+    );
+    clearPendingEdits(storage, null);
+    expect([...storage.items.keys()]).toEqual(["unrelated"]);
+  });
+
+  it("ignores stored operations for other charts and malformed entries", () => {
+    storage.setItem(
+      pendingStorageKey(me, chartId),
+      JSON.stringify([{ opId: "x" }, { ...titleApplied(1, "x"), chartId: randomUUID() }]),
+    );
+    const store = readyStore();
+    expect(store.getView().pendingCount).toBe(0);
+  });
+
+  it("shows not found for an unknown chart and for a chart in another workspace", () => {
+    const unknown = openStore();
+    channel.joins[0]?.({ ok: false, code: "not_found" });
+    expect(unknown.getView().status).toBe("not_found");
+
+    channel = new FakeChannel();
+    const elsewhere = openStore();
+    const base = snapshot();
+    channel.answerJoin({ ...base, chart: { ...base.chart, workspaceId: randomUUID() } });
+    expect(elsewhere.getView().status).toBe("not_found");
+    expect(elsewhere.getView().chart).toBeNull();
+  });
+
+  it("rejoins after a reconnect and leaves the chart on stop", () => {
+    const store = readyStore();
+    channel.handlers?.reconnected();
+    expect(channel.joins).toHaveLength(2);
+    channel.answerJoin(snapshot({ revision: 7, title: "After reconnect" }));
+    expect(store.getView().chart?.title).toBe("After reconnect");
+    store.stop();
+    expect(channel.leaves).toBe(1);
+    expect(channel.handlers).toBeNull();
+  });
+});

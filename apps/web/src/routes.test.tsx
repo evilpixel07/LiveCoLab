@@ -42,6 +42,12 @@ describe("AppRoutes", () => {
     expect(renderAt("/w/x/datasets", signedIn)).toMatch(/<h1[^>]*>Datasets<\/h1>/);
   });
 
+  it("renders the chart route in the workspace shell while the workspace loads", () => {
+    const html = renderAt("/w/x/c/chart-1", signedIn);
+    expect(html).toMatch(/<h1[^>]*>Chart<\/h1>/);
+    expect(html).toContain("Loading the workspace");
+  });
+
   it("puts the account menu in the workspace header", () => {
     expect(renderAt("/w/x", signedIn)).toContain('aria-label="Account menu"');
   });

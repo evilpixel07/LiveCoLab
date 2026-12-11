@@ -4,7 +4,8 @@ import { AlertIcon } from "../components/icons";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
 import { getJson, postJson } from "../lib/api";
 import type { Workspace } from "../workspace/api";
-import { CHART_TYPE_LABELS, chartsPath, parseCharts, parseCreatedChart } from "./api";
+import { Link } from "react-router";
+import { CHART_TYPE_LABELS, chartPath, chartsPath, parseCharts, parseCreatedChart } from "./api";
 import type { ChartSummary } from "./api";
 
 const GENERIC_ERROR = "Something went wrong. Try again.";
@@ -17,8 +18,8 @@ type ListState =
 
 /**
  * The workspace overview: the charts the caller can view, with title, type, dataset, and last
- * updated time. Editors and admins create a bar chart of the Sample data; opening a chart comes
- * with the chart editor.
+ * updated time. Editors and admins create a bar chart of the Sample data. Each title opens the
+ * chart editor.
  */
 export function ChartsOverview({ workspace }: { workspace: Workspace }) {
   const { setUser } = useAuth();
@@ -145,7 +146,9 @@ export function ChartsOverview({ workspace }: { workspace: Workspace }) {
           <tbody>
             {list.charts.map((chart) => (
               <tr key={chart.id}>
-                <td>{chart.title}</td>
+                <td>
+                  <Link to={chartPath(workspace.id, chart.id)}>{chart.title}</Link>
+                </td>
                 <td>{CHART_TYPE_LABELS[chart.type]}</td>
                 <td>{chart.dataset.name}</td>
                 <td className="tabular-nums">

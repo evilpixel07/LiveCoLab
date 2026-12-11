@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { generatePath, Link, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
@@ -10,6 +10,11 @@ import { AppShell } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
 import { parseWorkspace } from "./api";
 import type { Workspace } from "./api";
+
+// The editor and ECharts load only when a chart is opened, keeping other pages small.
+const ChartEditorPage = lazy(() =>
+  import("../charts/ChartEditor").then((module) => ({ default: module.ChartEditorPage })),
+);
 
 // No chart is open on these pages, so each inspector section shows its empty state.
 const inspector: InspectorContent = {
@@ -95,9 +100,39 @@ export function WorkspacePage() {
     settings: generatePath("/w/:workspaceId/settings", { workspaceId }),
   };
 
+  // `c/:chartId`: the chart editor, once the workspace is known.
+  const chartId = /^c\/([^/]+)$/.exec(section)?.[1];
+  if (chartId !== undefined && state.kind === "loaded") {
+    return (
+      <Suspense
+        fallback={
+          <AppShell
+            workspaceName={state.workspace.name}
+            title="Chart"
+            links={links}
+            inspector={inspector}
+          >
+            <LoadingSkeleton shape="chart" label="Loading the chart" />
+          </AppShell>
+        }
+      >
+        <ChartEditorPage
+          key={chartId}
+          workspaceId={state.workspace.id}
+          workspaceName={state.workspace.name}
+          chartId={chartId}
+          links={links}
+        />
+      </Suspense>
+    );
+  }
+
   let title: string;
   let content: ReactNode;
-  if (section === "") {
+  if (chartId !== undefined) {
+    title = "Chart";
+    content = null;
+  } else if (section === "") {
     title = "Charts";
     content = state.kind === "loaded" ? <ChartsOverview workspace={state.workspace} /> : null;
   } else if (section === "datasets") {

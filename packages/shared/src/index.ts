@@ -31,6 +31,7 @@ export {
 export {
   OP_MAX_PAYLOAD_BYTES,
   OP_RATE_LIMIT,
+  CELL_TEXT_MAX_LENGTH,
   opSubmitPayloadSchema,
   type CellValue,
   type OpAppliedPayload,
@@ -61,10 +62,14 @@ export {
 export {
   chartJoinPayloadSchema,
   chartLeavePayloadSchema,
+  chartSnapshotPayloadSchema,
+  datasetColumnSchema,
   type AccessChangedPayload,
   type ChartJoinAck,
   type ChartLeaveAck,
   type ChartRoomErrorCode,
+  type ChartSnapshotPayload,
+  type DatasetColumn,
 } from "./realtime.js";
 export {
   workspaceBodySchema,

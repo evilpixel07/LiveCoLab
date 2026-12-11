@@ -39,3 +39,92 @@
 .charts-table tbody tr:hover {
   background: var(--color-surface-subtle);
 }
+
+/* Chart title links are touch targets on narrow screens and touch input. */
+@media (max-width: 1023px), (pointer: coarse) {
+  .charts-table a {
+    display: inline-flex;
+    align-items: center;
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+}
+
+/* The chart editor: title field, chart, and the editable data table. */
+.chart-editor {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.chart-title-field {
+  max-width: 480px;
+}
+
+.chart-message {
+  align-items: center;
+  margin-bottom: var(--space-4);
+}
+
+.chart-message p {
+  flex: 1;
+}
+
+/* ECharts sizes its canvas to this box. */
+.chart-canvas {
+  width: 100%;
+  height: 320px;
+}
+
+.data-table-wrap {
+  overflow-x: auto;
+}
+
+.data-table {
+  border-collapse: collapse;
+}
+
+.data-table-caption {
+  margin-bottom: var(--space-2);
+  text-align: left;
+}
+
+.data-table th,
+.data-table td {
+  padding: var(--space-1) var(--space-2);
+  border-bottom: 1px solid var(--color-border);
+  text-align: left;
+  vertical-align: top;
+}
+
+.data-table th {
+  background: var(--color-surface-subtle);
+  font-weight: var(--font-weight-semibold);
+}
+
+.cell-input {
+  width: 160px;
+  min-height: var(--control-height);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--color-control-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+}
+
+.cell-input-number {
+  text-align: right;
+}
+
+.cell-input[aria-invalid="true"] {
+  border-color: var(--color-danger);
+}
+
+.cell-input:disabled,
+.chart-editor .field-input:disabled {
+  border-color: var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  cursor: not-allowed;
+}

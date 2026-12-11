@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { chartTypeSchema } from "./charts.js";
 import type { ChartLevel } from "./permissions/index.js";
 
 // Socket.IO events on the `/` namespace (ARCHITECTURE.md section 10). Every client event's
@@ -32,6 +33,38 @@ export interface AccessChangedPayload {
   chartId: string;
   level: ChartLevel;
 }
+
+/** A dataset column: stable ID, display name, and value type. */
+export const datasetColumnSchema = z.object({ id: z.string(), name: z.string(), type: z.string() });
+export type DatasetColumn = z.infer<typeof datasetColumnSchema>;
+
+/**
+ * `chart:snapshot`: the chart's head state at `revision` and its dataset at `datasetRevision`
+ * (the same data `GET /api/charts/:id` returns, plus `chartId`). The web client parses it with
+ * this schema before using it.
+ */
+export const chartSnapshotPayloadSchema = z.object({
+  chartId: z.string(),
+  chart: z.object({
+    id: z.string(),
+    workspaceId: z.string(),
+    title: z.string(),
+    type: chartTypeSchema,
+    dataset: z.object({ id: z.string(), name: z.string() }),
+  }),
+  config: z.record(z.string(), z.unknown()),
+  revision: z.int().nonnegative(),
+  datasetRevision: z.int().nonnegative(),
+  columns: z.array(datasetColumnSchema),
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      data: z.record(z.string(), z.union([z.string(), z.number(), z.null()])),
+    }),
+  ),
+  level: z.enum(["view", "edit", "manage"]),
+});
+export type ChartSnapshotPayload = z.infer<typeof chartSnapshotPayloadSchema>;
 
 /** Acknowledgement of `chart:leave`. */
 export type ChartLeaveAck = { ok: true } | { ok: false; code: ChartRoomErrorCode };
