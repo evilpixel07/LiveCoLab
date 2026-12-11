@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import type { WorkspaceRole } from "../workspaces.js";
+import { WORKSPACE_ROLES, type WorkspaceRole } from "../workspaces.js";
 import {
   PERMISSION_ACTIONS,
   can,
@@ -301,5 +301,108 @@ describe("can", () => {
     expect(can(admin, "comment.editOwn", chart)).toBe(false);
     expect(can(admin, "comment.editOwn", annotation)).toBe(false);
     expect(can(admin, "annotation.resolve", { ...annotation, kind: "comment" })).toBe(false);
+  });
+});
+
+// D19 point (4), as the owner clarified it: dataset actions are workspace-level. They depend only
+// on the caller's membership and role in the dataset's own workspace, never on any chart's
+// restricted flag or overrides, and no share link or embed grants any of them.
+describe("dataset actions", () => {
+  const DATASET = "77777777-7777-4777-8777-777777777777";
+  const DATASET_ACTIONS = PERMISSION_ACTIONS.filter(
+    (action) => action.startsWith("dataset.") || action.startsWith("apiSource."),
+  );
+  const DATASET_WRITES: PermissionAction[] = [
+    "dataset.import",
+    "dataset.pipeline",
+    "dataset.replace",
+  ];
+  const dataset = (workspaceId = WORKSPACE): Resource => ({
+    kind: "dataset",
+    workspaceId,
+    datasetId: DATASET,
+  });
+  const member = (role: WorkspaceRole, workspaceId = WORKSPACE): Principal => ({
+    kind: "user",
+    userId: ME,
+    membership: { workspaceId, role },
+  });
+  const chart = (restricted: boolean, override: Override): ChartResource => ({
+    kind: "chart",
+    workspaceId: WORKSPACE,
+    chartId: CHART,
+    restricted,
+    override,
+  });
+
+  it("covers the dataset and API source actions of the matrix", () => {
+    expect(DATASET_ACTIONS).toEqual([
+      "dataset.read",
+      "dataset.import",
+      "dataset.pipeline",
+      "dataset.duplicate",
+      "apiSource.create",
+      "apiSource.refresh",
+      "dataset.replace",
+      "dataset.delete",
+    ]);
+  });
+
+  it("denies every dataset action to members of another workspace, admins included", () => {
+    for (const action of DATASET_ACTIONS) {
+      for (const role of WORKSPACE_ROLES) {
+        expect(can(member(role, OTHER_WORKSPACE), action, dataset()), `${action} ${role}`).toBe(
+          false,
+        );
+        expect(can(member(role), action, dataset(OTHER_WORKSPACE)), `${action} ${role}`).toBe(
+          false,
+        );
+      }
+      const nonMember: Principal = { kind: "user", userId: ME, membership: null };
+      expect(can(nonMember, action, dataset()), action).toBe(false);
+    }
+  });
+
+  it("keeps a restricted chart's dataset readable by members the chart is hidden from", () => {
+    for (const role of ["viewer", "editor"] as const) {
+      expect(can(member(role), "chart.view", chart(true, null)), role).toBe(false);
+      expect(can(member(role), "dataset.read", dataset()), role).toBe(true);
+      // The restricted chart changes nothing about any dataset action.
+      for (const action of DATASET_ACTIONS) {
+        expect(can(member(role), action, chart(true, null)), `${action} ${role}`).toBe(
+          can(member(role), action, dataset()),
+        );
+      }
+    }
+  });
+
+  it("never grants import, pipeline, or replace through a chart edit override", () => {
+    for (const restricted of [false, true]) {
+      const overridden = chart(restricted, "edit");
+      expect(can(member("viewer"), "chart.edit", overridden)).toBe(true);
+      for (const action of DATASET_WRITES) {
+        expect(can(member("viewer"), action, overridden), action).toBe(false);
+        expect(can(member("viewer"), action, dataset()), action).toBe(false);
+      }
+    }
+    // An editor keeps them under a view override: the role, not the override, decides.
+    for (const action of DATASET_WRITES) {
+      expect(can(member("editor"), action, chart(false, "view")), action).toBe(true);
+    }
+  });
+
+  it("denies every dataset action to share links and embeds, even on their own chart's data", () => {
+    for (const tokenType of ["public", "embed", "members"] as const) {
+      for (const role of [null, ...WORKSPACE_ROLES]) {
+        const membership = role === null ? null : { workspaceId: WORKSPACE, role };
+        const user = tokenType === "members" ? { userId: ME, membership } : null;
+        const principal: Principal = { kind: "token", tokenType, chartId: CHART, user };
+        for (const action of DATASET_ACTIONS) {
+          for (const resource of [dataset(), chart(false, null), chart(false, "edit")]) {
+            expect(can(principal, action, resource), `${action} ${tokenType} ${role}`).toBe(false);
+          }
+        }
+      }
+    }
   });
 });
