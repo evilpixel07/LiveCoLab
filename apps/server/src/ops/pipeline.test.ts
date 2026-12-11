@@ -7,14 +7,24 @@ import { SESSION_COOKIE, hashSessionToken } from "../auth/session.js";
 import { createDb } from "../db.js";
 import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } from "../test/http.js";
 import { listen, openSocket } from "../test/socket.js";
+import { userTokenBuckets } from "./pipeline.js";
 
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
 const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 const url = await listen(app);
+// The same app with 300 ms transactions, to test the time limits.
+const shortApp = await buildApp({
+  appOrigin: TEST_APP_ORIGIN,
+  db,
+  authRateLimits: NO_AUTH_RATE_LIMITS,
+  opTransactionLimits: { maxWait: 2_000, timeout: 300 },
+});
+const shortUrl = await listen(shortApp);
 
 afterAll(async () => {
   await app.close();
+  await shortApp.close();
   await db.$disconnect();
 });
 
@@ -44,6 +54,13 @@ async function register(label: string): Promise<Account> {
     email,
     session: cookieValue(response, SESSION_COOKIE),
   };
+}
+
+/** A new user who is a member of the workspace with `role`. */
+async function member(workspaceId: string, role: "editor" | "viewer", label: string = role) {
+  const account = await register(label);
+  await db.membership.create({ data: { workspaceId, userId: account.id, role } });
+  return account;
 }
 
 /** Another session for the same user, as from another browser. */
@@ -129,8 +146,13 @@ interface Client {
   rejected: OpRejectedPayload[];
 }
 
-async function joined(session: string, chartId: string, level: string): Promise<Client> {
-  const socket = await openSocket(url, { session });
+async function joined(
+  session: string,
+  chartId: string,
+  level: string,
+  at: string = url,
+): Promise<Client> {
+  const socket = await openSocket(at, { session });
   opened.push(socket);
   const client: Client = { socket, applied: [], rejected: [] };
   socket.on("op:applied", (payload: OpAppliedPayload) => client.applied.push(payload));
@@ -178,8 +200,10 @@ async function storedChart(chartId: string) {
 
 describe("ordering", () => {
   it("assigns revisions exactly 1..200 to 200 concurrent operations from 10 sockets, delivered in order", async () => {
-    const { editor, admin, chartId } = await team();
-    const sessions = [editor.session, ...(await Promise.all(range(1, 9).map(() => login(editor))))];
+    const { editor, admin, chartId, workspaceId } = await team();
+    // Ten users, so no one goes over their 30-operation burst.
+    const others = await Promise.all(range(1, 9).map(() => member(workspaceId, "editor")));
+    const sessions = [editor, ...others].map((account) => account.session);
     const senders = await Promise.all(sessions.map((s) => joined(s, chartId, "edit")));
     const observer = await joined(admin.session, chartId, "manage");
     const paths = ["title", "axes.x.label", "axes.y.label", "colorScheme"] as const;
@@ -213,12 +237,13 @@ describe("ordering", () => {
   }, 60_000);
 
   it("ends a field and a cell on the value of the operation that committed last", async () => {
-    const { editor, admin, chartId, datasetId, visitsColumn, rowIds } = await team();
+    const { editor, admin, workspaceId, chartId, datasetId, visitsColumn, rowIds } = await team();
     const a = await joined(editor.session, chartId, "edit");
     const b = await joined(admin.session, chartId, "manage");
-    // Separate sockets for the cells, so no socket goes over its 30-operation burst.
-    const aCells = await joined(editor.session, chartId, "edit");
-    const bCells = await joined(admin.session, chartId, "manage");
+    // Other users for the cells, so no user goes over their 30-operation burst.
+    const cellEditors = await Promise.all([1, 2].map(() => member(workspaceId, "editor")));
+    const aCells = await joined(cellEditors[0]?.session ?? "", chartId, "edit");
+    const bCells = await joined(cellEditors[1]?.session ?? "", chartId, "edit");
     const cell = { datasetId, rowId: rowIds[0] ?? "", columnId: visitsColumn };
 
     const [titles, cells] = await Promise.all([
@@ -360,6 +385,77 @@ describe("failures", () => {
   });
 });
 
+describe("time limits", () => {
+  it("rolls back a transaction that runs past its limit, rejects it with unavailable, and sends nothing", async () => {
+    const { editor, admin, chartId } = await team();
+    const sender = await joined(editor.session, chartId, "edit", shortUrl);
+    const observer = await joined(admin.session, chartId, "manage", shortUrl);
+
+    // A trigger sleeps inside the transaction, after the operation was applied, for longer than
+    // the 300 ms limit.
+    await db.$executeRawUnsafe(`
+      CREATE FUNCTION pipeline_test_slow() RETURNS trigger LANGUAGE plpgsql
+      AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$`);
+    await db.$executeRawUnsafe(`
+      CREATE TRIGGER pipeline_test_slow AFTER UPDATE ON operations FOR EACH ROW
+      WHEN (NEW.chart_id = '${chartId}'::uuid) EXECUTE FUNCTION pipeline_test_slow()`);
+    const slow = setField(chartId, "title", "Too slow");
+    let ack: OpSubmitAck;
+    try {
+      ack = await submit(sender, slow);
+    } finally {
+      // Waits for the slow transaction to end, since it holds a lock on the table.
+      await db.$executeRawUnsafe("DROP TRIGGER IF EXISTS pipeline_test_slow ON operations");
+      await db.$executeRawUnsafe("DROP FUNCTION IF EXISTS pipeline_test_slow()");
+    }
+
+    expect(ack).toEqual({ ok: false, opId: slow.opId, code: "unavailable" });
+    await expect.poll(() => sender.rejected).toEqual([{ opId: slow.opId, code: "unavailable" }]);
+    expect(await storedChart(chartId)).toMatchObject({ revision: 0, title: "Monthly visits" });
+    expect(await db.operation.count({ where: { opId: slow.opId } })).toBe(0);
+
+    // Nothing was broadcast, and the next operation takes revision 1 and is delivered.
+    expect(await submit(sender, setField(chartId, "title", "In time"))).toMatchObject({
+      ok: true,
+      revision: 1,
+    });
+    await expect.poll(() => observer.applied.map((op) => op.revision)).toEqual([1]);
+    expect(sender.applied.map((op) => op.opId)).not.toContain(slow.opId);
+  });
+
+  it("rolls back a transaction that waits past its limit for the revision lock", async () => {
+    const { editor, admin, chartId } = await team();
+    const sender = await joined(editor.session, chartId, "edit", shortUrl);
+    const observer = await joined(admin.session, chartId, "manage", shortUrl);
+
+    // Another transaction holds the chart's revision lock for 1 s.
+    let lockTaken = () => {};
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM charts WHERE id = ${chartId}::uuid FOR NO KEY UPDATE`;
+        lockTaken();
+        await new Promise((resolve) => setTimeout(resolve, 1_000));
+      },
+      { timeout: 20_000 },
+    );
+    await locked;
+    const waiting = setField(chartId, "title", "Waited too long");
+    const ack = await submit(sender, waiting);
+    await holder;
+
+    expect(ack).toEqual({ ok: false, opId: waiting.opId, code: "unavailable" });
+    expect(await db.operation.count({ where: { opId: waiting.opId } })).toBe(0);
+    // The chart's delivery order was not left waiting on the rolled-back transaction.
+    expect(await submit(sender, setField(chartId, "title", "Next"))).toMatchObject({
+      ok: true,
+      revision: 1,
+    });
+    await expect.poll(() => observer.applied.map((op) => op.revision)).toEqual([1]);
+    expect(await storedChart(chartId)).toMatchObject({ revision: 1, title: "Next" });
+  });
+});
+
 describe("rejections", () => {
   it("rejects every edit from a viewer and from a socket that did not join the chart with forbidden", async () => {
     const { editor, viewer, chartId, datasetId, visitsColumn, rowIds, workspaceId } = await team();
@@ -393,6 +489,92 @@ describe("rejections", () => {
     const after = await snapshot(editor.session, chartId);
     expect([after.revision, after.datasetRevision]).toEqual([0, 1]);
     expect(await db.operation.count({ where: { chartId } })).toBe(0);
+  });
+
+  it("re-checks the stored role on every edit, without relying on the level cached at join", async () => {
+    const { editor, workspaceId, chartId, datasetId, visitsColumn, rowIds } = await team();
+    const client = await joined(editor.session, chartId, "edit");
+    expect(await submit(client, setField(chartId, "title", "Allowed"))).toMatchObject({
+      ok: true,
+    });
+
+    // No route changes roles yet, and recomputeChartAccess is deliberately not called, so the
+    // socket still holds "edit" from its join.
+    await db.membership.update({
+      where: { workspaceId_userId: { workspaceId, userId: editor.id } },
+      data: { role: "viewer" },
+    });
+    const title = setField(chartId, "title", "After demotion");
+    const cell = setCell(chartId, { datasetId, rowId: rowIds[0] ?? "", columnId: visitsColumn }, 5);
+
+    expect(await submit(client, title)).toEqual({ ok: false, opId: title.opId, code: "forbidden" });
+    expect(await submit(client, cell)).toEqual({ ok: false, opId: cell.opId, code: "forbidden" });
+    const after = await snapshot(editor.session, chartId);
+    expect([after.chart.title, after.revision, after.datasetRevision]).toEqual(["Allowed", 1, 1]);
+    expect(await db.operation.count({ where: { opId: { in: [title.opId, cell.opId] } } })).toBe(0);
+  });
+
+  it("re-checks the role inside the transaction, after the revision lock", async () => {
+    const { editor, workspaceId, chartId } = await team();
+    const client = await joined(editor.session, chartId, "edit");
+    const op = setField(chartId, "title", "Demoted while waiting");
+
+    // Hold the chart's revision row lock, so the operation passes the early check and then
+    // waits for the lock; the demotion commits while it waits.
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let lockTaken = () => {};
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM charts WHERE id = ${chartId}::uuid FOR NO KEY UPDATE`;
+        lockTaken();
+        await released;
+      },
+      { timeout: 20_000 },
+    );
+    await locked;
+    const pending = submit(client, op);
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.$queryRaw<{ waiting: number }[]>`
+              SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND query LIKE '%UPDATE charts SET revision%'`
+          )[0]?.waiting,
+      )
+      .toBe(1);
+    await db.membership.update({
+      where: { workspaceId_userId: { workspaceId, userId: editor.id } },
+      data: { role: "viewer" },
+    });
+    release();
+    await holder;
+
+    expect(await pending).toEqual({ ok: false, opId: op.opId, code: "forbidden" });
+    expect(await storedChart(chartId)).toMatchObject({ revision: 0, title: "Monthly visits" });
+    expect(await db.operation.count({ where: { opId: op.opId } })).toBe(0);
+  });
+
+  it("stores an empty string from a client as null, the one empty-cell value", async () => {
+    const { editor, chartId, datasetId, monthColumn, visitsColumn, rowIds } = await team();
+    const client = await joined(editor.session, chartId, "edit");
+    const rowId = rowIds[0] ?? "";
+    const text = setCell(chartId, { datasetId, rowId, columnId: monthColumn }, "");
+    const number = setCell(chartId, { datasetId, rowId, columnId: visitsColumn }, "");
+
+    expect(await submit(client, text)).toMatchObject({ ok: true });
+    expect(await submit(client, number)).toMatchObject({ ok: true });
+
+    const after = await snapshot(editor.session, chartId);
+    expect(after.rows[0]?.data).toEqual({ [monthColumn]: null, [visitsColumn]: null });
+    await expect.poll(() => client.applied.map((op) => op.value)).toEqual([null, null]);
+    const stored = await db.operation.findMany({
+      where: { opId: { in: [text.opId, number.opId] } },
+      select: { value: true },
+    });
+    expect(stored).toEqual([{ value: null }, { value: null }]);
   });
 
   it("rejects paths outside the allowlist and values that do not fit with invalid", async () => {
@@ -448,7 +630,7 @@ describe("rejections", () => {
     expect((await storedChart(chartId)).revision).toBe(0);
   });
 
-  it("rejects operations over the per-socket limit with rate_limited", async () => {
+  it("rejects a user's operations over their limit with rate_limited", async () => {
     const { editor, chartId } = await team();
     const client = await joined(editor.session, chartId, "edit");
 
@@ -462,6 +644,29 @@ describe("rejections", () => {
     expect(accepted).toBeGreaterThanOrEqual(30);
     expect(limited).toBeGreaterThan(0);
     expect((await storedChart(chartId)).revision).toBe(accepted);
+  });
+
+  it("shares one limit across a user's sockets and sessions, but not across users", async () => {
+    const { editor, admin, chartId } = await team();
+    const first = await joined(editor.session, chartId, "edit");
+    const second = await joined(await login(editor), chartId, "edit");
+    const otherUser = await joined(admin.session, chartId, "manage");
+
+    // The first socket spends the user's burst; the other user spends their own at the same time.
+    const [firstAcks, otherAcks] = await Promise.all([
+      Promise.all(range(1, 30).map((n) => submit(first, setField(chartId, "title", `A ${n}`)))),
+      Promise.all(range(1, 30).map((n) => submit(otherUser, setField(chartId, "title", `B ${n}`)))),
+    ]);
+    expect(firstAcks.every((ack) => ack.ok)).toBe(true);
+    expect(otherAcks.every((ack) => ack.ok)).toBe(true);
+
+    // The same user's second socket and session find the bucket nearly empty.
+    const secondAcks = await Promise.all(
+      range(1, 30).map((n) => submit(second, setField(chartId, "title", `C ${n}`))),
+    );
+    const limited = secondAcks.filter((ack) => !ack.ok && ack.code === "rate_limited").length;
+    expect(limited).toBeGreaterThan(15);
+    expect((await storedChart(chartId)).revision).toBe(60 + 30 - limited);
   });
 
   it("rejects an operation from a session that ended and disconnects the socket", async () => {
@@ -549,5 +754,21 @@ describe("rooms", () => {
     expect(evicted.applied.map((op) => op.revision)).toEqual([1]);
     expect(adminClient.applied.map((op) => op.revision)).toEqual([1, 2]);
     expect(await storedChart(chartId)).toMatchObject({ revision: 2, title: "After" });
+  });
+});
+
+describe("per-user token buckets", () => {
+  it("gives each user one bucket of 30 operations, refilled at 10 per second", () => {
+    let time = 0;
+    const allow = userTokenBuckets({ burst: 30, perSecond: 10 }, () => time);
+    const take = (userId: string, n: number) => range(1, n).filter(() => allow(userId)).length;
+
+    expect(take("alice", 31)).toBe(30);
+    expect(take("bob", 30)).toBe(30);
+    time += 500;
+    expect(take("alice", 10)).toBe(5);
+    time += 60_000;
+    expect(take("alice", 31)).toBe(30);
+    expect(take("bob", 31)).toBe(30);
   });
 });

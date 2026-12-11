@@ -1,7 +1,10 @@
 import { PrismaPg } from "@prisma/adapter-pg";
-import { PrismaClient } from "./generated/prisma/client.js";
+import { PrismaClient, type Prisma } from "./generated/prisma/client.js";
 
 export type Db = PrismaClient;
+
+/** The database client or an open transaction, for reads that must also run inside one. */
+export type DbClient = Prisma.TransactionClient;
 
 /** Creates a Prisma client backed by a `pg` connection pool. Connects lazily on first query. */
 export function createDb(databaseUrl: string): Db {

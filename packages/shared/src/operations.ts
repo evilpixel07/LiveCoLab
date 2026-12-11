@@ -7,7 +7,10 @@ import { chartTitleSchema } from "./charts.js";
 /** Largest `op:submit` payload, as JSON in UTF-8: 16 KB (PROPOSAL, ARCHITECTURE.md section 15). */
 export const OP_MAX_PAYLOAD_BYTES = 16 * 1024;
 
-/** Per-socket operation limit: a 30-operation burst, refilled at 10 per second (PROPOSAL). */
+/**
+ * Operation limit per signed-in user, shared by all of that user's sockets and sessions: a
+ * 30-operation burst, refilled at 10 per second (owner-approved, PRD decision D22).
+ */
 export const OP_RATE_LIMIT = { burst: 30, perSecond: 10 } as const;
 
 /** Axis labels: at most 80 characters; empty clears the label (PROPOSAL). */
@@ -23,9 +26,16 @@ export const colorSchemeSchema = z.enum(COLOR_SCHEMES);
 /** Longest text cell (ARCHITECTURE.md section 11.1). */
 export const CELL_TEXT_MAX_LENGTH = 1000;
 
-/** A cell value before it is checked against its column's type. `null` clears the cell. */
+/**
+ * A cell value before it is checked against its column's type. `null` is the only stored form
+ * of an empty cell, so an empty string parses to `null` (PRD decision D22). Server and client
+ * both parse with this schema.
+ */
 export const cellValueSchema = z.union([
-  z.string().max(CELL_TEXT_MAX_LENGTH),
+  z
+    .string()
+    .max(CELL_TEXT_MAX_LENGTH)
+    .transform((text) => (text === "" ? null : text)),
   z.number(),
   z.null(),
 ]);

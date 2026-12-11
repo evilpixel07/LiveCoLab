@@ -1,8 +1,9 @@
-import type {
-  AccessChangedPayload,
-  ChartLevel,
-  OpAppliedPayload,
-  OpRejectedPayload,
+import {
+  OP_RATE_LIMIT,
+  type AccessChangedPayload,
+  type ChartLevel,
+  type OpAppliedPayload,
+  type OpRejectedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
@@ -10,7 +11,12 @@ import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/s
 import type { ChartSnapshot } from "../charts/snapshot.js";
 import type { Db } from "../db.js";
 import { OrderedDelivery } from "../ops/ordered-delivery.js";
-import { registerOpHandlers } from "../ops/pipeline.js";
+import {
+  OP_TRANSACTION_LIMITS,
+  registerOpHandlers,
+  userTokenBuckets,
+  type OpTransactionLimits,
+} from "../ops/pipeline.js";
 import { registerChartRoomHandlers } from "./chart-room.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
@@ -63,6 +69,8 @@ export interface SocketServerOptions {
   appOrigin: string;
   /** How often to end the sessions of sockets whose session expired. Default: 30 s. */
   sessionSweepIntervalMs?: number;
+  /** Overrides the operation transaction limits. Default: `OP_TRANSACTION_LIMITS`. */
+  opTransactionLimits?: OpTransactionLimits;
 }
 
 /** The rooms a socket joins at connection, used to reach one session or every session of a user. */
@@ -82,7 +90,12 @@ export function userRoom(userId: string): string {
  */
 export function attachSocketServer(
   app: FastifyInstance,
-  { db, appOrigin, sessionSweepIntervalMs = SESSION_SWEEP_INTERVAL_MS }: SocketServerOptions,
+  {
+    db,
+    appOrigin,
+    sessionSweepIntervalMs = SESSION_SWEEP_INTERVAL_MS,
+    opTransactionLimits = OP_TRANSACTION_LIMITS,
+  }: SocketServerOptions,
 ) {
   const io: RealtimeServer = new Server(app.server, {
     path: "/socket.io",
@@ -127,10 +140,20 @@ export function attachSocketServer(
   });
 
   const delivery = new OrderedDelivery();
+  const allowUser = userTokenBuckets(OP_RATE_LIMIT);
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
     registerChartRoomHandlers(socket, { db, log: app.log, currentSession, endSession });
-    registerOpHandlers(socket, { db, io, log: app.log, delivery, currentSession, endSession });
+    registerOpHandlers(socket, {
+      db,
+      io,
+      log: app.log,
+      delivery,
+      allowUser,
+      transactionLimits: opTransactionLimits,
+      currentSession,
+      endSession,
+    });
   });
 
   const realtime = createRevocation({ io, db });

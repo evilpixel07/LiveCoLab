@@ -1,7 +1,6 @@
 import { performance } from "node:perf_hooks";
 import {
   OP_MAX_PAYLOAD_BYTES,
-  OP_RATE_LIMIT,
   opSubmitPayloadSchema,
   type CellValue,
   type OpAppliedPayload,
@@ -20,12 +19,24 @@ import { chartRoom, replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 
+/** How long an operation may wait for a pooled connection, and how long its transaction may run. */
+export interface OpTransactionLimits {
+  maxWait: number;
+  timeout: number;
+}
+
+/** 10 s to obtain a connection, then 10 s for the transaction (owner-approved, PRD D22). */
+export const OP_TRANSACTION_LIMITS: OpTransactionLimits = { maxWait: 10_000, timeout: 10_000 };
+
 export interface OpPipelineDeps {
   db: Db;
   io: RealtimeServer;
   log: FastifyBaseLogger;
   /** Shared by every socket, so each scope's operations go out in revision order. */
   delivery: OrderedDelivery;
+  /** Shared by every socket, so each user has one operation budget on this instance. */
+  allowUser: (userId: string) => boolean;
+  transactionLimits: OpTransactionLimits;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
 }
@@ -41,21 +52,33 @@ class OpRejected extends Error {
 }
 
 /**
- * A token bucket: `burst` operations at once, refilled at `perSecond`. Returns whether one more
- * operation may go ahead. Uses the server's monotonic clock only.
+ * One token bucket per user ID: `burst` operations at once, refilled at `perSecond`. Returns
+ * whether one more operation by that user may go ahead. Every socket and session of a user
+ * draws from the same bucket on this instance; with more than one instance the buckets move to
+ * Redis (ARCHITECTURE.md section 14). Uses the server's monotonic clock only. Buckets that have
+ * refilled are dropped about once a minute, since a full bucket and a new one behave the same.
  */
-export function tokenBucket(
+export function userTokenBuckets(
   { burst, perSecond }: { burst: number; perSecond: number },
   now: () => number = () => performance.now(),
-): () => boolean {
-  let tokens = burst;
-  let last = now();
-  return () => {
+): (userId: string) => boolean {
+  const buckets = new Map<string, { tokens: number; last: number }>();
+  const msToFill = (burst / perSecond) * 1000;
+  let lastSweep = now();
+  return (userId) => {
     const time = now();
-    tokens = Math.min(burst, tokens + ((time - last) / 1000) * perSecond);
-    last = time;
-    if (tokens < 1) return false;
-    tokens -= 1;
+    if (time - lastSweep >= 60_000) {
+      for (const [id, bucket] of buckets) {
+        if (time - bucket.last >= msToFill) buckets.delete(id);
+      }
+      lastSweep = time;
+    }
+    const bucket = buckets.get(userId) ?? { tokens: burst, last: time };
+    bucket.tokens = Math.min(burst, bucket.tokens + ((time - bucket.last) / 1000) * perSecond);
+    bucket.last = time;
+    buckets.set(userId, bucket);
+    if (bucket.tokens < 1) return false;
+    bucket.tokens -= 1;
     return true;
   };
 }
@@ -80,7 +103,8 @@ function parseOp(payload: unknown): OpSubmitPayload | null {
  * The stored workspace of the chart, if the user may edit it through this socket: the socket
  * joined the chart and still holds it (live revocation removes it), `can(chart.edit)` passes
  * against stored records, and a dataset operation names the chart's own dataset in the same
- * workspace.
+ * workspace. This turns most refusals away before any lock is taken; `assertStillEditable`
+ * repeats the permission check inside the transaction, and that check is the one that counts.
  */
 async function editableChart(
   db: Db,
@@ -106,6 +130,30 @@ async function editableChart(
   return resource.workspaceId;
 }
 
+/**
+ * Inside the transaction, after the scope's revision lock: `can(chart.edit)` against the stored
+ * chart and membership as they are now, never the level the socket cached at `chart:join`. The
+ * chart and membership rows are share-locked until commit, so a role change, removal, or
+ * restriction either commits before this check (and the edit is refused) or waits until the
+ * edit has committed.
+ */
+async function assertStillEditable(
+  tx: Prisma.TransactionClient,
+  chartId: string,
+  userId: string,
+  workspaceId: string,
+): Promise<void> {
+  await tx.$queryRaw`
+    SELECT 1 FROM charts AS c
+    JOIN memberships AS m ON m.workspace_id = c.workspace_id AND m.user_id = ${userId}::uuid
+    WHERE c.id = ${chartId}::uuid
+    FOR SHARE`;
+  const resource = await loadChartResource(tx, chartId, userId);
+  if (resource?.workspaceId !== workspaceId) throw new OpRejected("forbidden");
+  const access = await authorize(tx, userId, "chart.edit", resource);
+  if (!access.ok) throw new OpRejected("forbidden");
+}
+
 /** `config` with `value` at `path`, creating objects along the way. */
 function withPath(
   config: unknown,
@@ -124,7 +172,7 @@ async function applyChartOp(
   tx: Prisma.TransactionClient,
   op: ChartOp,
   workspaceId: string,
-  onLocked: () => void,
+  afterLock: () => Promise<void>,
 ): Promise<number> {
   // The row lock serializes every operation on this chart until commit.
   const [locked] = await tx.$queryRaw<{ revision: number; config: Prisma.JsonValue }[]>`
@@ -133,7 +181,7 @@ async function applyChartOp(
     RETURNING revision, config`;
   // Deleted since the permission check.
   if (locked === undefined) throw new OpRejected("forbidden");
-  onLocked();
+  await afterLock();
   const where = { id: op.chartId };
   switch (op.target) {
     case "title":
@@ -169,7 +217,7 @@ async function applyCellOp(
   tx: Prisma.TransactionClient,
   op: CellOp,
   workspaceId: string,
-  onLocked: () => void,
+  afterLock: () => Promise<void>,
 ): Promise<{ revision: number; rooms: string[] }> {
   const { datasetId, rowId, columnId } = op.target;
   const [locked] = await tx.$queryRaw<{ revision: number; columns: Prisma.JsonValue }[]>`
@@ -179,7 +227,7 @@ async function applyCellOp(
       AND c.id = ${op.chartId}::uuid AND c.dataset_id = d.id AND c.workspace_id = d.workspace_id
     RETURNING d.revision, d.columns`;
   if (locked === undefined) throw new OpRejected("forbidden");
-  onLocked();
+  await afterLock();
   const column = storedColumnsSchema.parse(locked.columns).find((c) => c.id === columnId);
   if (column === undefined || !fitsColumn(column.type, op.value)) throw new OpRejected("invalid");
   const updated = await tx.$executeRaw`
@@ -191,9 +239,6 @@ async function applyCellOp(
   return { revision: locked.revision, rooms: charts.map((chart) => chartRoom(chart.id)) };
 }
 
-/** Interactive transactions wait for a pooled connection while other operations hold them. */
-const TRANSACTION_OPTIONS = { maxWait: 10_000, timeout: 10_000 };
-
 type Committed =
   | { duplicate: true; revision: number }
   | { duplicate: false; revision: number; rooms: string[]; slot: DeliverySlot };
@@ -202,23 +247,33 @@ type Committed =
  * One transaction (ARCHITECTURE.md section 4.3, step 5): record the operation by `opId`, take
  * the scope's revision row lock and the next revision, apply the change to the head state, and
  * store the revision on the operation. A known `opId` from the same author returns its original
- * revision without applying anything; from another author it is `invalid`.
+ * revision without applying anything; from another author it is `invalid`. Right after the lock,
+ * `chart.edit` is checked again against stored records.
+ *
+ * The transaction waits at most `limits.maxWait` for a pooled connection and runs at most
+ * `limits.timeout`. Past either limit it is rolled back with nothing committed, and the caller
+ * rejects the operation with `unavailable`.
  */
 async function commitOperation(
   db: Db,
   delivery: OrderedDelivery,
+  limits: OpTransactionLimits,
   op: OpSubmitPayload,
   userId: string,
   workspaceId: string,
 ): Promise<Committed> {
   const scopeId = op.scope === "chart" ? op.chartId : op.target.datasetId;
   const scopeKey = `${op.scope}:${scopeId}`;
-  const held: { slot?: DeliverySlot } = {};
-  const onLocked = () => {
-    held.slot = delivery.reserve(scopeKey);
-  };
+  const held: { slot?: DeliverySlot; ended?: boolean } = {};
   try {
     return await db.$transaction(async (tx): Promise<Committed> => {
+      const afterLock = async () => {
+        // A transaction that already ended (timed out) must not take a place in the delivery
+        // order, since nothing would release it.
+        if (held.ended === true) throw new OpRejected("unavailable");
+        held.slot = delivery.reserve(scopeKey);
+        await assertStillEditable(tx, op.chartId, userId, workspaceId);
+      };
       // A concurrent insert of the same opId waits here until the other transaction ends.
       const inserted = await tx.operation.createMany({
         data: {
@@ -247,17 +302,18 @@ async function commitOperation(
       const { revision, rooms } =
         op.scope === "chart"
           ? {
-              revision: await applyChartOp(tx, op, workspaceId, onLocked),
+              revision: await applyChartOp(tx, op, workspaceId, afterLock),
               rooms: [chartRoom(op.chartId)],
             }
-          : await applyCellOp(tx, op, workspaceId, onLocked);
+          : await applyCellOp(tx, op, workspaceId, afterLock);
       await tx.operation.update({ where: { opId: op.opId }, data: { revision } });
       // Reserved by the lock statement, which every path to here ran.
       const slot = held.slot as DeliverySlot;
       return { duplicate: false, revision, rooms, slot };
-    }, TRANSACTION_OPTIONS);
+    }, limits);
   } catch (err) {
     // Rolled back: release the place in the delivery order without sending anything.
+    held.ended = true;
     if (held.slot !== undefined) delivery.settle(scopeKey, held.slot, null);
     throw err;
   }
@@ -265,16 +321,17 @@ async function commitOperation(
 
 /**
  * `op:submit` (ARCHITECTURE.md sections 4.3 and 10), in this order: the session must still be
- * active; the socket's token bucket must allow it; the payload must be within 16 KB and match
- * the schema; the user must hold `chart.edit` on the stored chart through a joined chart; then
- * one transaction applies it. Only after commit does the sender get the ack and the chart's
+ * active; the user's token bucket (shared by all their sockets) must allow it; the payload must
+ * be within 16 KB and match the schema; the user must hold `chart.edit` on the stored chart
+ * through a joined chart; then one transaction re-checks `chart.edit` under the lock and applies
+ * it. A transaction that fails or runs out of time commits nothing and is rejected with
+ * `unavailable`. Only after commit does the sender get the ack and the chart's
  * room (or every room of a chart bound to the dataset) get `op:applied`, in revision order. A
  * rejection reaches the sender as the ack and as `op:rejected`, and nothing is broadcast.
  * Client timestamps are never read; the server's revision is the only order.
  */
 export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps): void {
-  const { db, io, log, delivery, currentSession, endSession } = deps;
-  const allow = tokenBucket(OP_RATE_LIMIT);
+  const { db, io, log, delivery, allowUser, transactionLimits, currentSession, endSession } = deps;
 
   socket.on("op:submit", (payload, ack) => {
     const reply = replier<OpSubmitAck>(ack);
@@ -291,7 +348,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         endSession(socket);
         return;
       }
-      if (!allow()) {
+      if (!allowUser(session.user.id)) {
         reject("rate_limited");
         return;
       }
@@ -306,7 +363,14 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         reject("forbidden");
         return;
       }
-      const committed = await commitOperation(db, delivery, op, userId, workspaceId);
+      const committed = await commitOperation(
+        db,
+        delivery,
+        transactionLimits,
+        op,
+        userId,
+        workspaceId,
+      );
       const { revision } = committed;
       if (committed.duplicate) {
         // Already applied and broadcast when it first committed.
@@ -334,7 +398,11 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         reject(err.code);
         return;
       }
-      log.error({ err, opId }, "op:submit failed");
+      // P2028: no connection within `maxWait`, or the transaction ran past `timeout`. Either way
+      // it was rolled back and nothing was committed.
+      const timedOut = err instanceof Prisma.PrismaClientKnownRequestError && err.code === "P2028";
+      if (timedOut) log.warn({ opId }, "op:submit transaction timed out");
+      else log.error({ err, opId }, "op:submit failed");
       reject("unavailable");
     });
   });

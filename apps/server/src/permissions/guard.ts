@@ -9,7 +9,7 @@ import {
 import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requestSession, type ActiveSession } from "../auth/session.js";
-import type { Db } from "../db.js";
+import type { Db, DbClient } from "../db.js";
 
 /** What a route handler may use once the guard has let the request through. */
 export interface Access<R extends Resource> {
@@ -42,7 +42,7 @@ export type Authorization =
  * membership in the workspace stored on the resource. HTTP guards and socket handlers both use it.
  */
 export async function authorize(
-  db: Db,
+  db: DbClient,
   userId: string,
   action: PermissionAction,
   resource: Resource,

@@ -1,6 +1,6 @@
 import type { ChartOverrideLevel, ChartResource } from "@livecolab/shared";
 import { z } from "zod";
-import type { Db } from "../db.js";
+import type { Db, DbClient } from "../db.js";
 import type { ResourceLoader } from "../permissions/guard.js";
 
 const chartParamsSchema = z.strictObject({ id: z.uuid() });
@@ -16,7 +16,7 @@ const chartParamsSchema = z.strictObject({ id: z.uuid() });
  * in "no override" for a member who has a lower one (an editor with a `view` override).
  */
 export async function chartOverrides(
-  _db: Db,
+  _db: DbClient,
   _userId: string,
   _chartIds: readonly string[],
 ): Promise<ReadonlyMap<string, ChartOverrideLevel>> {
@@ -28,7 +28,7 @@ export async function chartOverrides(
  * or null when no such chart exists. HTTP routes and socket events both load charts this way.
  */
 export async function loadChartResource(
-  db: Db,
+  db: DbClient,
   chartId: string,
   userId: string,
 ): Promise<ChartResource | null> {

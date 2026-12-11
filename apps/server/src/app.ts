@@ -20,6 +20,7 @@ import type { Config } from "./config.js";
 import { chartRoutes } from "./charts/routes.js";
 import { pingDb, type Db } from "./db.js";
 import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
+import type { OpTransactionLimits } from "./ops/pipeline.js";
 import { attachSocketServer } from "./socket/server.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
 
@@ -42,6 +43,8 @@ export interface AppOptions {
   inviteRateLimit?: RateLimit;
   /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
   sessionSweepIntervalMs?: number;
+  /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
+  opTransactionLimits?: OpTransactionLimits;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -144,6 +147,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     db: options.db,
     appOrigin: options.appOrigin,
     sessionSweepIntervalMs: options.sessionSweepIntervalMs,
+    opTransactionLimits: options.opTransactionLimits,
   });
 
   await app.register(
