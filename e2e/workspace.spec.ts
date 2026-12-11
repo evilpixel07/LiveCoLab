@@ -7,7 +7,7 @@ import { expect, test } from "./fixtures";
 test.describe("workspaces at 1440 px", () => {
   test.use({ viewport: { width: 1440, height: 900 } });
 
-  test("creates a workspace and sees its overview with the empty state", async ({
+  test("creates a workspace, sees the empty state, and creates a chart", async ({
     page,
     browser,
   }) => {
@@ -49,17 +49,35 @@ test.describe("workspaces at 1440 px", () => {
     await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
     await expect(page.getByRole("banner")).toContainText("Research team");
     await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toBeVisible();
-    const createChart = page.getByRole("button", { name: "Create chart" });
-    await expect(createChart).toBeVisible();
-    await expect(createChart).toHaveAttribute("aria-disabled", "true");
     await expectNoAxeViolations(page);
 
-    // The workspace is stored: a reload shows it, and /w now opens it.
+    // Create chart adds a bar chart of the Sample data to the overview list.
+    await page.getByRole("button", { name: "Create chart" }).click();
+    await expect(page.getByText("Created “Monthly visits”.")).toBeVisible();
+    const table = page.getByRole("table", { name: "Charts" });
+    await expect(table.getByRole("columnheader")).toHaveText([
+      "Title",
+      "Type",
+      "Dataset",
+      "Updated",
+    ]);
+    const rows = table.getByRole("row");
+    await expect(rows).toHaveCount(2);
+    await expect(rows.nth(1).getByRole("cell")).toHaveText([
+      "Monthly visits",
+      "Bar",
+      "Sample data",
+      /\d/,
+    ]);
+    await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toHaveCount(0);
+    await expectNoAxeViolations(page);
+
+    // The workspace and chart are stored: a reload shows them, and /w now opens the workspace.
     await page.reload();
     await expect(page.getByRole("banner")).toContainText("Research team");
     await page.goto("/w");
     await expect(page).toHaveURL(overview);
-    await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toBeVisible();
+    await expect(page.getByRole("table", { name: "Charts" }).getByRole("row")).toHaveCount(2);
 
     // Another account is not a member, so the workspace is not found for it.
     const other = await browser.newContext({ storageState: SIGNED_IN_STATE });

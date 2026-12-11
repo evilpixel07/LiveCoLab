@@ -1,0 +1,52 @@
+import { z } from "zod";
+
+// Charts and the inline Sample data they start with. The full chart config schema for all four
+// types and the dataset model with imports arrive later and replace the minimal shapes here.
+
+/** Chart types (ARCHITECTURE.md section 8). Only bar charts can be created so far. */
+export const CHART_TYPES = ["bar", "line", "scatter", "heatmap"] as const;
+export const chartTypeSchema = z.enum(CHART_TYPES);
+export type ChartType = z.infer<typeof chartTypeSchema>;
+
+/** The title a chart gets when the create request names none (PROPOSAL, PRD decisions). */
+export const DEFAULT_CHART_TITLE = "Monthly visits";
+
+/** Trimmed, 1 to 80 characters, like workspace names (PROPOSAL, PRD decisions). */
+export const chartTitleSchema = z
+  .string({ error: "Enter a chart title." })
+  .trim()
+  .min(1, { error: "Enter a chart title." })
+  .max(80, { error: "Use a chart title of at most 80 characters." });
+
+/** Body of `POST /api/workspaces/:id/charts`. */
+export const chartCreateBodySchema = z.strictObject({
+  type: z.literal("bar", { error: "Choose a bar chart." }),
+  title: chartTitleSchema.optional(),
+});
+
+/** The name of the dataset a new chart is created with. */
+export const SAMPLE_DATASET_NAME = "Sample data";
+
+/** The Sample data (TEST_PLAN.md section 2), in row order. */
+export const SAMPLE_DATA: readonly { month: string; visits: number }[] = [
+  { month: "January", visits: 120 },
+  { month: "February", visits: 145 },
+  { month: "March", visits: 170 },
+  { month: "April", visits: 155 },
+];
+
+/** A chart in the workspace overview list. */
+export const chartSummarySchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  type: chartTypeSchema,
+  dataset: z.object({ id: z.string(), name: z.string() }),
+  updatedAt: z.string(),
+});
+export type ChartSummary = z.infer<typeof chartSummarySchema>;
+
+/** Response of `POST /api/workspaces/:id/charts`. */
+export const chartCreatedResponseSchema = z.object({ chart: chartSummarySchema });
+
+/** Response of `GET /api/workspaces/:id/charts`: the charts the caller may view. */
+export const chartListResponseSchema = z.object({ charts: z.array(chartSummarySchema) });

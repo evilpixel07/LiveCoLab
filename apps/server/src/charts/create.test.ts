@@ -1,0 +1,197 @@
+import { randomUUID } from "node:crypto";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { buildApp } from "../app.js";
+import { SESSION_COOKIE } from "../auth/session.js";
+import { createDb } from "../db.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } from "../test/http.js";
+
+// The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
+const db = createDb(process.env.DATABASE_URL ?? "");
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
+
+afterAll(async () => {
+  await app.close();
+  await db.$disconnect();
+});
+
+interface Account {
+  id: string;
+  session: string;
+}
+
+async function register(label: string): Promise<Account> {
+  const response = await injectWithCsrf(app, {
+    method: "POST",
+    url: "/api/auth/register",
+    payload: {
+      email: `${label}-${randomUUID()}@example.com`,
+      displayName: `${label} tester`,
+      password: "a long enough password",
+    },
+  });
+  expect(response.statusCode).toBe(201);
+  return {
+    id: response.json<{ user: { id: string } }>().user.id,
+    session: cookieValue(response, SESSION_COOKIE),
+  };
+}
+
+function get(account: Account, url: string) {
+  return app.inject({ method: "GET", url, cookies: { [SESSION_COOKIE]: account.session } });
+}
+
+function post(account: Account | null, url: string, payload: object) {
+  const cookies: Record<string, string> =
+    account === null ? {} : { [SESSION_COOKIE]: account.session };
+  return injectWithCsrf(app, { method: "POST", url, payload, cookies });
+}
+
+interface ChartSummary {
+  id: string;
+  title: string;
+  type: string;
+  dataset: { id: string; name: string };
+  updatedAt: string;
+}
+
+let admin: Account;
+let editor: Account;
+let viewer: Account;
+let outsider: Account;
+let workspaceId: string;
+let chartsUrl: string;
+
+beforeAll(async () => {
+  admin = await register("admin");
+  editor = await register("editor");
+  viewer = await register("viewer");
+  outsider = await register("outsider");
+  const created = await post(admin, "/api/workspaces", { name: "Charts team" });
+  workspaceId = created.json<{ workspace: { id: string } }>().workspace.id;
+  chartsUrl = `/api/workspaces/${workspaceId}/charts`;
+  await db.membership.createMany({
+    data: [
+      { workspaceId, userId: editor.id, role: "editor" },
+      { workspaceId, userId: viewer.id, role: "viewer" },
+    ],
+  });
+  // The outsider administers a workspace of their own.
+  await post(outsider, "/api/workspaces", { name: "Elsewhere" });
+});
+
+describe("POST /api/workspaces/:id/charts", () => {
+  it("lets an editor create a bar chart bound to a new Sample data dataset", async () => {
+    const response = await post(editor, chartsUrl, { type: "bar" });
+    expect(response.statusCode).toBe(201);
+    const { chart } = response.json<{ chart: ChartSummary }>();
+    expect(chart).toEqual({
+      id: expect.any(String),
+      title: "Monthly visits",
+      type: "bar",
+      dataset: { id: expect.any(String), name: "Sample data" },
+      updatedAt: expect.any(String),
+    });
+
+    // The stored chart takes its workspace from the URL's stored workspace, starts at revision
+    // 0, and is not restricted. Its dataset is in the same workspace with the four sample rows.
+    const stored = await db.chart.findUniqueOrThrow({ where: { id: chart.id } });
+    expect(stored).toEqual(
+      expect.objectContaining({
+        workspaceId,
+        datasetId: chart.dataset.id,
+        type: "bar",
+        revision: 0,
+        restricted: false,
+      }),
+    );
+    const dataset = await db.dataset.findUniqueOrThrow({ where: { id: chart.dataset.id } });
+    expect(dataset).toEqual(expect.objectContaining({ workspaceId, revision: 1 }));
+    expect(await db.datasetRow.count({ where: { datasetId: dataset.id } })).toBe(4);
+
+    // The overview lists it for every member.
+    for (const member of [admin, editor, viewer]) {
+      const list = await get(member, chartsUrl);
+      expect(list.statusCode).toBe(200);
+      expect(list.json<{ charts: ChartSummary[] }>().charts).toContainEqual(chart);
+    }
+  });
+
+  it("lets an admin create one with a title, trimmed", async () => {
+    const response = await post(admin, chartsUrl, { type: "bar", title: "  Q1 visits  " });
+    expect(response.statusCode).toBe(201);
+    expect(response.json<{ chart: ChartSummary }>().chart.title).toBe("Q1 visits");
+  });
+
+  it("refuses a viewer with 403 and creates nothing", async () => {
+    const before = await db.chart.count({ where: { workspaceId } });
+    const datasets = await db.dataset.count({ where: { workspaceId } });
+    const response = await post(viewer, chartsUrl, { type: "bar" });
+    expect(response.statusCode).toBe(403);
+    expect(response.json()).toEqual({ error: "forbidden" });
+    expect(await db.chart.count({ where: { workspaceId } })).toBe(before);
+    expect(await db.dataset.count({ where: { workspaceId } })).toBe(datasets);
+  });
+
+  it("answers 404 to non-members and for unknown or malformed workspaces, 401 without a session", async () => {
+    const before = await db.chart.count();
+    for (const url of [
+      chartsUrl,
+      `/api/workspaces/${randomUUID()}/charts`,
+      "/api/workspaces/nope/charts",
+    ]) {
+      const response = await post(outsider, url, { type: "bar" });
+      expect(response.statusCode, url).toBe(404);
+      expect(response.json()).toEqual({ error: "not_found" });
+    }
+    expect((await get(outsider, chartsUrl)).statusCode).toBe(404);
+    const anonymous = await post(null, chartsUrl, { type: "bar" });
+    expect(anonymous.statusCode).toBe(401);
+    expect(await db.chart.count()).toBe(before);
+  });
+
+  it("rejects other chart types, bad titles, and unexpected fields with field errors", async () => {
+    const before = await db.chart.count({ where: { workspaceId } });
+    const cases: [object, Record<string, string>][] = [
+      [{}, { type: "Choose a bar chart." }],
+      [{ type: "line" }, { type: "Choose a bar chart." }],
+      [{ type: "bar", title: "   " }, { title: "Enter a chart title." }],
+      [
+        { type: "bar", title: "x".repeat(81) },
+        { title: "Use a chart title of at most 80 characters." },
+      ],
+      [{ type: "bar", workspaceId: randomUUID() }, { _: "Unexpected fields." }],
+    ];
+    for (const [payload, fields] of cases) {
+      const response = await post(editor, chartsUrl, payload);
+      expect(response.statusCode, JSON.stringify(payload)).toBe(400);
+      expect(response.json()).toEqual({ error: "invalid_input", fields });
+    }
+    expect(await db.chart.count({ where: { workspaceId } })).toBe(before);
+  });
+});
+
+describe("GET /api/workspaces/:id/charts", () => {
+  it("lists charts newest first and leaves out restricted ones the caller cannot view", async () => {
+    const first = (await post(editor, chartsUrl, { type: "bar", title: "First" })).json<{
+      chart: ChartSummary;
+    }>().chart;
+    const hidden = (await post(editor, chartsUrl, { type: "bar", title: "Hidden" })).json<{
+      chart: ChartSummary;
+    }>().chart;
+    const last = (await post(editor, chartsUrl, { type: "bar", title: "Last" })).json<{
+      chart: ChartSummary;
+    }>().chart;
+    // Restricting charts has no API yet; set the stored flag directly.
+    await db.chart.update({ where: { id: hidden.id }, data: { restricted: true } });
+
+    const listedIds = async (member: Account) =>
+      (await get(member, chartsUrl)).json<{ charts: ChartSummary[] }>().charts.map((c) => c.id);
+    for (const member of [editor, viewer]) {
+      const ids = await listedIds(member);
+      expect(ids).not.toContain(hidden.id);
+      expect(ids.indexOf(last.id)).toBeLessThan(ids.indexOf(first.id));
+    }
+    // Admins always see every chart.
+    expect(await listedIds(admin)).toContain(hidden.id);
+  });
+});

@@ -20,9 +20,14 @@ export interface Access<R extends Resource> {
 
 /**
  * Loads the resource a request names, with the workspace ID stored on its record, or returns
- * null when the parameters are malformed or no such resource exists.
+ * null when the parameters are malformed or no such resource exists. `caller` is the session the
+ * guard already resolved, so loaders never resolve it again. Per-caller inputs, such as the
+ * caller's override on a chart, must be loaded for `caller` (see `chartOverrides`).
  */
-export type ResourceLoader<R extends Resource> = (request: FastifyRequest) => Promise<R | null>;
+export type ResourceLoader<R extends Resource> = (
+  request: FastifyRequest,
+  caller: ActiveSession,
+) => Promise<R | null>;
 
 const NOT_FOUND = { error: "not_found" } as const;
 const FORBIDDEN = { error: "forbidden" } as const;
@@ -45,7 +50,7 @@ export function permissionGuard<R extends Resource>(
   async function preHandler(request: FastifyRequest, reply: FastifyReply) {
     const session = await requestSession(db, request);
     if (session === null) return reply.code(401).send(UNAUTHENTICATED);
-    const resource = await load(request);
+    const resource = await load(request, session);
     if (resource === null) return reply.code(404).send(NOT_FOUND);
     const workspaceId = resourceWorkspaceId(resource);
     const stored = await db.membership.findUnique({

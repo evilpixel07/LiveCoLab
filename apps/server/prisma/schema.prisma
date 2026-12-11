@@ -63,6 +63,8 @@ model Workspace {
   createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
   memberships Membership[]
   invites     Invite[]
+  datasets    Dataset[]
+  charts      Chart[]
 
   @@map("workspaces")
 }
@@ -100,4 +102,75 @@ model Invite {
 
   @@index([workspaceId])
   @@map("invites")
+}
+
+/// Chart types (ARCHITECTURE.md section 8). Charts are created as bar charts until the other
+/// renderers exist.
+enum ChartType {
+  bar
+  line
+  scatter
+  heatmap
+
+  @@map("chart_type")
+}
+
+/// A minimal dataset: columns with stable IDs and rows in `dataset_rows`. Charts are created with
+/// the Sample data; imports and the full dataset model replace this through later migrations.
+model Dataset {
+  id          String       @id @default(uuid()) @db.Uuid
+  workspaceId String       @map("workspace_id") @db.Uuid
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name        String
+  /// Assigned by the server only; starts at 1 and advances by 1 per committed dataset change.
+  revision    Int          @default(1)
+  /// Ordered `[{id, name, type}]`; `id` is a stable UUID that rows use as their data keys.
+  columns     Json
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rows        DatasetRow[]
+  charts      Chart[]
+
+  /// Lets charts reference (id, workspace_id), so a chart's dataset is always in its workspace.
+  @@unique([id, workspaceId])
+  @@index([workspaceId])
+  @@map("datasets")
+}
+
+/// One dataset row, addressed by a stable ID. `position` orders rows; it is never an identifier.
+model DatasetRow {
+  datasetId String   @map("dataset_id") @db.Uuid
+  dataset   Dataset  @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  rowId     String   @map("row_id") @db.Uuid
+  /// Sortable key; rows are read in (position, row_id) order.
+  position  String
+  /// Cell values keyed by column ID.
+  data      Json
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([datasetId, rowId])
+  @@index([datasetId, position])
+  @@map("dataset_rows")
+}
+
+model Chart {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetId   String    @map("dataset_id") @db.Uuid
+  /// NoAction is checked at the end of the statement, so deleting a workspace removes its charts
+  /// and datasets together, while a dataset that a chart uses cannot be deleted on its own.
+  dataset     Dataset   @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
+  title       String
+  type        ChartType
+  config      Json
+  /// Assigned by the server only; starts at 0 and advances by 1 per committed chart operation.
+  revision    Int       @default(0)
+  /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
+  restricted  Boolean   @default(false)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime  @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([workspaceId])
+  @@map("charts")
 }

@@ -5,6 +5,18 @@ export const APP_NAME = "LiveCoLab";
 
 export { displayNameSchema, emailSchema, passwordSchema } from "./auth.js";
 export {
+  CHART_TYPES,
+  DEFAULT_CHART_TITLE,
+  SAMPLE_DATA,
+  SAMPLE_DATASET_NAME,
+  chartCreateBodySchema,
+  chartCreatedResponseSchema,
+  chartListResponseSchema,
+  chartTitleSchema,
+  type ChartSummary,
+  type ChartType,
+} from "./charts.js";
+export {
   INVITE_INVALID_MESSAGE,
   INVITE_TTL_MS,
   inviteAcceptResponseSchema,

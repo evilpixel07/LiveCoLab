@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { generatePath, Link, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { ChartsOverview } from "../charts/ChartsOverview";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
 import { InvitesPanel } from "../invites/InvitesPanel";
 import { getJson } from "../lib/api";
@@ -34,41 +35,6 @@ type LoadState =
   | { kind: "loaded"; workspace: Workspace }
   | { kind: "not-found" }
   | { kind: "failed" };
-
-/**
- * The workspace overview lists its charts. Charts do not exist yet, so the list is always
- * empty; the empty state offers Create chart to editors and admins, disabled until chart
- * creation exists (PROPOSAL, PRD decisions).
- */
-function ChartsOverview({ workspace }: { workspace: Workspace }) {
-  const canCreate = workspace.role !== "viewer";
-  return (
-    <EmptyState
-      title="No charts yet"
-      action={
-        canCreate ? (
-          <>
-            <button
-              type="button"
-              className="button button-primary"
-              aria-disabled="true"
-              aria-describedby="create-chart-note"
-            >
-              Create chart
-            </button>
-            <p id="create-chart-note" className="meta">
-              Chart creation is not available yet.
-            </p>
-          </>
-        ) : undefined
-      }
-    >
-      {canCreate
-        ? "Create a chart from a dataset and it appears here."
-        : "Charts that editors create appear here."}
-    </EmptyState>
-  );
-}
 
 /** Shown to non-members and for unknown workspace IDs; the server answers 404 for both. */
 function WorkspaceNotFound() {

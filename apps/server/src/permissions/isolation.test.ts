@@ -80,9 +80,16 @@ interface ResourceRequest {
 }
 
 /** Every resource route, with a body that would succeed for an admin of that workspace. */
-function resourceRequests(workspaceId: string, inviteId: string): ResourceRequest[] {
+function resourceRequests(
+  workspaceId: string,
+  inviteId: string,
+  chartId: string,
+): ResourceRequest[] {
   return [
     { method: "GET", url: `/api/workspaces/${workspaceId}` },
+    { method: "GET", url: `/api/workspaces/${workspaceId}/charts` },
+    { method: "POST", url: `/api/workspaces/${workspaceId}/charts`, payload: { type: "bar" } },
+    { method: "GET", url: `/api/charts/${chartId}` },
     { method: "PATCH", url: `/api/workspaces/${workspaceId}`, payload: { name: "Taken over" } },
     { method: "GET", url: `/api/workspaces/${workspaceId}/members` },
     { method: "POST", url: `/api/workspaces/${workspaceId}/invites`, payload: { role: "admin" } },
@@ -93,12 +100,14 @@ function resourceRequests(workspaceId: string, inviteId: string): ResourceReques
 
 /** What a request could change in workspace B. */
 async function snapshot(workspaceId: string) {
-  const [workspace, memberships, invites] = await Promise.all([
+  const [workspace, memberships, invites, charts, datasets] = await Promise.all([
     db.workspace.findUnique({ where: { id: workspaceId } }),
     db.membership.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
     db.invite.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+    db.chart.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+    db.dataset.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
   ]);
-  return { workspace, memberships, invites };
+  return { workspace, memberships, invites, charts, datasets };
 }
 
 let ada: Account;
@@ -106,6 +115,15 @@ let bea: Account;
 let workspaceA: string;
 let workspaceB: string;
 let inviteB: string;
+let chartB: string;
+
+async function createChart(account: Account, workspaceId: string): Promise<string> {
+  const response = await call(account, "POST", `/api/workspaces/${workspaceId}/charts`, {
+    type: "bar",
+  });
+  expect(response.statusCode).toBe(201);
+  return response.json<{ chart: { id: string } }>().chart.id;
+}
 
 // After the setup file's beforeAll has emptied the tables.
 beforeAll(async () => {
@@ -114,10 +132,11 @@ beforeAll(async () => {
   workspaceA = await createWorkspace(ada, "Workspace A");
   workspaceB = await createWorkspace(bea, "Workspace B");
   inviteB = await createInvite(bea, workspaceB);
+  chartB = await createChart(bea, workspaceB);
 });
 
 describe("the permission guard", () => {
-  it("guards every route that names a workspace or an invite by ID", () => {
+  it("guards every route that names a workspace, an invite, or a chart by ID", () => {
     // Fastify also registers a HEAD route for each GET, with the same hooks.
     const resourceRoutes = routes.filter(
       ({ route }) => /:(id|inviteId)\b/.test(route) && !route.startsWith("HEAD "),
@@ -125,7 +144,10 @@ describe("the permission guard", () => {
     expect(resourceRoutes.map(({ route }) => route).sort()).toEqual(
       [
         "DELETE /api/invites/:inviteId",
+        "GET /api/charts/:id",
         "GET /api/workspaces/:id",
+        "GET /api/workspaces/:id/charts",
+        "POST /api/workspaces/:id/charts",
         "GET /api/workspaces/:id/invites",
         "GET /api/workspaces/:id/members",
         "PATCH /api/workspaces/:id",
@@ -136,7 +158,7 @@ describe("the permission guard", () => {
   });
 
   it("answers 401 without a session", async () => {
-    for (const request of resourceRequests(workspaceB, inviteB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB)) {
       const response = await call(null, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(401);
       expect(response.json()).toEqual({ error: "unauthenticated" });
@@ -147,7 +169,7 @@ describe("the permission guard", () => {
 describe("workspace isolation", () => {
   it("gives a workspace A admin 404 on every workspace B resource and changes nothing", async () => {
     const before = await snapshot(workspaceB);
-    for (const request of resourceRequests(workspaceB, inviteB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB)) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(404);
       expect(response.json()).toEqual({ error: "not_found" });
@@ -155,7 +177,8 @@ describe("workspace isolation", () => {
     expect(await snapshot(workspaceB)).toEqual(before);
     // The same requests on workspace A's own resources succeed, so the 404 is about B.
     const inviteA = await createInvite(ada, workspaceA);
-    for (const request of resourceRequests(workspaceA, inviteA)) {
+    const chartA = await createChart(ada, workspaceA);
+    for (const request of resourceRequests(workspaceA, inviteA, chartA)) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBeLessThan(300);
     }
@@ -165,6 +188,7 @@ describe("workspace isolation", () => {
     const pairs = [
       [`/api/workspaces/${workspaceB}`, `/api/workspaces/${randomUUID()}`, "/api/workspaces/nope"],
       [`/api/invites/${inviteB}`, `/api/invites/${randomUUID()}`, "/api/invites/nope"],
+      [`/api/charts/${chartB}`, `/api/charts/${randomUUID()}`, "/api/charts/nope"],
     ];
     for (const urls of pairs) {
       const method = urls[0]?.startsWith("/api/invites") ? "DELETE" : "GET";
@@ -191,9 +215,15 @@ describe("role checks", () => {
     const reads = new Set([
       `/api/workspaces/${workspaceB}`,
       `/api/workspaces/${workspaceB}/members`,
+      `/api/workspaces/${workspaceB}/charts`,
+      `/api/charts/${chartB}`,
     ]);
+    // Chart creation is an editor action; charts/create.test.ts covers it for each role.
+    const requests = resourceRequests(workspaceB, inviteB, chartB).filter(
+      (request) => !(request.method === "POST" && request.url.endsWith("/charts")),
+    );
     for (const member of [viewer, editor]) {
-      for (const request of resourceRequests(workspaceB, inviteB)) {
+      for (const request of requests) {
         const response = await call(member, request.method, request.url, request.payload);
         const label = `${request.method} ${request.url}`;
         if (request.method === "GET" && reads.has(request.url)) {
