@@ -558,6 +558,8 @@ export class ChartStore {
     for (const op of [...replay.chartOps, ...replay.datasetOps]) {
       this.applyCommitted(op as Committed);
     }
+    // A replay may answer a rejoin after a failed join (Retry or a reconnect while failed).
+    this.status = "ready";
     this.finishSync();
   }
 

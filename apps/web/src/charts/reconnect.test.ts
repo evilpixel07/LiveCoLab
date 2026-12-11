@@ -321,6 +321,34 @@ describe("reconnect", () => {
     expect(store.getConfirmed()?.title).toBe("Two");
   });
 
+  it("recovers with a replay after a failed rejoin, on Retry or on the next reconnect", () => {
+    const store = readyStore();
+    channel.drop();
+    editTitle(store, "Offline");
+    channel.restore();
+    channel.lastJoin().ack({ ok: false, code: "unavailable" });
+    expect(store.getView().status).toBe("failed");
+    store.retry();
+    expect(channel.lastJoin().payload).toEqual({
+      chartId,
+      sinceRevision: 0,
+      sinceDatasetRevision: 1,
+    });
+    channel.answerWithReplay({ chartOps: [], datasetOps: [], revision: 0, datasetRevision: 1 });
+    expect(store.getView().status).toBe("ready");
+    expect(channel.submits.map((s) => s.op.value)).toEqual(["Offline"]);
+    // Failing again, then reconnecting while failed, also ends ready with the queue resent.
+    channel.drop();
+    channel.restore();
+    channel.lastJoin().ack({ ok: false, code: "unavailable" });
+    expect(store.getView().status).toBe("failed");
+    channel.drop();
+    channel.restore();
+    channel.answerWithReplay({ chartOps: [], datasetOps: [], revision: 0, datasetRevision: 1 });
+    expect(store.getView().status).toBe("ready");
+    expect(channel.submits.map((s) => s.op.value)).toEqual(["Offline", "Offline"]);
+    expect(store.getView().pendingCount).toBe(1);
+  });
   it("catches up on a revision gap through the same rejoin and replay", () => {
     const store = readyStore();
     channel.handlers?.applied(titleOp(1, "One"));
