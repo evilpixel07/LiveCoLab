@@ -276,6 +276,115 @@ test("concurrent edits to the same field converge on the last committed value", 
   await expect(b.page.getByRole("alert")).toHaveCount(0);
 });
 
+/** One WebSocket the page created: whether its handshake completed and whether it has closed. */
+interface SocketAttempt {
+  opened: boolean;
+  closed: boolean;
+}
+
+/**
+ * Records every WebSocket the page creates, from inside the page, so a test can tell an open
+ * connection from a closed one and a successful reconnect from a failed attempt. Call before the
+ * page loads.
+ */
+async function recordSockets(page: Page) {
+  await page.addInitScript(() => {
+    const Native = window.WebSocket;
+    const attempts: { opened: boolean; closed: boolean }[] = [];
+    Object.assign(window, { __socketAttempts: attempts });
+    window.WebSocket = class extends Native {
+      constructor(url: string | URL, protocols?: string | string[]) {
+        super(url, protocols);
+        const attempt = { opened: false, closed: false };
+        attempts.push(attempt);
+        this.addEventListener("open", () => (attempt.opened = true));
+        this.addEventListener("close", () => (attempt.closed = true));
+      }
+    };
+  });
+  return () =>
+    page.evaluate(
+      () => (window as unknown as { __socketAttempts: SocketAttempt[] }).__socketAttempts,
+    );
+}
+
+/**
+ * Routes the page's Socket.IO connections through a test-only proxy that records the opIds of
+ * the `op:submit` frames the page sends, the acks the server returns for them, and the events
+ * the page receives. `cut()` closes the open connection and sets `blocked`; while `blocked` is
+ * set, every new connection is closed at once. With `dropNextAck` set, the next `op:submit` is
+ * forwarded and committed, but its ack (and the page's own `op:applied` for it) is dropped and
+ * the connection is cut, so the page never hears that the edit committed.
+ */
+async function proxySocket(page: Page) {
+  const proxy = {
+    blocked: false,
+    dropNextAck: false,
+    submits: [] as string[],
+    acks: [] as { opId: string; payload: Record<string, unknown> }[],
+    received: [] as { name: string; payload: Record<string, unknown> }[],
+    cut,
+    /** Names of the events received after the first `from` of them. */
+    eventsSince(from: number) {
+      return proxy.received.slice(from).map((e) => e.name);
+    },
+  };
+  const open = new Set<{ client: WebSocketRoute; server: WebSocketRoute }>();
+  function cut() {
+    proxy.blocked = true;
+    for (const link of open) {
+      void link.client.close();
+      void link.server.close();
+    }
+    open.clear();
+  }
+  await page.routeWebSocket(/\/socket\.io\//, (ws: WebSocketRoute) => {
+    if (proxy.blocked) {
+      void ws.close();
+      return;
+    }
+    const server = ws.connectToServer();
+    const link = { client: ws, server };
+    open.add(link);
+    // With a close handler set, Playwright no longer forwards the page's close to the server.
+    ws.onClose(() => {
+      if (open.delete(link)) void server.close();
+    });
+    const sentOps = new Map<number, string>();
+    let target: string | null = null;
+    ws.onMessage((message) => {
+      const frame = parseFrame(message);
+      if (frame?.type === "event" && frame.name === "op:submit" && frame.ackId !== null) {
+        const opId = String(frame.payload.opId);
+        proxy.submits.push(opId);
+        sentOps.set(frame.ackId, opId);
+        if (proxy.dropNextAck && target === null) {
+          target = opId;
+          proxy.dropNextAck = false;
+        }
+      }
+      server.send(message);
+    });
+    server.onMessage((message) => {
+      const frame = parseFrame(message);
+      if (frame?.type === "ack" && sentOps.has(frame.ackId)) {
+        const opId = sentOps.get(frame.ackId) ?? "";
+        proxy.acks.push({ opId, payload: frame.payload });
+        if (opId === target) {
+          cut();
+          return;
+        }
+      }
+      if (frame?.type === "event") {
+        if (frame.name === "op:applied" && frame.payload.opId === target) return;
+        proxy.received.push({ name: frame.name, payload: frame.payload });
+      }
+      ws.send(message);
+    });
+  });
+  return proxy;
+}
+
 test("an edit made offline is saved once on reconnect and both browsers converge", async ({
   twoContexts,
 }) => {
@@ -283,13 +392,16 @@ test("an edit made offline is saved once on reconnect and both browsers converge
   const { a, b } = twoContexts;
   const { chartId, title, chartPath } = await createChart(a.context.request);
   const watchB = watchPage(b.page);
+  const socketsB = await recordSockets(b.page);
   await Promise.all([openChart(a.page, chartPath, title), openChart(b.page, chartPath, title)]);
   const before = await stored(a.context.request, chartId);
+  expect(await socketsB()).toEqual([{ opened: true, closed: false }]);
 
-  // Playwright's offline mode closes B's open WebSocket here: the Socket.IO client closes its
-  // transport on the browser's `offline` event, and reconnects are refused until online.
+  // Offline mode closes B's open WebSocket, and every reconnect attempt fails while offline.
   await b.context.setOffline(true);
+  await expect.poll(async () => (await socketsB())[0]?.closed).toBe(true);
   await expect(saveStatus(b.page)).toHaveText("Reconnecting…");
+  await expect.poll(async () => (await socketsB()).length, { timeout: 10_000 }).toBeGreaterThan(1);
 
   await commit(b.page, "Chart title", "Edited offline");
   await expect(b.page.getByRole("heading", { level: 1, name: "Edited offline" })).toBeVisible();
@@ -298,6 +410,9 @@ test("an edit made offline is saved once on reconnect and both browsers converge
   await commit(a.page, "Visits, March", "222");
   await expect(saveStatus(a.page)).toHaveText("Saved");
   await expect(a.page.getByRole("heading", { level: 1, name: title })).toBeVisible();
+  const offline = await socketsB();
+  expect(offline.slice(1).every((attempt) => !attempt.opened && attempt.closed)).toBe(true);
+  expect(offline.filter((attempt) => attempt.opened)).toHaveLength(1);
 
   await b.context.setOffline(false);
   await expect(saveStatus(b.page)).toHaveText("Saved", { timeout: 30_000 });
@@ -307,6 +422,10 @@ test("an edit made offline is saved once on reconnect and both browsers converge
   }
   expect(await pendingKeys(b.page)).toEqual([]);
   expect(watchB.events()).toContain("chart:replay");
+  // Back online, one new connection opened and stayed open.
+  const online = await socketsB();
+  expect(online.filter((attempt) => attempt.opened)).toHaveLength(2);
+  expect(online.at(-1)).toEqual({ opened: true, closed: false });
 
   // B's offline edit advanced the chart revision by exactly one; A's cell edit the dataset's.
   const after = await stored(a.context.request, chartId);
@@ -316,84 +435,98 @@ test("an edit made offline is saved once on reconnect and both browsers converge
   expect(after.visits.March).toBe(222);
 });
 
-test("an edit resent after its acknowledgement was lost is applied once", async ({
+/**
+ * A edits the title through `proxy` with `dropNextAck` set: the edit commits (B shows it), but A
+ * loses the ack and the connection, and keeps the edit pending. Returns its opId.
+ */
+async function loseAck(
+  { a, b }: TwoContexts,
+  proxy: Awaited<ReturnType<typeof proxySocket>>,
+  value: string,
+) {
+  proxy.dropNextAck = true;
+  await commit(a.page, "Chart title", value);
+  await expect(b.page.getByRole("heading", { level: 1, name: value })).toBeVisible();
+  await expect(saveStatus(a.page)).toHaveText("Reconnecting…");
+  expect(await pendingKeys(a.page)).toHaveLength(1);
+  expect(proxy.submits).toHaveLength(1);
+  expect(proxy.acks).toHaveLength(1);
+  return proxy.submits[0] ?? "";
+}
+
+test("after a lost ack, recovery by snapshot resends the same opId and it is applied once", async ({
   twoContexts,
 }) => {
   await signIn(twoContexts);
   const { a, b } = twoContexts;
   const { chartId, title, chartPath } = await createChart(a.context.request);
   const watchB = watchPage(b.page);
-
-  // A's Socket.IO connection goes through a test-only proxy. While `dropAck` is set, the proxy
-  // forwards A's next op:submit to the server, then drops the server's ack (and A's own
-  // op:applied), and cuts the connection: the edit is committed, but A never hears so. Until
-  // `blocked` is cleared, A's reconnect attempts are closed at once.
-  let dropAck = false;
-  let blocked = false;
-  const submits: string[] = [];
-  const acks: { opId: string; payload: Record<string, unknown> }[] = [];
-  await a.page.routeWebSocket(/\/socket\.io\//, (ws: WebSocketRoute) => {
-    if (blocked) {
-      void ws.close();
-      return;
-    }
-    const server = ws.connectToServer();
-    const sentOps = new Map<number, string>();
-    let target: string | null = null;
-    ws.onMessage((message) => {
-      const frame = parseFrame(message);
-      if (frame?.type === "event" && frame.name === "op:submit" && frame.ackId !== null) {
-        const opId = String(frame.payload.opId);
-        submits.push(opId);
-        sentOps.set(frame.ackId, opId);
-        if (dropAck && target === null) target = opId;
-      }
-      server.send(message);
-    });
-    server.onMessage((message) => {
-      const frame = parseFrame(message);
-      if (frame?.type === "ack" && sentOps.has(frame.ackId)) {
-        const opId = sentOps.get(frame.ackId) ?? "";
-        acks.push({ opId, payload: frame.payload });
-        if (opId === target) {
-          dropAck = false;
-          blocked = true;
-          void ws.close();
-          void server.close();
-          return;
-        }
-      }
-      if (frame?.type === "event" && frame.name === "op:applied" && frame.payload.opId === target) {
-        return;
-      }
-      ws.send(message);
-    });
-  });
-
+  const proxy = await proxySocket(a.page);
   await Promise.all([openChart(a.page, chartPath, title), openChart(b.page, chartPath, title)]);
   const before = await stored(a.context.request, chartId);
 
-  dropAck = true;
-  await commit(a.page, "Chart title", "Saved once");
-  // The edit committed (B shows it), but A lost the ack and the connection, so A still holds it
-  // as pending.
-  await expect(b.page.getByRole("heading", { level: 1, name: "Saved once" })).toBeVisible();
-  await expect(saveStatus(a.page)).toHaveText("Reconnecting…");
-  expect(await pendingKeys(a.page)).toHaveLength(1);
-  expect(submits).toHaveLength(1);
-  const opId = submits[0] ?? "";
+  const opId = await loseAck(twoContexts, proxy, "Saved once");
+  // B edits three cells while A is away, so A's dataset is more operations behind than the e2e
+  // server's OP_RETENTION (2) and A's rejoin is answered with a snapshot instead of a replay.
+  await commit(b.page, "Visits, January", "11");
+  await commit(b.page, "Visits, February", "12");
+  await commit(b.page, "Visits, March", "13");
+  await expect(saveStatus(b.page)).toHaveText("Saved");
+  const from = proxy.received.length;
 
-  // A reloads; the restored edit is sent again with its original opId.
-  blocked = false;
-  await a.page.reload();
-  await expect(saveStatus(a.page)).toHaveText("Saved", { timeout: 30_000 });
-  expect(submits).toEqual([opId, opId]);
-  expect(acks).toHaveLength(2);
-  expect(acks[1]?.payload).toEqual(acks[0]?.payload);
-  expect(acks[1]?.payload).toEqual({ ok: true, opId, revision: before.revision + 1 });
+  // A reconnects in the same tab. The snapshot cannot show which edit committed, so A resends
+  // the pending edit with its original opId, and the server returns the original ack. A's
+  // reconnect backoff grew while B was editing and can reach its 30 s maximum, and this test
+  // took up to 29 s locally, so it gets the slow timeout (90 s).
+  test.slow();
+  proxy.blocked = false;
+  await expect(saveStatus(a.page)).toHaveText("Saved", { timeout: 45_000 });
+  expect(proxy.eventsSince(from)).toContain("chart:snapshot");
+  expect(proxy.eventsSince(from)).not.toContain("chart:replay");
+  expect(proxy.submits).toEqual([opId, opId]);
+  expect(proxy.acks).toHaveLength(2);
+  expect(proxy.acks[1]?.payload).toEqual(proxy.acks[0]?.payload);
+  expect(proxy.acks[1]?.payload).toEqual({ ok: true, opId, revision: before.revision + 1 });
   expect(await pendingKeys(a.page)).toEqual([]);
 
-  // Applied once: the revision advanced by one, and B got one broadcast for it.
+  // Applied once: the chart revision advanced by one, and B got one broadcast for it.
+  const after = await stored(a.context.request, chartId);
+  expect(after.title).toBe("Saved once");
+  expect(after.revision).toBe(before.revision + 1);
+  expect(after.datasetRevision).toBe(before.datasetRevision + 3);
+  expect(after.visits).toMatchObject({ January: 11, February: 12, March: 13 });
+  expect(watchB.applied().filter((op) => op.opId === opId)).toHaveLength(1);
+  for (const page of [a.page, b.page]) {
+    await expect(page.getByRole("heading", { level: 1, name: "Saved once" })).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Visits, March" })).toHaveValue("13");
+  }
+});
+
+test("after a lost ack, recovery by replay confirms the edit by opId without resending", async ({
+  twoContexts,
+}) => {
+  await signIn(twoContexts);
+  const { a, b } = twoContexts;
+  const { chartId, title, chartPath } = await createChart(a.context.request);
+  const watchB = watchPage(b.page);
+  const proxy = await proxySocket(a.page);
+  await Promise.all([openChart(a.page, chartPath, title), openChart(b.page, chartPath, title)]);
+  const before = await stored(a.context.request, chartId);
+
+  const opId = await loseAck(twoContexts, proxy, "Saved once");
+  const from = proxy.received.length;
+
+  // A reconnects in the same tab. The replay already contains the committed edit, so A confirms
+  // the pending edit by its opId and does not send it again.
+  proxy.blocked = false;
+  await expect(saveStatus(a.page)).toHaveText("Saved", { timeout: 30_000 });
+  const replay = proxy.received.slice(from).find((e) => e.name === "chart:replay");
+  const chartOps = (replay?.payload.chartOps ?? []) as { opId: string }[];
+  expect(chartOps.map((op) => op.opId)).toEqual([opId]);
+  expect(proxy.eventsSince(from)).not.toContain("chart:snapshot");
+  expect(proxy.submits).toEqual([opId]);
+  expect(await pendingKeys(a.page)).toEqual([]);
+
   const after = await stored(a.context.request, chartId);
   expect(after.title).toBe("Saved once");
   expect(after.revision).toBe(before.revision + 1);
@@ -401,5 +534,49 @@ test("an edit resent after its acknowledgement was lost is applied once", async 
   for (const page of [a.page, b.page]) {
     await expect(page.getByRole("heading", { level: 1, name: "Saved once" })).toBeVisible();
     await expect(page.getByRole("textbox", { name: "Chart title" })).toHaveValue("Saved once");
+  }
+});
+
+test("a pending edit survives a reload and is sent once with the same opId", async ({
+  twoContexts,
+}) => {
+  await signIn(twoContexts);
+  const { a, b } = twoContexts;
+  const { chartId, title, chartPath } = await createChart(a.context.request);
+  const watchB = watchPage(b.page);
+  const proxy = await proxySocket(a.page);
+  await Promise.all([openChart(a.page, chartPath, title), openChart(b.page, chartPath, title)]);
+  const before = await stored(a.context.request, chartId);
+
+  // A's connection is cut before the edit, so the edit waits in the queue unsent.
+  proxy.cut();
+  await expect(saveStatus(a.page)).toHaveText("Reconnecting…");
+  await commit(a.page, "Chart title", "Kept across reload");
+  const keys = await pendingKeys(a.page);
+  expect(keys).toHaveLength(1);
+  const queued = (await a.page.evaluate(
+    (key) => JSON.parse(sessionStorage.getItem(key) ?? "[]") as unknown,
+    keys[0] ?? "",
+  )) as { opId: string }[];
+  expect(queued).toHaveLength(1);
+  const opId = queued[0]?.opId ?? "";
+  expect(proxy.submits).toEqual([]);
+
+  // Connections stay blocked until the old page is gone, so only the reloaded page can send.
+  await a.page.reload({ waitUntil: "commit" });
+  proxy.blocked = false;
+  await expect(saveStatus(a.page)).toHaveText("Saved", { timeout: 30_000 });
+  expect(proxy.submits).toEqual([opId]);
+  expect(proxy.acks).toEqual([
+    { opId, payload: { ok: true, opId, revision: before.revision + 1 } },
+  ]);
+  expect(await pendingKeys(a.page)).toEqual([]);
+
+  const after = await stored(a.context.request, chartId);
+  expect(after.title).toBe("Kept across reload");
+  expect(after.revision).toBe(before.revision + 1);
+  expect(watchB.applied().filter((op) => op.opId === opId)).toHaveLength(1);
+  for (const page of [a.page, b.page]) {
+    await expect(page.getByRole("heading", { level: 1, name: "Kept across reload" })).toBeVisible();
   }
 });

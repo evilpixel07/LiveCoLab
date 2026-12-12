@@ -46,6 +46,9 @@ const env = {
   PORT: port,
   // Invite links must open on this test server, which Playwright reaches at this origin.
   APP_ORIGIN: `http://127.0.0.1:${port}`,
+  // A small replay window, so a browser that missed three edits rejoins with a snapshot: the
+  // two-browser spec covers recovery by snapshot as well as by replay.
+  OP_RETENTION: "2",
 };
 
 const migrate = spawnSync(process.execPath, [prismaCli, "migrate", "deploy"], {
