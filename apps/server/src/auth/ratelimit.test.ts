@@ -1,3 +1,4 @@
+import type { FastifyInstance } from "fastify";
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
@@ -123,5 +124,59 @@ describe("registration rate limit", () => {
 
     advanceClock(3_601_000);
     expect((await register(ip, "reg7@example.com")).statusCode).toBe(201);
+  });
+});
+describe("client IP behind a proxy", () => {
+  // Two sign-ins per IP per minute, so the third attempt from one client IP gets 429.
+  const limits = { ...AUTH_RATE_LIMITS, loginPerIp: { max: 2, timeWindowMs: 60_000 } };
+  const PROXY = "10.10.0.1";
+
+  async function attempts(proxied: FastifyInstance, forwardedFor: string[]) {
+    const codes: number[] = [];
+    for (const header of forwardedFor) {
+      const response = await injectWithCsrf(proxied, {
+        method: "POST",
+        url: "/api/auth/login",
+        payload: { email: "nobody@example.com", password: "wrong password" },
+        remoteAddress: PROXY,
+        headers: { "x-forwarded-for": header },
+      });
+      codes.push(response.statusCode);
+    }
+    return codes;
+  }
+
+  it("with one trusted hop, uses the entry the proxy appended and ignores client-written ones", async () => {
+    const proxied = await buildApp({
+      appOrigin: TEST_APP_ORIGIN,
+      db,
+      authRateLimits: limits,
+      trustProxyHops: 1,
+    });
+    try {
+      // Different spoofed left-most entries do not give the same client a fresh limit.
+      expect(
+        await attempts(proxied, [
+          "198.51.100.1, 203.0.113.5",
+          "198.51.100.2, 203.0.113.5",
+          "203.0.113.5",
+        ]),
+      ).toEqual([401, 401, 429]);
+      // Another client behind the same proxy has its own limit.
+      expect(await attempts(proxied, ["203.0.113.6"])).toEqual([401]);
+    } finally {
+      await proxied.close();
+    }
+  });
+
+  it("without trusted hops, ignores X-Forwarded-For and limits by the peer address", async () => {
+    const direct = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: limits });
+    try {
+      expect(await attempts(direct, ["203.0.113.7", "203.0.113.8", "203.0.113.9"])).toEqual([
+        401, 401, 429,
+      ]);
+    } finally {
+      await direct.close();
+    }
   });
 });

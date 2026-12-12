@@ -13,6 +13,7 @@ const envSchema = z.object({
   ),
   APP_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
   OP_RETENTION: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
+  TRUST_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).default(0)),
   TEST_REGISTER_LIMIT_PER_HOUR: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).optional(),
@@ -44,6 +45,13 @@ export interface Config {
    * 1,000.
    */
   opRetention: number;
+  /**
+   * How many reverse proxies in front of the server append to `X-Forwarded-For`
+   * (`TRUST_PROXY_HOPS`; default 0, so the header is ignored). The client IP is read that many
+   * entries from the right, so addresses a client writes into the header itself are never used.
+   * Render sets it to 1 (PRD decision D26).
+   */
+  trustProxyHops: number;
   /**
    * Registrations allowed per IP per hour instead of the default 5, so the end-to-end suite can
    * create more accounts than one hour's limit. Honored only when NODE_ENV is test.
@@ -94,6 +102,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: parsed.DATABASE_URL,
     appOrigin: parseAppOrigin(parsed.APP_ORIGIN, parsed.NODE_ENV),
     opRetention: parsed.OP_RETENTION ?? DEFAULT_OP_RETENTION,
+    trustProxyHops: parsed.TRUST_PROXY_HOPS,
     testRegisterLimitPerHour:
       parsed.NODE_ENV === "test" ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
   };

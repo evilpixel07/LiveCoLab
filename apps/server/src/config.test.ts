@@ -41,3 +41,12 @@ describe("APP_ORIGIN", () => {
     ).toThrow("APP_ORIGIN must use https in production.");
   });
 });
+describe("TRUST_PROXY_HOPS", () => {
+  it("defaults to 0 and accepts a whole number of hops", () => {
+    expect(loadConfig({ ...base, TRUST_PROXY_HOPS: "" }).trustProxyHops).toBe(0);
+    expect(loadConfig({ ...base, TRUST_PROXY_HOPS: "1" }).trustProxyHops).toBe(1);
+    for (const TRUST_PROXY_HOPS of ["-1", "1.5", "true"]) {
+      expect(() => loadConfig({ ...base, TRUST_PROXY_HOPS }), TRUST_PROXY_HOPS).toThrow();
+    }
+  });
+});

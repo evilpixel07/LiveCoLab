@@ -1,0 +1,64 @@
+# Render Blueprint: one Node web service and one Render Postgres database.
+# Reference: https://render.com/docs/blueprint-spec. Setup steps are in README.md (Deployment).
+services:
+  - type: web
+    name: livecolab
+    runtime: node
+    # Free for the early deploy checks. The grading demo plan is open (PRD D4).
+    plan: free
+    region: oregon
+    # Deploy a commit to main only after its GitHub Actions checks pass.
+    autoDeployTrigger: checksPass
+    # Render sets NODE_ENV=production for the build too, so devDependencies (Vite, esbuild,
+    # the Prisma CLI) are installed explicitly with --prod=false.
+    buildCommand: >-
+      corepack pnpm install --frozen-lockfile --prod=false &&
+      corepack pnpm --filter @livecolab/server exec prisma generate &&
+      corepack pnpm build
+    # The free plan has no pre-deploy command, so migrations run before the server starts. With a
+    # paid plan, move the migrate step to preDeployCommand. `exec` makes the server the process
+    # that receives Render's SIGTERM.
+    startCommand: >-
+      cd apps/server &&
+      node node_modules/prisma/build/index.js migrate deploy &&
+      exec node --enable-source-maps dist/index.js
+    healthCheckPath: /healthz
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: DATABASE_URL
+        fromDatabase:
+          name: livecolab-db
+          property: connectionString
+      - key: SESSION_SECRET
+        generateValue: true
+      - key: DATA_ENCRYPTION_KEY
+        generateValue: true
+      # The service's own https://<name>.onrender.com URL. Replace with a fixed value when a
+      # custom domain is added.
+      - key: APP_ORIGIN
+        fromService:
+          name: livecolab
+          type: web
+          envVarKey: RENDER_EXTERNAL_URL
+      # Render's proxy appends the client's address to X-Forwarded-For (PRD D26).
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: OP_RETENTION
+        value: "1000"
+      - key: CHECKPOINT_IDLE_MS
+        value: "60000"
+      - key: CHECKPOINT_MAX_OPS
+        value: "50"
+      - key: COREPACK_ENABLE_DOWNLOAD_PROMPT
+        value: "0"
+
+databases:
+  - name: livecolab-db
+    plan: free
+    region: oregon
+    postgresMajorVersion: "18"
+    databaseName: livecolab
+    user: livecolab
+    # Reachable only from services in the same region over Render's private network.
+    ipAllowList: []

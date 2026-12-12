@@ -33,6 +33,7 @@ const app = await buildApp({
   },
   webDistDir: hasWebBuild ? webDistDir : undefined,
   opRetention: config.opRetention,
+  trustProxyHops: config.trustProxyHops,
   authRateLimits:
     config.testRegisterLimitPerHour === undefined
       ? undefined

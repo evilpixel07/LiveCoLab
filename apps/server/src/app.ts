@@ -47,6 +47,12 @@ export interface AppOptions {
   opTransactionLimits?: OpTransactionLimits;
   /** Operations per chart and per dataset a reconnecting client may replay. Default: 1,000. */
   opRetention?: number;
+  /**
+   * Proxies in front of the server that append to `X-Forwarded-For` (`Config.trustProxyHops`).
+   * `request.ip`, which keys the per-IP rate limits, is then that many entries from the right.
+   * Default 0: the header is ignored and `request.ip` is the socket's peer address.
+   */
+  trustProxyHops?: number;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -72,9 +78,13 @@ function webSocketOrigin(appOrigin: string): string {
 }
 
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
+  const trustProxyHops = options.trustProxyHops ?? 0;
   const app = Fastify({
     logger: options.logger ?? false,
     genReqId: () => randomUUID(),
+    // Trusts only the nearest `trustProxyHops` addresses (the peer, then X-Forwarded-For from the
+    // right). Never `true`, which takes the left-most entry: the one the client writes.
+    trustProxy: trustProxyHops > 0 ? (_address, hop) => hop < trustProxyHops : false,
   });
   const production = options.nodeEnv === "production";
 
