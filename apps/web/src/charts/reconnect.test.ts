@@ -428,6 +428,154 @@ describe("reconnect", () => {
     expect(store.getView().message).toBeNull();
   });
 
+  it("applies an edit once when its ack was lost and it is resent with the same opId", () => {
+    const store = readyStore();
+    editTitle(store, "Saved once");
+    // Committed at revision 1, but the connection drops before the ack arrives.
+    const op = channel.submits[0]?.op;
+    channel.drop();
+    channel.restore();
+    channel.answerWithSnapshot(snapshot({ revision: 1, title: "Saved once" }));
+    const resent = channel.submits[1];
+    expect(resent?.op).toEqual(op);
+    const confirmed = store.getConfirmed();
+    // The server answers the already-committed opId with its original ack.
+    resent?.ack({ ok: true, opId: op?.opId ?? "", revision: 1 });
+    channel.handlers?.applied({ ...titleOp(1, "Saved once", op?.opId), authorId: me });
+    expect(store.getConfirmed()).toBe(confirmed);
+    expect(store.getView()).toMatchObject({ pendingCount: 0, chart: { title: "Saved once" } });
+    expect(channel.joins).toHaveLength(2);
+    // The confirmed revision advanced once: the next edit is based on revision 1.
+    editTitle(store, "Next");
+    expect(channel.submits[2]?.op.baseRevision).toBe(1);
+  });
+
+  describe("recovery", () => {
+    it("holds op:applied that arrive during a replay and applies them after it, in revision order", () => {
+      const store = readyStore();
+      editTitle(store, "Mine");
+      channel.drop();
+      channel.restore();
+      // Live updates newer than the replay arrive first, out of order.
+      channel.handlers?.applied(titleOp(3, "Three"));
+      channel.handlers?.applied(cellOp(3, 30));
+      channel.handlers?.applied(titleOp(2, "Two"));
+      expect(store.getConfirmed()?.title).toBe("Monthly visits");
+      expect(channel.joins).toHaveLength(2);
+      expect(channel.submits).toHaveLength(1);
+
+      channel.answerWithReplay({
+        chartOps: [titleOp(1, "One")],
+        datasetOps: [cellOp(2, 20)],
+        revision: 1,
+        datasetRevision: 2,
+      });
+      expect(store.getConfirmed()?.title).toBe("Three");
+      expect(store.getConfirmed()?.rows[0]?.data[visits]).toBe(30);
+      expect(channel.joins).toHaveLength(2);
+      // Then the queue is resent.
+      expect(channel.submits.map((s) => s.op.value)).toEqual(["Mine", "Mine"]);
+      // Nothing else is missing: the next live update applies directly.
+      channel.handlers?.applied(titleOp(4, "Four"));
+      expect(store.getConfirmed()?.title).toBe("Four");
+    });
+
+    it("discards a replay with a gap or a duplicate and resends the queue only after a fresh snapshot", () => {
+      const invalid = [
+        // Dataset revision 2 is missing.
+        {
+          chartOps: [titleOp(1, "One")],
+          datasetOps: [cellOp(3, 9)],
+          revision: 1,
+          datasetRevision: 3,
+        },
+        // Chart revision 1 appears twice.
+        {
+          chartOps: [titleOp(1, "One"), titleOp(1, "One again")],
+          datasetOps: [],
+          revision: 2,
+          datasetRevision: 1,
+        },
+      ];
+      for (const replay of invalid) {
+        channel = new FakeChannel();
+        storage = new MemoryStorage();
+        const store = readyStore();
+        channel.drop();
+        editTitle(store, "Offline");
+        channel.restore();
+        const rejoin = channel.lastJoin();
+        channel.handlers?.replay({ chartId, ...replay });
+        // Nothing from it is applied; a join without revisions asks for a snapshot.
+        expect(store.getConfirmed()?.title).toBe("Monthly visits");
+        expect(store.getConfirmed()?.rows[0]?.data[visits]).toBe(170);
+        expect(channel.lastJoin().payload).toEqual({ chartId });
+        // The discarded replay's join ack does not resend the queue.
+        rejoin.ack({ ok: true, chartId, level: "edit" });
+        expect(channel.submits).toHaveLength(0);
+        channel.answerWithSnapshot(snapshot({ revision: 2, datasetRevision: 3, title: "One" }));
+        expect(store.getConfirmed()?.title).toBe("One");
+        expect(channel.submits.map((s) => s.op.value)).toEqual(["Offline"]);
+      }
+    });
+
+    it("skips held duplicates: its own operation, a repeated opId, and revisions the replay included", () => {
+      const store = readyStore();
+      editTitle(store, "Mine");
+      const mine = channel.submits[0]?.op.opId;
+      channel.drop();
+      channel.restore();
+      const two = titleOp(2, "Two");
+      channel.handlers?.applied({ ...titleOp(1, "Mine", mine), authorId: me });
+      channel.handlers?.applied(two);
+      channel.handlers?.applied(two);
+      channel.handlers?.applied(titleOp(3, "Three"));
+      channel.answerWithReplay({
+        chartOps: [{ ...titleOp(1, "Mine", mine), authorId: me }, two],
+        datasetOps: [],
+        revision: 2,
+        datasetRevision: 1,
+      });
+      expect(store.getConfirmed()?.title).toBe("Three");
+      expect(store.getView().pendingCount).toBe(0);
+      // Its own committed operation is not resent, and no resync was needed.
+      expect(channel.submits).toHaveLength(1);
+      expect(channel.joins).toHaveLength(2);
+      editTitle(store, "Next");
+      expect(channel.submits[1]?.op.baseRevision).toBe(3);
+    });
+
+    it("asks for a fresh snapshot when a gap remains after the held operations, and holds again", () => {
+      const store = readyStore();
+      channel.drop();
+      editTitle(store, "Offline");
+      channel.restore();
+      const rejoin = channel.lastJoin();
+      // Revision 2 never arrives.
+      channel.handlers?.applied(titleOp(3, "Three"));
+      channel.handlers?.replay({
+        chartId,
+        chartOps: [titleOp(1, "One")],
+        datasetOps: [],
+        revision: 1,
+        datasetRevision: 1,
+      });
+      rejoin.ack({ ok: true, chartId, level: "edit" });
+      expect(store.getConfirmed()?.title).toBe("One");
+      expect(channel.joins).toHaveLength(3);
+      expect(channel.lastJoin().payload).toEqual({ chartId });
+      expect(channel.submits).toHaveLength(0);
+
+      // Held again until the snapshot, then applied above it.
+      channel.handlers?.applied(titleOp(4, "Four"));
+      expect(store.getConfirmed()?.title).toBe("One");
+      channel.answerWithSnapshot(snapshot({ revision: 3, title: "Three" }));
+      expect(store.getConfirmed()?.title).toBe("Four");
+      expect(channel.joins).toHaveLength(3);
+      expect(channel.submits.map((s) => s.op.value)).toEqual(["Offline"]);
+    });
+  });
+
   describe("access changes", () => {
     it("discards the queue with a count and goes view-only when a rejoin comes back at view", () => {
       const store = readyStore();

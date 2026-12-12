@@ -232,7 +232,9 @@ function readPending(
  *   (`sinceRevision`, `sinceDatasetRevision`). The server answers with `chart:replay` (only the
  *   missed operations) or a fresh `chart:snapshot`. A replay that does not continue exactly from
  *   those revisions is not used; the store asks for a snapshot instead. Committed operations that
- *   arrive while either is awaited are held and applied after it.
+ *   arrive while either is awaited are held and applied after it in revision order per scope,
+ *   skipping duplicates; a revision still missing then means a full snapshot is requested and
+ *   the operations are held again. The queue is resent only after the latest join's answer.
  * - A revision that is not the next one means something was missed: the store rejoins the same
  *   way.
  * - When the connection drops, the view shows "reconnecting" and edits keep being queued, up to
@@ -268,6 +270,10 @@ export class ChartStore {
   /** Committed operations that arrived while a snapshot or replay was awaited. */
   private held: Committed[] = [];
   private syncing = true;
+  /** Applying the held operations after a snapshot or replay. */
+  private draining = false;
+  /** Counts `chart:join`s; only the latest one's ack is used. */
+  private joinCount = 0;
   private online = false;
   /** The last `chart:join` on the current connection succeeded. */
   private joined = false;
@@ -454,7 +460,12 @@ export class ChartStore {
             sinceRevision: this.revision,
             sinceDatasetRevision: this.datasetRevision,
           };
-    this.channel.join(payload, (ack) => this.onJoinAck(ack));
+    // A join replaced by a newer one (an unusable replay, a gap after a snapshot) is ignored, so
+    // the queue is resent only after the newer join's snapshot.
+    const count = ++this.joinCount;
+    this.channel.join(payload, (ack) => {
+      if (count === this.joinCount) this.onJoinAck(ack);
+    });
   }
 
   private resync(): void {
@@ -563,12 +574,20 @@ export class ChartStore {
     this.finishSync();
   }
 
-  /** Applies the operations held while syncing; older ones are already included. */
+  /**
+   * Applies the operations held while syncing, in revision order per scope. Those at or below
+   * the confirmed revisions, or already applied by `opId`, are skipped. If a revision is still
+   * missing, a full snapshot is requested and the rest are held again.
+   */
   private finishSync(): void {
     this.syncing = false;
-    const held = this.held;
+    const held = [...this.held].sort((a, b) =>
+      a.scope === b.scope ? a.revision - b.revision : a.scope === "chart" ? -1 : 1,
+    );
     this.held = [];
+    this.draining = true;
     for (const committed of held) this.intake(committed);
+    this.draining = false;
     this.update();
   }
 
@@ -620,7 +639,13 @@ export class ChartStore {
     const last = isChart ? this.revision : this.datasetRevision;
     if (committed.revision <= last) return;
     if (committed.revision > last + 1) {
-      this.resync();
+      if (this.draining) {
+        // Still missing after the snapshot or replay: start over from a full snapshot.
+        this.join(true);
+        this.held.push(committed);
+      } else {
+        this.resync();
+      }
       return;
     }
     this.confirmed = applyChange(confirmed, committed);

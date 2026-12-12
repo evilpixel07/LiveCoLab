@@ -337,6 +337,56 @@ describe("duplicates", () => {
     });
     expect((await storedChart(chartId)).title).toBe("Once");
   });
+
+  it("applies an edit once when it commits after the sender disconnected and is resent", async () => {
+    const { editor, admin, chartId } = await team();
+    const sender = await joined(editor.session, chartId, "edit");
+    const observer = await joined(admin.session, chartId, "manage");
+    const op = setField(chartId, "title", "Lost ack");
+
+    // Hold the chart's revision lock so the operation is accepted, waits inside its
+    // transaction, and commits only after the sender's connection is gone.
+    let release = () => {};
+    const released = new Promise<void>((resolve) => (release = resolve));
+    let lockTaken = () => {};
+    const locked = new Promise<void>((resolve) => (lockTaken = resolve));
+    const holder = db.$transaction(
+      async (tx) => {
+        await tx.$queryRaw`SELECT 1 FROM charts WHERE id = ${chartId}::uuid FOR NO KEY UPDATE`;
+        lockTaken();
+        await released;
+      },
+      { timeout: 20_000 },
+    );
+    await locked;
+    const acks: unknown[] = [];
+    sender.socket.emit("op:submit", op, (ack: unknown) => acks.push(ack));
+    await expect
+      .poll(
+        async () =>
+          (
+            await db.$queryRaw<{ waiting: number }[]>`
+              SELECT count(*)::int AS waiting FROM pg_stat_activity
+              WHERE wait_event_type = 'Lock' AND query LIKE '%UPDATE charts SET revision%'`
+          )[0]?.waiting,
+      )
+      .toBe(1);
+    sender.socket.disconnect();
+    release();
+    await holder;
+    await expect.poll(() => observer.applied.map((applied) => applied.opId)).toEqual([op.opId]);
+    expect(acks).toEqual([]);
+    expect(await storedChart(chartId)).toMatchObject({ revision: 1, title: "Lost ack" });
+
+    // The client reconnects and resends the edit with the same opId.
+    const reconnected = await joined(editor.session, chartId, "edit");
+    expect(await submit(reconnected, op)).toEqual({ ok: true, opId: op.opId, revision: 1 });
+    await settle();
+    expect(await db.operation.count({ where: { opId: op.opId } })).toBe(1);
+    expect(await storedChart(chartId)).toMatchObject({ revision: 1, title: "Lost ack" });
+    expect(observer.applied.map((applied) => applied.opId)).toEqual([op.opId]);
+    expect(reconnected.applied).toEqual([]);
+  });
 });
 
 describe("failures", () => {
