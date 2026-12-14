@@ -4,7 +4,7 @@ import type { FormEvent } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { AlertIcon } from "../components/icons";
 import { FailedState, LoadingSkeleton } from "../components/states";
-import { deleteJson, getJson, postJson } from "../lib/api";
+import { deleteJson, getJson, postJson, serverMessage } from "../lib/api";
 import { ROLE_LABELS, parseCreatedInvite, parseInvites } from "./api";
 import type { InviteSummary } from "./api";
 
@@ -24,8 +24,8 @@ type ListState =
   { kind: "loading" } | { kind: "loaded"; invites: InviteSummary[] } | { kind: "failed" };
 
 /**
- * Minimal invite management for admins: create a link with a role, copy it (it is shown once),
- * and revoke links. The full members screen replaces this.
+ * Invite management for admins, under Members in Settings: create a link with a role, copy it
+ * (it is shown once), and revoke links.
  */
 export function InvitesPanel({ workspaceId }: { workspaceId: string }) {
   const { setUser } = useAuth();
@@ -78,7 +78,8 @@ export function InvitesPanel({ workspaceId }: { workspaceId: string }) {
       } else if (status === 401) {
         setUser(null);
       } else {
-        setError(GENERIC_ERROR);
+        // Says why when a limit was reached (too many active links, or too many too quickly).
+        setError(serverMessage(body, GENERIC_ERROR));
       }
     } catch {
       setError(NETWORK_ERROR);

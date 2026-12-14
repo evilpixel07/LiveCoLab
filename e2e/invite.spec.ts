@@ -25,7 +25,7 @@ test.describe("invite links at 1440 px", () => {
       await expect(
         adminPage.getByRole("heading", { level: 2, name: "Invite links" }),
       ).toBeVisible();
-      await adminPage.getByLabel("Role").selectOption("editor");
+      await adminPage.getByLabel("Role", { exact: true }).selectOption("editor");
       await adminPage.getByRole("button", { name: "Create invite link" }).click();
       const linkField = adminPage.getByRole("textbox", { name: "Invite link" });
       await expect(linkField).toHaveValue(/\/invite\/[A-Za-z0-9_-]{43}$/);
@@ -81,7 +81,7 @@ test.describe("invite links at 1440 px", () => {
       await expect(rows.nth(1)).toContainText("Used");
 
       // A revoked link is no longer valid either.
-      await adminPage.getByLabel("Role").selectOption("viewer");
+      await adminPage.getByLabel("Role", { exact: true }).selectOption("viewer");
       await adminPage.getByRole("button", { name: "Create invite link" }).click();
       await expect(linkField).not.toHaveValue(link);
       const revokedLink = await linkField.inputValue();

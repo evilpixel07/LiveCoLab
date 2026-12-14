@@ -205,3 +205,31 @@ export function AccessDenied({
     </StateBlock>
   );
 }
+
+/** The outcome of a change the user just made: saved, or why it failed. */
+export type Feedback = { kind: "saved" | "error"; text: string } | null;
+
+/**
+ * Confirmation or error feedback for a change (DESIGN.md: permission changes). The status line
+ * is always rendered, so screen readers announce each confirmation as it appears.
+ */
+export function FeedbackLine({ feedback }: { feedback: Feedback }) {
+  return (
+    <>
+      <p className="feedback-saved meta" role="status">
+        {feedback?.kind === "saved" ? (
+          <>
+            <CheckIcon small />
+            {feedback.text}
+          </>
+        ) : null}
+      </p>
+      {feedback?.kind === "error" ? (
+        <div className="form-error" role="alert">
+          <AlertIcon />
+          <p>{feedback.text}</p>
+        </div>
+      ) : null}
+    </>
+  );
+}

@@ -41,3 +41,20 @@ export const workspaceListResponseSchema = z.object({
 export const memberRoleBodySchema = z.strictObject({
   role: z.enum(WORKSPACE_ROLES, { error: "Choose viewer, editor, or admin." }),
 });
+
+/** A workspace member as `GET /api/workspaces/:id/members` and the members routes return it. */
+export const memberSchema = z.object({
+  userId: z.string(),
+  email: z.string(),
+  displayName: z.string(),
+  role: workspaceRoleSchema,
+  joinedAt: z.string(),
+});
+
+export type Member = z.infer<typeof memberSchema>;
+
+/** Response of `GET /api/workspaces/:id/members`. */
+export const memberListResponseSchema = z.object({ members: z.array(memberSchema) });
+
+/** Response of `PATCH /api/workspaces/:id/members/:userId`. */
+export const memberResponseSchema = z.object({ member: memberSchema });

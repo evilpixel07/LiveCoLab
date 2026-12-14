@@ -1,5 +1,5 @@
 import { useEffect, useId, useRef } from "react";
-import type { ReactNode } from "react";
+import type { ReactNode, SyntheticEvent } from "react";
 
 /**
  * A modal confirmation on the native <dialog> element (focus trap, Escape to cancel, inert
@@ -39,7 +39,9 @@ export function ConfirmDialog({
     }
   }, [open]);
 
-  function handleClose() {
+  function handleClose(event: SyntheticEvent<HTMLDialogElement>) {
+    // React passes a nested dialog's close up to this one; only this dialog's own counts.
+    if (event.target !== event.currentTarget) return;
     // The opener may be gone (its row was deleted); then focus falls back to the page.
     if (opener.current?.isConnected === true) opener.current.focus();
     opener.current = null;

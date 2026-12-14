@@ -1,7 +1,7 @@
 import { CHART_TYPES, chartTitleSchema, type ChartType } from "@livecolab/shared";
-import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
-import { AlertIcon, CloseIcon } from "../components/icons";
+import { AlertIcon, CloseIcon, LockIcon } from "../components/icons";
 import {
   AccessDenied,
   EmptyState,
@@ -18,6 +18,7 @@ import { renderChart, type ChartOption } from "../render/chart";
 import type { RenderResult } from "../render/common";
 import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
+import { ChartAccessDialog } from "./ChartAccessDialog";
 import { CommitInput } from "./CommitInput";
 import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
@@ -222,6 +223,24 @@ export function ChartEditorPage({
     else status = <ViewOnlyBadge />;
   }
 
+  // Admins manage who may see and edit the chart; share links join this dialog later.
+  const [accessOpen, setAccessOpen] = useState(false);
+  const share =
+    view.status === "ready" && view.level === "manage" ? (
+      <>
+        <button type="button" className="button" onClick={() => setAccessOpen(true)}>
+          <LockIcon small />
+          Share
+        </button>
+        <ChartAccessDialog
+          chartId={chartId}
+          workspaceId={workspaceId}
+          open={accessOpen}
+          onClose={() => setAccessOpen(false)}
+        />
+      </>
+    ) : null;
+
   const chart = view.status === "ready" ? view.chart : null;
   const result = useDrawResult(chart);
   const onEdit = (edit: ChartEdit) => {
@@ -300,6 +319,7 @@ export function ChartEditorPage({
       workspaceName={workspaceName}
       title={view.chart?.title ?? "Chart"}
       status={status}
+      share={share}
       links={links}
       inspector={inspector}
     >

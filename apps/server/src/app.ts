@@ -43,6 +43,8 @@ export interface AppOptions {
   authRateLimits?: AuthRateLimits;
   /** Overrides the per-IP limit on invite lookups and accepts. Default: `INVITE_RATE_LIMIT`. */
   inviteRateLimit?: RateLimit;
+  /** Overrides invite creations per admin. Default: `INVITE_CREATE_LIMIT`. */
+  inviteCreateLimit?: { burst: number; perSecond: number };
   /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
@@ -179,6 +181,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       db: options.db,
       appOrigin: options.appOrigin,
       rateLimit: options.inviteRateLimit ?? INVITE_RATE_LIMIT,
+      ...(options.inviteCreateLimit === undefined
+        ? {}
+        : { createLimit: options.inviteCreateLimit }),
     }),
     { prefix: "/api" },
   );

@@ -1,4 +1,4 @@
-/* Minimal invite-link management in workspace settings. */
+/* Settings: members and invite links. */
 .invites-panel {
   display: flex;
   flex-direction: column;
@@ -51,4 +51,26 @@
 .invites-table th {
   background: var(--color-surface-subtle);
   font-weight: var(--font-weight-semibold);
+}
+
+.settings-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+}
+
+.members-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 880px;
+}
+
+.members-panel .meta,
+.invites-panel > .meta {
+  margin: 0;
+}
+
+.members-role {
+  min-width: 128px;
 }

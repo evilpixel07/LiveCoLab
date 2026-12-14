@@ -13,6 +13,7 @@ import { fieldErrors, type RateLimit } from "../auth/routes.js";
 import { requestSession } from "../auth/session.js";
 import type { Db } from "../db.js";
 import { permissionGuard, workspaceLoader, type ResourceLoader } from "../permissions/guard.js";
+import { userTokenBuckets } from "../ops/pipeline.js";
 import { Prisma } from "../generated/prisma/client.js";
 
 /** Invite page lookups and accepts per client IP (PROPOSAL, ARCHITECTURE.md section 7). */
@@ -24,12 +25,23 @@ export const INVITE_RATE_LIMIT: RateLimit = { max: 60, timeWindowMs: 60 * 1000 }
  */
 export const INACTIVE_INVITE_LIST_LIMIT = 100;
 
+/** Most active (unused, unrevoked, unexpired) invites one workspace may have (PROPOSAL, PRD D35). */
+export const MAX_ACTIVE_INVITES = 50;
+
+/**
+ * Invite creations per admin: a burst of 30, then one every 20 seconds (180 an hour) (PROPOSAL,
+ * PRD D35). Kept in memory per server instance, like the operation rate limit.
+ */
+export const INVITE_CREATE_LIMIT = { burst: 30, perSecond: 1 / 20 };
+
 export interface InviteRoutesOptions {
   db: Db;
   /** The app's public origin. Invite links start with it; the request's Host is never used. */
   appOrigin: string;
   /** Applies to `GET /api/invites/:token` and `POST /api/invites/:token/accept`, each. */
   rateLimit: RateLimit;
+  /** Invite creations per admin. Default: `INVITE_CREATE_LIMIT`. */
+  createLimit?: { burst: number; perSecond: number };
 }
 
 const inviteIdParamsSchema = z.strictObject({ inviteId: z.uuid() });
@@ -87,7 +99,13 @@ type AcceptResult =
       role: WorkspaceRole;
     };
 
-export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) {
+export function inviteRoutes({
+  db,
+  appOrigin,
+  rateLimit,
+  createLimit = INVITE_CREATE_LIMIT,
+}: InviteRoutesOptions) {
+  const allowCreate = userTokenBuckets(createLimit);
   // The invite token routes act on a token the caller holds, never on a resource ID.
   const rateLimitConfig = {
     access: "self",
@@ -174,19 +192,40 @@ export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) 
             .code(400)
             .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
         }
+        if (!allowCreate(session.user.id)) {
+          return reply.code(429).send({
+            error: "rate_limited",
+            message: "You’re creating invite links too quickly. Wait a minute and try again.",
+          });
+        }
         const token = randomBytes(32).toString("base64url");
         const now = new Date();
-        const invite = await db.invite.create({
-          data: {
-            workspaceId: resource.workspaceId,
-            tokenHash: hashInviteToken(token),
-            role: parsed.data.role,
-            expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
-            createdById: session.user.id,
-            createdAt: now,
-          },
-          select: summarySelect,
+        const { workspaceId } = resource;
+        const invite = await db.$transaction(async (tx) => {
+          // Locks the workspace row, so concurrent creations cannot pass the cap together.
+          await tx.$queryRaw`SELECT 1 FROM "workspaces" WHERE "id" = ${workspaceId}::uuid FOR UPDATE`;
+          const active = await tx.invite.count({
+            where: { workspaceId, usedAt: null, revokedAt: null, expiresAt: { gt: now } },
+          });
+          if (active >= MAX_ACTIVE_INVITES) return null;
+          return tx.invite.create({
+            data: {
+              workspaceId,
+              tokenHash: hashInviteToken(token),
+              role: parsed.data.role,
+              expiresAt: new Date(now.getTime() + INVITE_TTL_MS),
+              createdById: session.user.id,
+              createdAt: now,
+            },
+            select: summarySelect,
+          });
         });
+        if (invite === null) {
+          return reply.code(409).send({
+            error: "too_many_invites",
+            message: `This workspace has ${MAX_ACTIVE_INVITES} active invite links. Revoke one before creating another.`,
+          });
+        }
         return reply
           .code(201)
           .send({ invite: summary(invite, now), token, link: inviteLink(token) });

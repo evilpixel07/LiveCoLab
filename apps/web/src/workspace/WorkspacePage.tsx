@@ -8,6 +8,7 @@ import { InvitesPanel } from "../invites/InvitesPanel";
 import { getJson } from "../lib/api";
 import { AppShell } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
+import { MembersPanel } from "./MembersPanel";
 import { parseWorkspace } from "./api";
 import type { Workspace } from "./api";
 
@@ -145,11 +146,18 @@ export function WorkspacePage() {
   } else if (section === "settings") {
     title = "Settings";
     content =
-      state.kind === "loaded" && state.workspace.role === "admin" ? (
-        <InvitesPanel workspaceId={state.workspace.id} />
-      ) : (
-        <EmptyState title="No settings yet">Workspace details and members appear here.</EmptyState>
-      );
+      state.kind === "loaded" ? (
+        <div className="settings-page">
+          <MembersPanel
+            workspaceId={state.workspace.id}
+            canManage={state.workspace.role === "admin"}
+            onOwnAccessChanged={() => setAttempt((n) => n + 1)}
+          />
+          {state.workspace.role === "admin" ? (
+            <InvitesPanel workspaceId={state.workspace.id} />
+          ) : null}
+        </div>
+      ) : null;
   } else {
     title = "Page not found";
     content = (

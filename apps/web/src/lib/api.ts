@@ -79,11 +79,9 @@ export async function getJson(path: string): Promise<ApiResponse> {
   return response;
 }
 
-async function sendWithToken(
-  method: "POST" | "DELETE",
-  path: string,
-  body?: object,
-): Promise<ApiResponse> {
+type Mutation = "POST" | "PUT" | "PATCH" | "DELETE";
+
+async function sendWithToken(method: Mutation, path: string, body?: object): Promise<ApiResponse> {
   const token = await getCsrfToken();
   const response = await fetch(path, {
     method,
@@ -97,7 +95,7 @@ async function sendWithToken(
 }
 
 /** Sends a mutation, retrying a CSRF rejection once with a fresh token (see `postJson`). */
-async function mutate(method: "POST" | "DELETE", path: string, body?: object) {
+async function mutate(method: Mutation, path: string, body?: object) {
   let response = await sendWithToken(method, path, body);
   if (isCsrfRejection(response)) {
     clearCsrfToken();
@@ -122,4 +120,23 @@ export async function postJson(path: string, body: object = {}): Promise<ApiResp
 /** DELETEs without a body, with the CSRF token. Rejects only when the server cannot be reached. */
 export async function deleteJson(path: string): Promise<ApiResponse> {
   return mutate("DELETE", path);
+}
+
+/** PATCHes a JSON body with the CSRF token (see `postJson`). */
+export async function patchJson(path: string, body: object): Promise<ApiResponse> {
+  return mutate("PATCH", path, body);
+}
+
+/** PUTs a JSON body with the CSRF token (see `postJson`). */
+export async function putJson(path: string, body: object): Promise<ApiResponse> {
+  return mutate("PUT", path, body);
+}
+
+/** The plain-language `message` a refusal carries (such as a limit reached), or `fallback`. */
+export function serverMessage(body: unknown, fallback: string): string {
+  if (typeof body === "object" && body !== null && "message" in body) {
+    const { message } = body as { message: unknown };
+    if (typeof message === "string" && message !== "") return message;
+  }
+  return fallback;
 }
