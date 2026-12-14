@@ -4,7 +4,9 @@ import "./zod-config.js";
 export const APP_NAME = "LiveCoLab";
 
 export { displayNameSchema, emailSchema, passwordSchema } from "./auth.js";
+export { isValidChartConfig, switchChartType, type SetFieldPath } from "./chartConfig.js";
 export {
+  CELL_TEXT_MAX_LENGTH,
   CHART_TYPES,
   DEFAULT_CHART_TITLE,
   SAMPLE_DATA,
@@ -31,7 +33,6 @@ export {
 export {
   OP_MAX_PAYLOAD_BYTES,
   OP_RATE_LIMIT,
-  CELL_TEXT_MAX_LENGTH,
   opSubmitPayloadSchema,
   type CellValue,
   type OpAppliedPayload,
@@ -39,7 +40,6 @@ export {
   type OpRejectionCode,
   type OpSubmitAck,
   type OpSubmitPayload,
-  type SetFieldPath,
 } from "./operations.js";
 export {
   PERMISSION_ACTIONS,

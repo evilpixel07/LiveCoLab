@@ -3,6 +3,7 @@ import {
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
   opSubmitPayloadSchema,
+  switchChartType,
   type AccessChangedPayload,
   type CellValue,
   type ChartJoinAck,
@@ -134,7 +135,17 @@ const FIELD_LABELS: Record<SetFieldPath, string> = {
   type: "the chart type",
   "axes.x.label": "the x-axis label",
   "axes.y.label": "the y-axis label",
+  "encoding.x": "the x field",
+  "encoding.y": "the y fields",
+  "encoding.series": "the series field",
+  "encoding.aggregate": "the aggregation",
+  "encoding.value": "the value field",
   colorScheme: "the color scheme",
+  "heatmap.scale": "the heatmap scale",
+  "heatmap.midpoint": "the heatmap midpoint",
+  "legend.visible": "the legend",
+  "filters.shared": "the shared filters",
+  comparison: "the comparison",
 };
 
 const REJECTION_REASONS: Record<OpRejectionCode, string> = {
@@ -187,8 +198,10 @@ function applyChange(state: ChartState, change: Change): ChartState {
   switch (change.target) {
     case "title":
       return { ...state, title: change.value as string };
-    case "type":
-      return { ...state, type: change.value as ChartType };
+    case "type": {
+      const type = change.value as ChartType;
+      return { ...state, type, config: switchChartType(state.config, type) };
+    }
     default:
       return { ...state, config: withPath(state.config, change.target.split("."), change.value) };
   }

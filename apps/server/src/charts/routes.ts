@@ -52,8 +52,8 @@ function sampleDataset() {
       position: positionKey(index),
       data: { [month]: row.month, [visits]: row.visits },
     })),
-    /** A bar chart of Visits by Month. The full config schema replaces this shape later. */
-    config: { xColumnId: month, yColumnIds: [visits] },
+    /** A bar chart of Visits by Month (chart config schema, PRD decision D27). */
+    config: { encoding: { x: month, y: [visits] } },
   };
 }
 

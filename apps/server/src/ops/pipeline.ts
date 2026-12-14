@@ -1,8 +1,11 @@
 import { performance } from "node:perf_hooks";
 import {
   OP_MAX_PAYLOAD_BYTES,
+  isValidChartConfig,
   opSubmitPayloadSchema,
+  switchChartType,
   type CellValue,
+  type ChartType,
   type OpAppliedPayload,
   type OpRejectionCode,
   type OpSubmitAck,
@@ -167,7 +170,12 @@ function withPath(
   return copy as Prisma.InputJsonObject;
 }
 
-/** Applies a chart setting under the chart's revision lock; returns the new revision. */
+/**
+ * Applies a chart setting under the chart's revision lock; returns the new revision. A config
+ * change must leave a config that is valid for the chart's type (PRD decision D27), otherwise
+ * nothing is applied (`invalid`). A type switch also keeps or clears settings as
+ * `switchChartType` says.
+ */
 async function applyChartOp(
   tx: Prisma.TransactionClient,
   op: ChartOp,
@@ -175,28 +183,33 @@ async function applyChartOp(
   afterLock: () => Promise<void>,
 ): Promise<number> {
   // The row lock serializes every operation on this chart until commit.
-  const [locked] = await tx.$queryRaw<{ revision: number; config: Prisma.JsonValue }[]>`
+  const [locked] = await tx.$queryRaw<
+    { revision: number; type: ChartType; config: Prisma.JsonValue }[]
+  >`
     UPDATE charts SET revision = revision + 1, updated_at = now()
     WHERE id = ${op.chartId}::uuid AND workspace_id = ${workspaceId}::uuid
-    RETURNING revision, config`;
+    RETURNING revision, type::text AS type, config`;
   // Deleted since the permission check.
   if (locked === undefined) throw new OpRejected("forbidden");
   await afterLock();
   const where = { id: op.chartId };
-  switch (op.target) {
-    case "title":
-      await tx.chart.update({ where, data: { title: op.value } });
-      break;
-    case "type":
-      await tx.chart.update({ where, data: { type: op.value } });
-      break;
-    default:
-      await tx.chart.update({
-        where,
-        data: { config: withPath(locked.config, op.target.split("."), op.value) },
-      });
+  if (op.target === "title") {
+    await tx.chart.update({ where, data: { title: op.value } });
+    return locked.revision;
   }
+  const stored = isJsonObject(locked.config) ? locked.config : {};
+  const type = op.target === "type" ? op.value : locked.type;
+  const config =
+    op.target === "type"
+      ? switchChartType(stored, op.value)
+      : withPath(stored, op.target.split("."), op.value);
+  if (!isValidChartConfig(type, config)) throw new OpRejected("invalid");
+  await tx.chart.update({ where, data: { type, config: config as Prisma.InputJsonObject } });
   return locked.revision;
+}
+
+function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
+  return typeof value === "object" && value !== null && !Array.isArray(value);
 }
 
 const storedColumnsSchema = z.array(z.looseObject({ id: z.string(), type: z.string() }));

@@ -37,7 +37,7 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       dataset: { id: datasetId, name: "Sample data" },
       updatedAt: new Date().toISOString(),
     },
-    config: { xColumnId: month, yColumnIds: [visits] },
+    config: { encoding: { x: month, y: [visits] } },
     revision: overrides.revision ?? 0,
     datasetRevision: overrides.datasetRevision ?? 1,
     columns: [

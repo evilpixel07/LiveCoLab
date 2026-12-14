@@ -60,7 +60,7 @@ interface Snapshot {
     dataset: { id: string; name: string };
     updatedAt: string;
   };
-  config: { xColumnId: string; yColumnIds: string[] };
+  config: { encoding: { x: string; y: string[] } };
   revision: number;
   datasetRevision: number;
   columns: { id: string; name: string; type: string }[];
@@ -119,7 +119,7 @@ describe("GET /api/charts/:id", () => {
       { id: expect.stringMatching(UUID), name: "Month", type: "string" },
       { id: expect.stringMatching(UUID), name: "Visits", type: "number" },
     ]);
-    expect(snapshot.config).toEqual({ xColumnId: month?.id, yColumnIds: [visits?.id] });
+    expect(snapshot.config).toEqual({ encoding: { x: month?.id, y: [visits?.id] } });
 
     // Rows are keyed by column ID and come back in the Sample data order.
     expect(

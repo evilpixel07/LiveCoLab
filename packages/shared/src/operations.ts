@@ -1,5 +1,6 @@
 import { z } from "zod";
-import { chartTitleSchema } from "./charts.js";
+import { SET_FIELD_SCHEMAS, type SetFieldPath } from "./chartConfig.js";
+import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
 
 // Operations: the small edits clients send with `op:submit` and the server applies in revision
 // order (ARCHITECTURE.md section 4). Only `setField` and `setCell` exist so far.
@@ -12,19 +13,6 @@ export const OP_MAX_PAYLOAD_BYTES = 16 * 1024;
  * 30-operation burst, refilled at 10 per second (owner-approved, PRD decision D22).
  */
 export const OP_RATE_LIMIT = { burst: 30, perSecond: 10 } as const;
-
-/** Axis labels: at most 80 characters; empty clears the label (PROPOSAL). */
-export const axisLabelSchema = z.string().max(80);
-
-/**
- * Color schemes (PROPOSAL until the full chart config schema): the DESIGN.md series palette, or
- * one of its colors on its own.
- */
-export const COLOR_SCHEMES = ["default", "indigo", "teal", "orange", "raspberry", "blue"] as const;
-export const colorSchemeSchema = z.enum(COLOR_SCHEMES);
-
-/** Longest text cell (ARCHITECTURE.md section 11.1). */
-export const CELL_TEXT_MAX_LENGTH = 1000;
 
 /**
  * A cell value before it is checked against its column's type. `null` is the only stored form
@@ -50,27 +38,38 @@ const opBase = {
   baseRevision: z.int().nonnegative(),
 };
 
-function setField<const P extends string, V extends z.ZodType>(path: P, value: V) {
+function setField<const P extends SetFieldPath>(path: P) {
   return z.strictObject({
     ...opBase,
     kind: z.literal("setField"),
     scope: z.literal("chart"),
     target: z.literal(path),
-    value,
+    value: SET_FIELD_SCHEMAS[path],
   });
 }
 
 /**
- * `op:submit`. `setField` sets one allowlisted chart setting; `type` accepts only `bar` until
- * the other chart types exist (PRD decision D20). `setCell` sets one cell, addressed by stable
- * dataset, row, and column IDs; the server checks the value against the column's type.
+ * `op:submit`. `setField` sets one chart setting from the allowlist in chartConfig.ts, with
+ * that path's value schema; the server then checks the whole config against the chart type.
+ * `setCell` sets one cell, addressed by stable dataset, row, and column IDs; the server checks
+ * the value against the column's type.
  */
 export const opSubmitPayloadSchema = z.union([
-  setField("title", chartTitleSchema),
-  setField("type", z.literal("bar")),
-  setField("axes.x.label", axisLabelSchema),
-  setField("axes.y.label", axisLabelSchema),
-  setField("colorScheme", colorSchemeSchema),
+  setField("title"),
+  setField("type"),
+  setField("axes.x.label"),
+  setField("axes.y.label"),
+  setField("encoding.x"),
+  setField("encoding.y"),
+  setField("encoding.series"),
+  setField("encoding.aggregate"),
+  setField("encoding.value"),
+  setField("colorScheme"),
+  setField("heatmap.scale"),
+  setField("heatmap.midpoint"),
+  setField("legend.visible"),
+  setField("filters.shared"),
+  setField("comparison"),
   z.strictObject({
     ...opBase,
     kind: z.literal("setCell"),
@@ -80,9 +79,6 @@ export const opSubmitPayloadSchema = z.union([
   }),
 ]);
 export type OpSubmitPayload = z.infer<typeof opSubmitPayloadSchema>;
-
-/** The chart settings `setField` may change. */
-export type SetFieldPath = Extract<OpSubmitPayload, { kind: "setField" }>["target"];
 
 /**
  * Why an operation was not applied (ARCHITECTURE.md section 4.4). `unauthenticated` means the

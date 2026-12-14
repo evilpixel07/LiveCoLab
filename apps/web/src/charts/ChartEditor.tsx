@@ -173,8 +173,9 @@ function ChartCanvas({
   const titleId = useId();
   const titleHintId = useId();
   const { columns, rows, config } = chart;
-  const xColumn = columns.find((c) => c.id === config.xColumnId) ?? columns[0];
-  const yColumnIds = Array.isArray(config.yColumnIds) ? (config.yColumnIds as unknown[]) : [];
+  const encoding = (config.encoding ?? {}) as { x?: unknown; y?: unknown };
+  const xColumn = columns.find((c) => c.id === encoding.x) ?? columns[0];
+  const yColumnIds = Array.isArray(encoding.y) ? (encoding.y as unknown[]) : [];
   const yColumn = columns.find((c) => c.id === yColumnIds[0]) ?? columns[1];
   const axes = (config.axes ?? {}) as { x?: { label?: unknown }; y?: { label?: unknown } };
   const scheme = typeof config.colorScheme === "string" ? config.colorScheme : "default";

@@ -1,7 +1,7 @@
 import { z } from "zod";
 
-// Charts and the inline Sample data they start with. The full chart config schema for all four
-// types and the dataset model with imports arrive later and replace the minimal shapes here.
+// Charts and the inline Sample data they start with. The chart config schema is in
+// chartConfig.ts; the dataset model with imports arrives later.
 
 /** Chart types (ARCHITECTURE.md section 8). Only bar charts can be created so far. */
 export const CHART_TYPES = ["bar", "line", "scatter", "heatmap"] as const;
@@ -23,6 +23,9 @@ export const chartCreateBodySchema = z.strictObject({
   type: z.literal("bar", { error: "Choose a bar chart." }),
   title: chartTitleSchema.optional(),
 });
+
+/** Longest text cell (ARCHITECTURE.md section 11.1). */
+export const CELL_TEXT_MAX_LENGTH = 1000;
 
 /** The name of the dataset a new chart is created with. */
 export const SAMPLE_DATASET_NAME = "Sample data";

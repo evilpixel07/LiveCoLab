@@ -661,6 +661,45 @@ describe("rejections", () => {
     expect(Object.prototype).not.toHaveProperty("polluted");
   });
 
+  it("rejects settings the chart's type lacks with invalid and applies the ones it has", async () => {
+    const { editor, admin, chartId, monthColumn, visitsColumn } = await team();
+    const client = await joined(editor.session, chartId, "edit");
+    const observer = await joined(admin.session, chartId, "manage");
+    const before = await snapshot(editor.session, chartId);
+    const notForBars = [
+      setField(chartId, "encoding.value", visitsColumn),
+      setField(chartId, "heatmap.scale", "diverging"),
+      setField(chartId, "heatmap.midpoint", 0),
+    ];
+
+    const rejected = await Promise.all(notForBars.map((op) => submit(client, op)));
+
+    expect(rejected).toEqual(
+      notForBars.map((op) => ({ ok: false, opId: op.opId, code: "invalid" })),
+    );
+    expect((await snapshot(editor.session, chartId)).revision).toBe(0);
+
+    const filters = [{ columnId: visitsColumn, op: "gte", value: 150 }];
+    const forBars = [
+      setField(chartId, "encoding.series", null),
+      setField(chartId, "encoding.aggregate", "sum"),
+      setField(chartId, "legend.visible", false),
+      setField(chartId, "filters.shared", filters),
+      setField(chartId, "type", "bar"),
+    ];
+    for (const op of forBars) expect((await submit(client, op)).ok).toBe(true);
+
+    const after = await snapshot(editor.session, chartId);
+    expect(after.revision).toBe(forBars.length);
+    expect(after.config).toEqual({
+      ...before.config,
+      encoding: { x: monthColumn, y: [visitsColumn], series: null, aggregate: "sum" },
+      legend: { visible: false },
+      filters: { shared: filters },
+    });
+    await expect.poll(() => observer.applied.length).toBe(forBars.length);
+  });
+
   it("rejects setCell on a row that does not exist with target_missing", async () => {
     const { editor, chartId, datasetId, visitsColumn } = await team();
     const client = await joined(editor.session, chartId, "edit");
