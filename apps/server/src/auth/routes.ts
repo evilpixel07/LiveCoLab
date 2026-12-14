@@ -73,7 +73,10 @@ export function fieldErrors(error: z.ZodError): Record<string, string> {
 }
 
 function rateLimitConfig(limit: RateLimit) {
-  return { rateLimit: { max: limit.max, timeWindow: limit.timeWindowMs } };
+  return {
+    access: "public",
+    rateLimit: { max: limit.max, timeWindow: limit.timeWindowMs },
+  } as const;
 }
 
 export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions) {
@@ -109,7 +112,7 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
     // A client fetches this token before its first POST, PUT, PATCH, or DELETE (register and
     // login included), sends it as `x-csrf-token`, and fetches a new one after a session change
     // or a CSRF rejection (PRD decision D14).
-    app.get("/csrf", async (_request, reply) => {
+    app.get("/csrf", { config: { access: "public" } }, async (_request, reply) => {
       reply.header("cache-control", "no-store");
       return { token: reply.generateCsrf() };
     });
@@ -188,7 +191,7 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
       },
     );
 
-    app.post("/logout", async (request, reply) => {
+    app.post("/logout", { config: { access: "self" } }, async (request, reply) => {
       if (!emptyBodySchema.safeParse(request.body).success) {
         return reply
           .code(400)
@@ -211,7 +214,7 @@ export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions)
     });
 
     // The user and every workspace they belong to, oldest membership first.
-    app.get("/me", async (request, reply) => {
+    app.get("/me", { config: { access: "self" } }, async (request, reply) => {
       const session = await requestSession(db, request);
       if (session === null) {
         return reply.code(401).send({ error: "unauthenticated" });

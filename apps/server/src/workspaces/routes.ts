@@ -44,7 +44,7 @@ export function workspaceRoutes({ db }: WorkspaceRoutesOptions) {
   return async function workspacePlugin(app: FastifyInstance): Promise<void> {
     // The caller's workspaces, oldest membership first. The client opens the first one after
     // sign-in.
-    app.get("/", async (request, reply) => {
+    app.get("/", { config: { access: "self" } }, async (request, reply) => {
       const session = await signedIn(request, reply);
       if (session === null) return reply;
       const memberships = await db.membership.findMany({
@@ -57,7 +57,7 @@ export function workspaceRoutes({ db }: WorkspaceRoutesOptions) {
 
     // One statement creates the workspace and the creator's admin membership, so both exist or
     // neither does.
-    app.post("/", async (request, reply) => {
+    app.post("/", { config: { access: "self" } }, async (request, reply) => {
       const session = await signedIn(request, reply);
       if (session === null) return reply;
       const parsed = workspaceBodySchema.safeParse(request.body);

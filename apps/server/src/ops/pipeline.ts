@@ -16,6 +16,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { ActiveSession } from "../auth/session.js";
 import { loadChartResource } from "../charts/access.js";
+import { SOCKET_EVENT_ACCESS } from "../socket/events.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import { authorize } from "../permissions/guard.js";
@@ -120,7 +121,7 @@ async function editableChart(
   if (!Object.hasOwn(socket.data.charts, op.chartId)) return null;
   const resource = await loadChartResource(db, op.chartId, userId);
   if (resource === null) return null;
-  const access = await authorize(db, userId, "chart.edit", resource);
+  const access = await authorize(db, userId, SOCKET_EVENT_ACCESS["op:submit"], resource);
   if (!access.ok) return null;
   if (op.scope === "dataset") {
     const bound = await db.chart.count({
@@ -155,7 +156,7 @@ async function assertStillEditable(
     FOR SHARE`;
   const resource = await loadChartResource(tx, chartId, userId);
   if (resource?.workspaceId !== workspaceId) throw new OpRejected("forbidden");
-  const access = await authorize(tx, userId, "chart.edit", resource);
+  const access = await authorize(tx, userId, SOCKET_EVENT_ACCESS["op:submit"], resource);
   if (!access.ok) throw new OpRejected("forbidden");
 }
 

@@ -146,7 +146,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(fastifyRateLimit, { global: false });
 
   // Ready only when the database answers SELECT 1, so Render routes traffic to healthy instances.
-  app.get("/healthz", async (request, reply) => {
+  app.get("/healthz", { config: { access: "public" } }, async (request, reply) => {
     try {
       await pingDb(options.db);
       return { ok: true };

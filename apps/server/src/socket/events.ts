@@ -1,0 +1,18 @@
+import type { PermissionAction } from "@livecolab/shared";
+import type { RouteAccess } from "../permissions/declare.js";
+import type { ClientToServerEvents } from "./server.js";
+
+/**
+ * How each client event on the `/` namespace is authorized (ARCHITECTURE.md sections 6.3 and
+ * 10). A `PermissionAction` is checked with `can()` against the stored chart the event names, on
+ * every event; `"self"` acts only on the caller's own subscription. The type requires an entry
+ * for every event in `ClientToServerEvents`, and `permissions/routes.test.ts` checks that the
+ * server listens to no other event.
+ */
+export const SOCKET_EVENT_ACCESS = {
+  "chart:join": "chart.view",
+  // Leaves the caller's own subscription; it never reads or changes chart data.
+  "chart:leave": "self",
+  // Checked again inside the operation's transaction, against the current stored state.
+  "op:submit": "chart.edit",
+} as const satisfies Record<keyof ClientToServerEvents, PermissionAction | RouteAccess>;

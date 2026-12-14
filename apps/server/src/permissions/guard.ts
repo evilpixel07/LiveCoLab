@@ -11,6 +11,7 @@ import type { FastifyReply, FastifyRequest } from "fastify";
 import { z } from "zod";
 import { requestSession, type ActiveSession } from "../auth/session.js";
 import type { Db, DbClient } from "../db.js";
+import { tagGuard } from "./declare.js";
 
 /** What a route handler may use once the guard has let the request through. */
 export interface Access<R extends Resource> {
@@ -109,7 +110,7 @@ export function permissionGuard<R extends Resource>(
     return result;
   }
 
-  return { preHandler, access };
+  return { preHandler: tagGuard(preHandler, action), access };
 }
 
 const workspaceParamsSchema = z.strictObject({ id: z.uuid() });

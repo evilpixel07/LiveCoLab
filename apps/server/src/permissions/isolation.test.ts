@@ -1,5 +1,4 @@
 import { randomUUID } from "node:crypto";
-import type { RouteOptions } from "fastify";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
@@ -9,18 +8,7 @@ import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, cookieValue, injectWithCsrf } fro
 // The test setup points DATABASE_URL at TEST_DATABASE_URL and empties the tables first.
 const db = createDb(process.env.DATABASE_URL ?? "");
 
-// Every route the app registers, with whether it has a preHandler.
-const routes: { route: string; guarded: boolean }[] = [];
-const app = await buildApp({
-  appOrigin: TEST_APP_ORIGIN,
-  db,
-  authRateLimits: NO_AUTH_RATE_LIMITS,
-  onRoute: (route: RouteOptions) => {
-    for (const method of [route.method].flat()) {
-      routes.push({ route: `${method} ${route.url}`, guarded: route.preHandler !== undefined });
-    }
-  },
-});
+const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
 await app.ready();
 
 afterAll(async () => {
@@ -153,31 +141,7 @@ beforeAll(async () => {
   datasetB = await datasetOf(chartB);
 });
 
-describe("the permission guard", () => {
-  it("guards every route that names a workspace, an invite, or a chart by ID", () => {
-    // Fastify also registers a HEAD route for each GET, with the same hooks.
-    const resourceRoutes = routes.filter(
-      ({ route }) => /:(id|inviteId)\b/.test(route) && !route.startsWith("HEAD "),
-    );
-    expect(resourceRoutes.map(({ route }) => route).sort()).toEqual(
-      [
-        "DELETE /api/invites/:inviteId",
-        "GET /api/charts/:id",
-        "GET /api/charts/:id/access",
-        "PUT /api/charts/:id/access",
-        "GET /api/datasets/:id",
-        "GET /api/workspaces/:id",
-        "GET /api/workspaces/:id/charts",
-        "POST /api/workspaces/:id/charts",
-        "GET /api/workspaces/:id/invites",
-        "GET /api/workspaces/:id/members",
-        "PATCH /api/workspaces/:id",
-        "POST /api/workspaces/:id/invites",
-      ].sort(),
-    );
-    for (const { route, guarded } of resourceRoutes) expect(guarded, route).toBe(true);
-  });
-
+describe("every resource route", () => {
   it("answers 401 without a session", async () => {
     for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB)) {
       const response = await call(null, request.method, request.url, request.payload);

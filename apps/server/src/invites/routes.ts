@@ -88,7 +88,11 @@ type AcceptResult =
     };
 
 export function inviteRoutes({ db, appOrigin, rateLimit }: InviteRoutesOptions) {
-  const rateLimitConfig = { rateLimit: { max: rateLimit.max, timeWindow: rateLimit.timeWindowMs } };
+  // The invite token routes act on a token the caller holds, never on a resource ID.
+  const rateLimitConfig = {
+    access: "self",
+    rateLimit: { max: rateLimit.max, timeWindow: rateLimit.timeWindowMs },
+  } as const;
 
   /** The link an admin copies for an invite token. */
   function inviteLink(token: string): string {

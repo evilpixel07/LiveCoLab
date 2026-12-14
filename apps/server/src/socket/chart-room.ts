@@ -11,6 +11,7 @@ import {
 import type { FastifyBaseLogger } from "fastify";
 import type { ActiveSession } from "../auth/session.js";
 import { loadChartResource } from "../charts/access.js";
+import { SOCKET_EVENT_ACCESS } from "./events.js";
 import { readChartSnapshot } from "../charts/snapshot.js";
 import type { Db } from "../db.js";
 import { authorize } from "../permissions/guard.js";
@@ -63,7 +64,7 @@ export async function chartViewAccess(
 ): Promise<ChartViewAccess | null> {
   const resource = await loadChartResource(db, chartId, userId);
   if (resource === null) return null;
-  const access = await authorize(db, userId, "chart.view", resource);
+  const access = await authorize(db, userId, SOCKET_EVENT_ACCESS["chart:join"], resource);
   if (!access.ok) return null;
   const level = effectiveChartLevel(access.membership, resource, resource.override);
   // `chart.view` passed, so the level is at least view.
