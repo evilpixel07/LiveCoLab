@@ -1,6 +1,7 @@
 import {
   can,
   resourceWorkspaceId,
+  type ChartResource,
   type Membership,
   type PermissionAction,
   type Resource,
@@ -33,13 +34,22 @@ const NOT_FOUND = { error: "not_found" } as const;
 const FORBIDDEN = { error: "forbidden" } as const;
 const UNAUTHENTICATED = { error: "unauthenticated" } as const;
 
+/** The chart a resource belongs to, if any. */
+function chartOf(resource: Resource): ChartResource | null {
+  if (resource.kind === "chart") return resource;
+  return "chart" in resource ? resource.chart : null;
+}
+
 /** The outcome of checking a user's permission on a loaded resource. */
 export type Authorization =
-  { ok: true; membership: Membership } | { ok: false; reason: "not_member" | "forbidden" };
+  | { ok: true; membership: Membership }
+  | { ok: false; reason: "not_member" | "hidden" | "forbidden" };
 
 /**
  * Whether `userId` may take `action` on `resource`, judged by `can()` with the user's stored
  * membership in the workspace stored on the resource. HTTP guards and socket handlers both use it.
+ * A member refused an action on a chart they cannot even view gets `hidden`, so a restricted
+ * chart's routes answer 404 to them, as if it did not exist (AC-AUTH-05-1, D9).
  */
 export async function authorize(
   db: DbClient,
@@ -54,8 +64,11 @@ export async function authorize(
   });
   if (stored === null) return { ok: false, reason: "not_member" };
   const membership: Membership = { workspaceId, role: stored.role };
-  if (!can({ kind: "user", userId, membership }, action, resource)) {
-    return { ok: false, reason: "forbidden" };
+  const principal = { kind: "user", userId, membership } as const;
+  if (!can(principal, action, resource)) {
+    const chart = chartOf(resource);
+    const hidden = chart !== null && !can(principal, "chart.view", chart);
+    return { ok: false, reason: hidden ? "hidden" : "forbidden" };
   }
   return { ok: true, membership };
 }
@@ -63,7 +76,8 @@ export async function authorize(
 /**
  * A Fastify `preHandler` that lets a request through only if the signed-in caller may take
  * `action` on the resource it names (ARCHITECTURE.md section 6.3). No session: 401. Unknown
- * resource or not a member of its workspace: 404, so other workspaces' resources are not
+ * resource, not a member of its workspace, or a chart the caller cannot view: 404, so other
+ * workspaces' resources and restricted charts are not
  * revealed. A member without the permission: 403. The workspace always comes from the stored
  * record, never from the client.
  */
@@ -81,9 +95,9 @@ export function permissionGuard<R extends Resource>(
     if (resource === null) return reply.code(404).send(NOT_FOUND);
     const result = await authorize(db, session.user.id, action, resource);
     if (!result.ok) {
-      return result.reason === "not_member"
-        ? reply.code(404).send(NOT_FOUND)
-        : reply.code(403).send(FORBIDDEN);
+      return result.reason === "forbidden"
+        ? reply.code(403).send(FORBIDDEN)
+        : reply.code(404).send(NOT_FOUND);
     }
     granted.set(request, { session, membership: result.membership, resource });
   }

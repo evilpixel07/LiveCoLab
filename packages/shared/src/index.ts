@@ -5,6 +5,15 @@ export const APP_NAME = "LiveCoLab";
 
 export { displayNameSchema, emailSchema, passwordSchema } from "./auth.js";
 export {
+  CHART_OVERRIDE_LEVELS,
+  MAX_CHART_OVERRIDES,
+  chartAccessBodySchema,
+  chartAccessResponseSchema,
+  chartOverrideSchema,
+  type ChartAccessBody,
+  type ChartAccessResponse,
+} from "./chartAccess.js";
+export {
   AGGREGATES,
   CHART_CONFIG_SCHEMAS,
   COLOR_SCHEMES,

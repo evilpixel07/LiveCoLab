@@ -14,20 +14,21 @@ datasource db {
 }
 
 model User {
-  id                String       @id @default(uuid()) @db.Uuid
+  id                String        @id @default(uuid()) @db.Uuid
   /// Stored lowercased; the API lowercases before every insert and lookup.
-  email             String       @unique
-  displayName       String       @map("display_name")
+  email             String        @unique
+  displayName       String        @map("display_name")
   /// Argon2id hash in PHC string format. The plain password is never stored.
-  passwordHash      String       @map("password_hash")
-  createdAt         DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  passwordHash      String        @map("password_hash")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   sessions          Session[]
   memberships       Membership[]
   /// Workspaces this user created. A workspace keeps its creator, so a creator cannot be deleted.
   createdWorkspaces Workspace[]
-  createdInvites    Invite[]     @relation("InviteCreatedBy")
-  usedInvites       Invite[]     @relation("InviteUsedBy")
+  createdInvites    Invite[]      @relation("InviteCreatedBy")
+  usedInvites       Invite[]      @relation("InviteUsedBy")
   operations        Operation[]
+  chartAccess       ChartAccess[]
 
   @@map("users")
 }
@@ -158,26 +159,51 @@ model DatasetRow {
 }
 
 model Chart {
-  id          String      @id @default(uuid()) @db.Uuid
-  workspaceId String      @map("workspace_id") @db.Uuid
-  workspace   Workspace   @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  datasetId   String      @map("dataset_id") @db.Uuid
+  id          String        @id @default(uuid()) @db.Uuid
+  workspaceId String        @map("workspace_id") @db.Uuid
+  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetId   String        @map("dataset_id") @db.Uuid
   /// NoAction is checked at the end of the statement, so deleting a workspace removes its charts
   /// and datasets together, while a dataset that a chart uses cannot be deleted on its own.
-  dataset     Dataset     @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
+  dataset     Dataset       @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
   title       String
   type        ChartType
   config      Json
   /// Assigned by the server only; starts at 0 and advances by 1 per committed chart operation.
-  revision    Int         @default(0)
+  revision    Int           @default(0)
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
-  restricted  Boolean     @default(false)
-  createdAt   DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime    @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  restricted  Boolean       @default(false)
+  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   operations  Operation[]
+  access      ChartAccess[]
 
   @@index([workspaceId])
   @@map("charts")
+}
+
+/// The level a per-chart override grants (ARCHITECTURE.md section 6.1).
+enum ChartAccessLevel {
+  view
+  edit
+
+  @@map("chart_access_level")
+}
+
+/// A per-chart override for one member: their effective level on the chart, above or below their
+/// workspace role, and their way into a restricted chart. Admins always manage, so they need none.
+model ChartAccess {
+  chartId   String           @map("chart_id") @db.Uuid
+  chart     Chart            @relation(fields: [chartId], references: [id], onDelete: Cascade)
+  userId    String           @map("user_id") @db.Uuid
+  user      User             @relation(fields: [userId], references: [id], onDelete: Cascade)
+  level     ChartAccessLevel
+  createdAt DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@id([chartId, userId])
+  @@index([userId])
+  @@map("chart_access")
 }
 
 /// What an operation's revision counts: the chart's settings or its dataset's data.

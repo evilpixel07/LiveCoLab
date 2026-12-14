@@ -50,7 +50,7 @@ async function register(label: string): Promise<Account> {
   };
 }
 
-type Method = "GET" | "POST" | "PATCH" | "DELETE";
+type Method = "GET" | "POST" | "PUT" | "PATCH" | "DELETE";
 
 function call(account: Account | null, method: Method, url: string, payload?: object) {
   const cookies: Record<string, string> =
@@ -84,12 +84,20 @@ function resourceRequests(
   workspaceId: string,
   inviteId: string,
   chartId: string,
+  datasetId: string,
 ): ResourceRequest[] {
   return [
     { method: "GET", url: `/api/workspaces/${workspaceId}` },
     { method: "GET", url: `/api/workspaces/${workspaceId}/charts` },
     { method: "POST", url: `/api/workspaces/${workspaceId}/charts`, payload: { type: "bar" } },
     { method: "GET", url: `/api/charts/${chartId}` },
+    { method: "GET", url: `/api/charts/${chartId}/access` },
+    {
+      method: "PUT",
+      url: `/api/charts/${chartId}/access`,
+      payload: { restricted: true, overrides: [] },
+    },
+    { method: "GET", url: `/api/datasets/${datasetId}` },
     { method: "PATCH", url: `/api/workspaces/${workspaceId}`, payload: { name: "Taken over" } },
     { method: "GET", url: `/api/workspaces/${workspaceId}/members` },
     { method: "POST", url: `/api/workspaces/${workspaceId}/invites`, payload: { role: "admin" } },
@@ -100,14 +108,18 @@ function resourceRequests(
 
 /** What a request could change in workspace B. */
 async function snapshot(workspaceId: string) {
-  const [workspace, memberships, invites, charts, datasets] = await Promise.all([
+  const [workspace, memberships, invites, charts, datasets, chartAccess] = await Promise.all([
     db.workspace.findUnique({ where: { id: workspaceId } }),
     db.membership.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
     db.invite.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
     db.chart.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
     db.dataset.findMany({ where: { workspaceId }, orderBy: { id: "asc" } }),
+    db.chartAccess.findMany({
+      where: { chart: { workspaceId } },
+      orderBy: [{ chartId: "asc" }, { userId: "asc" }],
+    }),
   ]);
-  return { workspace, memberships, invites, charts, datasets };
+  return { workspace, memberships, invites, charts, datasets, chartAccess };
 }
 
 let ada: Account;
@@ -116,6 +128,11 @@ let workspaceA: string;
 let workspaceB: string;
 let inviteB: string;
 let chartB: string;
+let datasetB: string;
+
+async function datasetOf(chartId: string): Promise<string> {
+  return (await db.chart.findUniqueOrThrow({ where: { id: chartId } })).datasetId;
+}
 
 async function createChart(account: Account, workspaceId: string): Promise<string> {
   const response = await call(account, "POST", `/api/workspaces/${workspaceId}/charts`, {
@@ -133,6 +150,7 @@ beforeAll(async () => {
   workspaceB = await createWorkspace(bea, "Workspace B");
   inviteB = await createInvite(bea, workspaceB);
   chartB = await createChart(bea, workspaceB);
+  datasetB = await datasetOf(chartB);
 });
 
 describe("the permission guard", () => {
@@ -145,6 +163,9 @@ describe("the permission guard", () => {
       [
         "DELETE /api/invites/:inviteId",
         "GET /api/charts/:id",
+        "GET /api/charts/:id/access",
+        "PUT /api/charts/:id/access",
+        "GET /api/datasets/:id",
         "GET /api/workspaces/:id",
         "GET /api/workspaces/:id/charts",
         "POST /api/workspaces/:id/charts",
@@ -158,7 +179,7 @@ describe("the permission guard", () => {
   });
 
   it("answers 401 without a session", async () => {
-    for (const request of resourceRequests(workspaceB, inviteB, chartB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB)) {
       const response = await call(null, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(401);
       expect(response.json()).toEqual({ error: "unauthenticated" });
@@ -169,7 +190,7 @@ describe("the permission guard", () => {
 describe("workspace isolation", () => {
   it("gives a workspace A admin 404 on every workspace B resource and changes nothing", async () => {
     const before = await snapshot(workspaceB);
-    for (const request of resourceRequests(workspaceB, inviteB, chartB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB)) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(404);
       expect(response.json()).toEqual({ error: "not_found" });
@@ -178,7 +199,7 @@ describe("workspace isolation", () => {
     // The same requests on workspace A's own resources succeed, so the 404 is about B.
     const inviteA = await createInvite(ada, workspaceA);
     const chartA = await createChart(ada, workspaceA);
-    for (const request of resourceRequests(workspaceA, inviteA, chartA)) {
+    for (const request of resourceRequests(workspaceA, inviteA, chartA, await datasetOf(chartA))) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBeLessThan(300);
     }
@@ -189,6 +210,7 @@ describe("workspace isolation", () => {
       [`/api/workspaces/${workspaceB}`, `/api/workspaces/${randomUUID()}`, "/api/workspaces/nope"],
       [`/api/invites/${inviteB}`, `/api/invites/${randomUUID()}`, "/api/invites/nope"],
       [`/api/charts/${chartB}`, `/api/charts/${randomUUID()}`, "/api/charts/nope"],
+      [`/api/datasets/${datasetB}`, `/api/datasets/${randomUUID()}`, "/api/datasets/nope"],
     ];
     for (const urls of pairs) {
       const method = urls[0]?.startsWith("/api/invites") ? "DELETE" : "GET";
@@ -217,9 +239,10 @@ describe("role checks", () => {
       `/api/workspaces/${workspaceB}/members`,
       `/api/workspaces/${workspaceB}/charts`,
       `/api/charts/${chartB}`,
+      `/api/datasets/${datasetB}`,
     ]);
     // Chart creation is an editor action; charts/create.test.ts covers it for each role.
-    const requests = resourceRequests(workspaceB, inviteB, chartB).filter(
+    const requests = resourceRequests(workspaceB, inviteB, chartB, datasetB).filter(
       (request) => !(request.method === "POST" && request.url.endsWith("/charts")),
     );
     for (const member of [viewer, editor]) {

@@ -17,7 +17,9 @@ import {
   type RateLimit,
 } from "./auth/routes.js";
 import type { Config } from "./config.js";
+import { chartAccessRoutes } from "./charts/accessRoutes.js";
 import { chartRoutes } from "./charts/routes.js";
+import { datasetRoutes } from "./datasets/routes.js";
 import { pingDb, type Db } from "./db.js";
 import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
 import type { OpTransactionLimits } from "./ops/pipeline.js";
@@ -181,6 +183,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: "/api" },
   );
   await app.register(chartRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {
