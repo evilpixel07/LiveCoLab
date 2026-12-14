@@ -1,7 +1,21 @@
-import { CHART_CONFIG_SCHEMAS, type CellValue, type DatasetColumn } from "@livecolab/shared";
+import { CHART_CONFIG_SCHEMAS, type DatasetColumn } from "@livecolab/shared";
 import type { BarSeriesOption, LineSeriesOption } from "echarts/charts";
 import type { GridComponentOption, LegendComponentOption } from "echarts/components";
 import type { ComposeOption } from "echarts/core";
+import {
+  SYMBOLS,
+  columnFinder,
+  combine,
+  distinct,
+  label,
+  numeric,
+  schemeColors,
+  type Aggregate,
+  type ChartData,
+  type ChartTheme,
+  type MissingMapping,
+  type RenderResult,
+} from "./common";
 
 // Bar and line charts (RTV-01, PRD decision D28): a chart's config and rows become an ECharts
 // option, or the list of mappings that are still missing. Pure, so the server-free tests can
@@ -11,77 +25,11 @@ export type BarLineOption = ComposeOption<
   BarSeriesOption | LineSeriesOption | GridComponentOption | LegendComponentOption
 >;
 
-/** Colors and type from the design tokens, resolved by the caller. */
-export interface ChartTheme {
-  /** The series palette in DESIGN.md order: indigo, teal, orange, raspberry, blue. */
-  palette: readonly string[];
-  /** Axis labels, names, and legend text (`text-muted`). */
-  text: string;
-  /** Gridlines and axis lines (`border`). */
-  gridline: string;
-  font: string;
-}
-
-/** The DESIGN.md series colors, in palette order; `default` starts with the first. */
-export const SERIES_COLORS = ["indigo", "teal", "orange", "raspberry", "blue"] as const;
-
-export interface ChartData {
-  columns: readonly DatasetColumn[];
-  rows: readonly { id: string; data: Readonly<Record<string, CellValue>> }[];
-}
-
-/** A mapping the chart needs before it can be drawn. */
-export type MissingMapping = "x" | "y" | "series";
-
-export type BarLineResult =
-  | { kind: "empty"; missing: MissingMapping[] }
-  | { kind: "chart"; option: BarLineOption; label: string };
-
-/** Line styles and marker shapes, cycled per series so series differ in more than color. */
+/** Line styles, cycled per series together with the marker shapes. */
 const LINE_DASHES = ["solid", "dashed", "dotted"] as const;
-const LINE_SYMBOLS = ["circle", "rect", "triangle", "diamond", "roundRect"] as const;
-
-/** Shown for an empty category or series value. */
-export const BLANK_LABEL = "(blank)";
-
-function label(value: CellValue | undefined): string {
-  if (value === null || value === undefined || value === "") return BLANK_LABEL;
-  return String(value);
-}
-
-function numeric(value: CellValue | undefined): number | null {
-  return typeof value === "number" && Number.isFinite(value) ? value : null;
-}
 
 /** A bar chart's config; a line chart's has the same settings without `bar`. */
 type BarConfig = ReturnType<(typeof CHART_CONFIG_SCHEMAS)["bar"]["parse"]>;
-type Aggregate = NonNullable<NonNullable<BarConfig["encoding"]>["aggregate"]>;
-
-function combine(values: readonly number[], aggregate: Exclude<Aggregate, "none">): number | null {
-  if (aggregate === "count") return values.length;
-  if (values.length === 0) return null;
-  switch (aggregate) {
-    case "sum":
-      return values.reduce((total, value) => total + value, 0);
-    case "avg":
-      return values.reduce((total, value) => total + value, 0) / values.length;
-    case "min":
-      return Math.min(...values);
-    case "max":
-      return Math.max(...values);
-  }
-}
-
-/** The palette starting at the scheme's color, so each series keeps one stable color. */
-function schemeColors(theme: ChartTheme, scheme: string | undefined): readonly string[] {
-  const start = SERIES_COLORS.indexOf(scheme as (typeof SERIES_COLORS)[number]);
-  if (start <= 0) return theme.palette;
-  return [...theme.palette.slice(start), ...theme.palette.slice(0, start)];
-}
-
-function distinct(values: readonly string[]): string[] {
-  return [...new Set(values)];
-}
 
 /**
  * The option for a bar or line chart. Categories are the x values: every row in order when
@@ -95,12 +43,11 @@ export function renderBarLine(
   data: ChartData,
   theme: ChartTheme,
   options: { animation: boolean } = { animation: false },
-): BarLineResult {
+): RenderResult<BarLineOption> {
   const parsed = CHART_CONFIG_SCHEMAS[type].safeParse(config);
   const settings: BarConfig = parsed.success ? parsed.data : {};
   const encoding = settings.encoding ?? {};
-  const column = (id: string | null | undefined) =>
-    id === null || id === undefined ? undefined : data.columns.find((c) => c.id === id);
+  const column = columnFinder(data);
 
   const xColumn = column(encoding.x);
   const yIds = encoding.y ?? [];
@@ -210,7 +157,7 @@ export function renderBarLine(
         data: points,
         itemStyle: { color },
         lineStyle: { color, width: 2, type: LINE_DASHES[index % LINE_DASHES.length] },
-        symbol: LINE_SYMBOLS[index % LINE_SYMBOLS.length],
+        symbol: SYMBOLS[index % SYMBOLS.length],
         symbolSize: 8,
         connectNulls: false,
       };

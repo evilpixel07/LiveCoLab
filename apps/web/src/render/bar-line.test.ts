@@ -1,18 +1,14 @@
 import type { CellValue } from "@livecolab/shared";
 import type { BarSeriesOption, LineSeriesOption } from "echarts/charts";
 import { describe, expect, it } from "vitest";
-import {
-  BLANK_LABEL,
-  renderBarLine,
-  type BarLineOption,
-  type ChartData,
-  type ChartTheme,
-} from "./barLine";
+import { renderBarLine, type BarLineOption } from "./barLine";
+import { BLANK_LABEL, type ChartData, type ChartTheme } from "./common";
 
 const THEME: ChartTheme = {
   palette: ["#4F46C8", "#087F8C", "#B45309", "#B72D68", "#2563A6"],
   text: "#555D74",
   gridline: "#DFE3ED",
+  surface: "#FFFFFF",
   font: "Inter",
 };
 

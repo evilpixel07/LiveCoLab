@@ -1,0 +1,96 @@
+import type { CellValue, DatasetColumn } from "@livecolab/shared";
+
+// What every chart renderer shares (PRD D28 and D29): the theme from the design tokens, the
+// data shape, missing-mapping names, and small helpers for labels, numbers, and aggregation.
+
+/** Colors and type from the design tokens, resolved by the caller. */
+export interface ChartTheme {
+  /** The series palette in DESIGN.md order: indigo, teal, orange, raspberry, blue. */
+  palette: readonly string[];
+  /** Axis labels, names, and legend text (`text-muted`). */
+  text: string;
+  /** Gridlines and axis lines (`border`). */
+  gridline: string;
+  /** The chart background (`surface`); the light end and middle of heatmap scales. */
+  surface: string;
+  font: string;
+}
+
+/** The DESIGN.md series colors, in palette order; `default` starts with the first. */
+export const SERIES_COLORS = ["indigo", "teal", "orange", "raspberry", "blue"] as const;
+
+export interface ChartData {
+  columns: readonly DatasetColumn[];
+  rows: readonly { id: string; data: Readonly<Record<string, CellValue>> }[];
+}
+
+/**
+ * A mapping the chart needs before it can be drawn: `x` and `y` are the bar and line
+ * mappings; `numericX`, `category`, and `value` are the scatter and heatmap ones.
+ */
+export type MissingMapping = "x" | "numericX" | "y" | "category" | "value" | "series";
+
+export type RenderResult<Option> =
+  { kind: "empty"; missing: MissingMapping[] } | { kind: "chart"; option: Option; label: string };
+
+/** Shown for an empty category or series value. */
+export const BLANK_LABEL = "(blank)";
+
+export function label(value: CellValue | undefined): string {
+  if (value === null || value === undefined || value === "") return BLANK_LABEL;
+  return String(value);
+}
+
+export function numeric(value: CellValue | undefined): number | null {
+  return typeof value === "number" && Number.isFinite(value) ? value : null;
+}
+
+export type Aggregate = "none" | "sum" | "avg" | "min" | "max" | "count";
+
+export function combine(
+  values: readonly number[],
+  aggregate: Exclude<Aggregate, "none">,
+): number | null {
+  if (aggregate === "count") return values.length;
+  if (values.length === 0) return null;
+  switch (aggregate) {
+    case "sum":
+      return values.reduce((total, value) => total + value, 0);
+    case "avg":
+      return values.reduce((total, value) => total + value, 0) / values.length;
+    case "min":
+      return Math.min(...values);
+    case "max":
+      return Math.max(...values);
+  }
+}
+
+/** The palette starting at the scheme's color, so each series keeps one stable color. */
+export function schemeColors(theme: ChartTheme, scheme: string | undefined): readonly string[] {
+  const start = SERIES_COLORS.indexOf(scheme as (typeof SERIES_COLORS)[number]);
+  if (start <= 0) return theme.palette;
+  return [...theme.palette.slice(start), ...theme.palette.slice(0, start)];
+}
+
+export function distinct(values: readonly string[]): string[] {
+  return [...new Set(values)];
+}
+
+/** Looks a column up by ID; undefined when unset or not in the data. */
+export function columnFinder(data: ChartData) {
+  return (id: string | null | undefined): DatasetColumn | undefined =>
+    id === null || id === undefined ? undefined : data.columns.find((c) => c.id === id);
+}
+
+/** Marker shapes, cycled per series so series differ in more than color. */
+export const SYMBOLS = ["circle", "rect", "triangle", "diamond", "roundRect"] as const;
+
+/** Axis styling from the theme: muted text, light lines. */
+export function axisStyle(theme: ChartTheme) {
+  const text = { color: theme.text };
+  return {
+    axisLine: { lineStyle: { color: theme.gridline } },
+    axisLabel: text,
+    nameTextStyle: text,
+  };
+}

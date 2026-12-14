@@ -1,3 +1,4 @@
+import { CHART_TYPES, type ChartType } from "@livecolab/shared";
 import { useEffect, useState } from "react";
 import { useAuth } from "../auth/AuthContext";
 import { AlertIcon } from "../components/icons";
@@ -18,13 +19,14 @@ type ListState =
 
 /**
  * The workspace overview: the charts the caller can view, with title, type, dataset, and last
- * updated time. Editors and admins create a bar chart of the Sample data. Each title opens the
- * chart editor.
+ * updated time. Editors and admins create a chart of the chosen type with Sample data that
+ * suits it. Each title opens the chart editor.
  */
 export function ChartsOverview({ workspace }: { workspace: Workspace }) {
   const { setUser } = useAuth();
   const [list, setList] = useState<ListState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
+  const [type, setType] = useState<ChartType>("bar");
   const [creating, setCreating] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [status, setStatus] = useState<string | null>(null);
@@ -62,7 +64,7 @@ export function ChartsOverview({ workspace }: { workspace: Workspace }) {
     setError(null);
     setStatus(null);
     try {
-      const { status: code, body } = await postJson(url, { type: "bar" });
+      const { status: code, body } = await postJson(url, { type });
       const chart = code === 201 ? parseCreatedChart(body) : null;
       if (chart !== null) {
         setStatus(`Created “${chart.title}”.`);
@@ -80,14 +82,33 @@ export function ChartsOverview({ workspace }: { workspace: Workspace }) {
   }
 
   const createButton = canCreate ? (
-    <button
-      type="button"
-      className="button button-primary"
-      aria-disabled={creating || undefined}
-      onClick={() => void create()}
-    >
-      {creating ? "Creating chart…" : "Create chart"}
-    </button>
+    <div className="charts-create">
+      <div className="field">
+        <label className="field-label" htmlFor="chart-type">
+          Chart type
+        </label>
+        <select
+          id="chart-type"
+          className="field-input"
+          value={type}
+          onChange={(event) => setType(event.target.value as ChartType)}
+        >
+          {CHART_TYPES.map((value) => (
+            <option key={value} value={value}>
+              {CHART_TYPE_LABELS[value]}
+            </option>
+          ))}
+        </select>
+      </div>
+      <button
+        type="button"
+        className="button button-primary"
+        aria-disabled={creating || undefined}
+        onClick={() => void create()}
+      >
+        {creating ? "Creating chart…" : "Create chart"}
+      </button>
+    </div>
   ) : undefined;
 
   const feedback = (
@@ -122,7 +143,7 @@ export function ChartsOverview({ workspace }: { workspace: Workspace }) {
         {feedback}
         <EmptyState title="No charts yet" action={createButton}>
           {canCreate
-            ? "Create a bar chart of the Sample data and it appears here."
+            ? "Create a chart of the Sample data and it appears here."
             : "Charts that editors create appear here."}
         </EmptyState>
       </div>

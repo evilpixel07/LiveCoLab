@@ -298,11 +298,11 @@ describe("setField allowlist", () => {
     }
   });
 
-  it("allows only the chart types that have a renderer", () => {
-    for (const type of ["bar", "line"]) {
+  it("allows every chart type and nothing else", () => {
+    for (const type of CHART_TYPES) {
       expect(opSubmitPayloadSchema.safeParse(setFieldOp("type", type)).success).toBe(true);
     }
-    for (const type of ["scatter", "heatmap"]) {
+    for (const type of ["pie", "Bar", ""]) {
       expect(opSubmitPayloadSchema.safeParse(setFieldOp("type", type)).success).toBe(false);
     }
   });

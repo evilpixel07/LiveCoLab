@@ -10,6 +10,14 @@
   justify-content: flex-end;
 }
 
+/* The chart type choice and the Create chart button, aligned on their bottom edge. */
+.charts-create {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-3);
+}
+
 .charts-overview [aria-disabled="true"] {
   cursor: progress;
 }

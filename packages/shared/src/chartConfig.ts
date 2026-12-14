@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { CELL_TEXT_MAX_LENGTH, chartTitleSchema, type ChartType } from "./charts.js";
+import { CELL_TEXT_MAX_LENGTH, CHART_TYPES, chartTitleSchema, type ChartType } from "./charts.js";
 
 // The chart config schema (ARCHITECTURE.md section 4.1, PRD decision D27): what `charts.config`
 // may hold for each chart type, the `setField` paths that change it with a value schema for each,
@@ -186,13 +186,11 @@ export const CHART_CONFIG_SCHEMAS = {
 
 /**
  * The `setField` allowlist: each path a client may set, with the schema its value must match.
- * After the value is set, the whole config must still match its chart type's schema. `type`
- * accepts only the types that have a renderer: bar and line until scatter and heatmap
- * renderers exist (PRD decisions D20 and D28).
+ * After the value is set, the whole config must still match its chart type's schema.
  */
 export const SET_FIELD_SCHEMAS = {
   title: chartTitleSchema,
-  type: z.enum(["bar", "line"]),
+  type: z.enum(CHART_TYPES),
   "axes.x.label": axisLabelSchema,
   "axes.y.label": axisLabelSchema,
   "encoding.x": columnIdSchema.nullable(),

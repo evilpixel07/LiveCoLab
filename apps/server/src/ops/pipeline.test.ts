@@ -635,7 +635,7 @@ describe("rejections", () => {
       setField(chartId, "encoding.x", "anything"),
       setField(chartId, "__proto__", { polluted: true }),
       setField(chartId, "config", {}),
-      setField(chartId, "type", "scatter"),
+      setField(chartId, "type", "pie"),
       setField(chartId, "title", ""),
       setField(chartId, "title", "x".repeat(81)),
       setField(chartId, "colorScheme", "neon"),

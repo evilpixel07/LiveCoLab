@@ -1,10 +1,12 @@
 import { randomUUID } from "node:crypto";
 import {
-  DEFAULT_CHART_TITLE,
+  DEFAULT_CHART_TITLES,
+  SAMPLE_CHANNEL_DATA,
   SAMPLE_DATA,
   SAMPLE_DATASET_NAME,
   can,
   chartCreateBodySchema,
+  type ChartType,
   type UserPrincipal,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
@@ -38,21 +40,65 @@ function positionKey(index: number): string {
   return String((index + 1) * 1000).padStart(12, "0");
 }
 
-/** The Sample data as a dataset with new stable column and row IDs. */
-function sampleDataset() {
+/** Rows with new stable row IDs and spaced position keys. */
+function sampleRows(data: readonly Record<string, string | number>[]) {
+  return data.map((row, index) => ({
+    rowId: randomUUID(),
+    position: positionKey(index),
+    data: row,
+  }));
+}
+
+/**
+ * The Sample data that suits `type`, as a dataset with new stable column and row IDs, and a
+ * config that maps it (PRD D27 and D29): Visits by Month for bar and line charts, Sign-ups
+ * against Visits per month for scatter plots, and Visits by Month and Channel for heatmaps.
+ */
+function sampleDataset(type: ChartType) {
   const month = randomUUID();
   const visits = randomUUID();
+  if (type === "heatmap") {
+    const channel = randomUUID();
+    return {
+      columns: [
+        { id: month, name: "Month", type: "string" },
+        { id: channel, name: "Channel", type: "string" },
+        { id: visits, name: "Visits", type: "number" },
+      ],
+      rows: sampleRows(
+        SAMPLE_CHANNEL_DATA.map((row) => ({
+          [month]: row.month,
+          [channel]: row.channel,
+          [visits]: row.visits,
+        })),
+      ),
+      config: { encoding: { x: month, y: [channel], value: visits } },
+    };
+  }
+  if (type === "scatter") {
+    const signups = randomUUID();
+    return {
+      columns: [
+        { id: month, name: "Month", type: "string" },
+        { id: visits, name: "Visits", type: "number" },
+        { id: signups, name: "Sign-ups", type: "number" },
+      ],
+      rows: sampleRows(
+        SAMPLE_DATA.map((row) => ({
+          [month]: row.month,
+          [visits]: row.visits,
+          [signups]: row.signups,
+        })),
+      ),
+      config: { encoding: { x: visits, y: [signups] } },
+    };
+  }
   return {
     columns: [
       { id: month, name: "Month", type: "string" },
       { id: visits, name: "Visits", type: "number" },
     ],
-    rows: SAMPLE_DATA.map((row, index) => ({
-      rowId: randomUUID(),
-      position: positionKey(index),
-      data: { [month]: row.month, [visits]: row.visits },
-    })),
-    /** A bar chart of Visits by Month (chart config schema, PRD decision D27). */
+    rows: sampleRows(SAMPLE_DATA.map((row) => ({ [month]: row.month, [visits]: row.visits }))),
     config: { encoding: { x: month, y: [visits] } },
   };
 }
@@ -98,7 +144,8 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
       };
     });
 
-    // Creates a bar chart bound to a new dataset holding the Sample data, in one transaction.
+    // Creates a chart bound to a new dataset holding Sample data that suits its type, in one
+    // transaction.
     app.post(
       "/workspaces/:id/charts",
       { preHandler: createChart.preHandler },
@@ -111,7 +158,7 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
             .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
         }
         const { workspaceId } = resource;
-        const sample = sampleDataset();
+        const sample = sampleDataset(parsed.data.type);
         const chart = await db.$transaction(async (tx) => {
           // Checked again inside the transaction, so a role change that commits after the
           // guard's check cannot let a former editor create a chart.
@@ -138,7 +185,7 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
             data: {
               workspaceId,
               datasetId: dataset.id,
-              title: parsed.data.title ?? DEFAULT_CHART_TITLE,
+              title: parsed.data.title ?? DEFAULT_CHART_TITLES[parsed.data.type],
               type: parsed.data.type,
               config: sample.config,
             },

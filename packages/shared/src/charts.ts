@@ -3,13 +3,18 @@ import { z } from "zod";
 // Charts and the inline Sample data they start with. The chart config schema is in
 // chartConfig.ts; the dataset model with imports arrives later.
 
-/** Chart types (ARCHITECTURE.md section 8). Only bar charts can be created so far. */
+/** Chart types (ARCHITECTURE.md section 8). */
 export const CHART_TYPES = ["bar", "line", "scatter", "heatmap"] as const;
 export const chartTypeSchema = z.enum(CHART_TYPES);
 export type ChartType = z.infer<typeof chartTypeSchema>;
 
-/** The title a chart gets when the create request names none (PROPOSAL, PRD decisions). */
-export const DEFAULT_CHART_TITLE = "Monthly visits";
+/** The title a chart gets when the create request names none (PROPOSAL, PRD D20 and D29). */
+export const DEFAULT_CHART_TITLES: Readonly<Record<ChartType, string>> = {
+  bar: "Monthly visits",
+  line: "Monthly visits",
+  scatter: "Visits and sign-ups",
+  heatmap: "Visits by channel",
+};
 
 /** Trimmed, 1 to 80 characters, like workspace names (PROPOSAL, PRD decisions). */
 export const chartTitleSchema = z
@@ -20,7 +25,7 @@ export const chartTitleSchema = z
 
 /** Body of `POST /api/workspaces/:id/charts`. */
 export const chartCreateBodySchema = z.strictObject({
-  type: z.literal("bar", { error: "Choose a bar chart." }),
+  type: z.enum(CHART_TYPES, { error: "Choose a bar, line, scatter, or heatmap chart." }),
   title: chartTitleSchema.optional(),
 });
 
@@ -30,13 +35,29 @@ export const CELL_TEXT_MAX_LENGTH = 1000;
 /** The name of the dataset a new chart is created with. */
 export const SAMPLE_DATASET_NAME = "Sample data";
 
-/** The Sample data (TEST_PLAN.md section 2), in row order. */
-export const SAMPLE_DATA: readonly { month: string; visits: number }[] = [
-  { month: "January", visits: 120 },
-  { month: "February", visits: 145 },
-  { month: "March", visits: 170 },
-  { month: "April", visits: 155 },
+/**
+ * The Sample data (TEST_PLAN.md section 2), in row order, with sign-ups per month for scatter
+ * plots (PROPOSAL, PRD D29).
+ */
+export const SAMPLE_DATA: readonly { month: string; visits: number; signups: number }[] = [
+  { month: "January", visits: 120, signups: 12 },
+  { month: "February", visits: 145, signups: 18 },
+  { month: "March", visits: 170, signups: 21 },
+  { month: "April", visits: 155, signups: 17 },
 ];
+
+/**
+ * The Sample data's visits split by channel, for heatmaps (PROPOSAL, PRD D29). Each month's
+ * channels add up to its Sample data visits.
+ */
+export const SAMPLE_CHANNEL_DATA: readonly { month: string; channel: string; visits: number }[] =
+  SAMPLE_DATA.flatMap(({ month, visits }) => {
+    const web = Math.round(visits * 0.6);
+    return [
+      { month, channel: "Web", visits: web },
+      { month, channel: "Mobile", visits: visits - web },
+    ];
+  });
 
 /** A chart in the workspace overview list. */
 export const chartSummarySchema = z.object({

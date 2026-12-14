@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { CHART_TYPES, isValidChartConfig } from "@livecolab/shared";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
@@ -116,6 +117,92 @@ describe("POST /api/workspaces/:id/charts", () => {
     }
   });
 
+  it("creates one chart of each type with Sample data that suits it, mapped by its config", async () => {
+    // Column names the config maps, per type: x, then y, then the heatmap value.
+    const expected = {
+      bar: {
+        title: "Monthly visits",
+        columns: ["Month", "Visits"],
+        mapped: ["Month", "Visits"],
+        rows: [
+          ["January", 120],
+          ["February", 145],
+          ["March", 170],
+          ["April", 155],
+        ],
+      },
+      line: {
+        title: "Monthly visits",
+        columns: ["Month", "Visits"],
+        mapped: ["Month", "Visits"],
+        rows: [
+          ["January", 120],
+          ["February", 145],
+          ["March", 170],
+          ["April", 155],
+        ],
+      },
+      scatter: {
+        title: "Visits and sign-ups",
+        columns: ["Month", "Visits", "Sign-ups"],
+        mapped: ["Visits", "Sign-ups"],
+        rows: [
+          ["January", 120, 12],
+          ["February", 145, 18],
+          ["March", 170, 21],
+          ["April", 155, 17],
+        ],
+      },
+      heatmap: {
+        title: "Visits by channel",
+        columns: ["Month", "Channel", "Visits"],
+        mapped: ["Month", "Channel", "Visits"],
+        rows: [
+          ["January", "Web", 72],
+          ["January", "Mobile", 48],
+          ["February", "Web", 87],
+          ["February", "Mobile", 58],
+          ["March", "Web", 102],
+          ["March", "Mobile", 68],
+          ["April", "Web", 93],
+          ["April", "Mobile", 62],
+        ],
+      },
+    } as const;
+    for (const type of CHART_TYPES) {
+      const response = await post(editor, chartsUrl, { type });
+      expect(response.statusCode, type).toBe(201);
+      const { chart } = response.json<{ chart: ChartSummary }>();
+      expect(chart).toMatchObject({ type, title: expected[type].title });
+
+      const stored = await db.chart.findUniqueOrThrow({
+        where: { id: chart.id },
+        select: { type: true, config: true, dataset: { select: { columns: true } } },
+      });
+      const columns = stored.dataset.columns as { id: string; name: string; type: string }[];
+      expect(
+        columns.map((c) => c.name),
+        type,
+      ).toEqual(expected[type].columns);
+      const name = (id: unknown) => columns.find((c) => c.id === id)?.name;
+      const encoding = (stored.config as { encoding: { x: string; y: string[]; value?: string } })
+        .encoding;
+      const mapped = [encoding.x, ...encoding.y, encoding.value].filter(Boolean).map(name);
+      expect(mapped, type).toEqual(expected[type].mapped);
+      expect(isValidChartConfig(type, stored.config), type).toBe(true);
+
+      const rows = await db.datasetRow.findMany({
+        where: { datasetId: chart.dataset.id },
+        orderBy: { position: "asc" },
+        select: { data: true },
+      });
+      const values = rows.map(({ data }) =>
+        columns.map((c) => (data as Record<string, unknown>)[c.id]),
+      );
+      expect(values, type).toEqual(expected[type].rows);
+    }
+  });
+
   it("lets an admin create one with a title, trimmed", async () => {
     const response = await post(admin, chartsUrl, { type: "bar", title: "  Q1 visits  " });
     expect(response.statusCode).toBe(201);
@@ -149,11 +236,12 @@ describe("POST /api/workspaces/:id/charts", () => {
     expect(await db.chart.count()).toBe(before);
   });
 
-  it("rejects other chart types, bad titles, and unexpected fields with field errors", async () => {
+  it("rejects unknown chart types, bad titles, and unexpected fields with field errors", async () => {
     const before = await db.chart.count({ where: { workspaceId } });
+    const choose = "Choose a bar, line, scatter, or heatmap chart.";
     const cases: [object, Record<string, string>][] = [
-      [{}, { type: "Choose a bar chart." }],
-      [{ type: "line" }, { type: "Choose a bar chart." }],
+      [{}, { type: choose }],
+      [{ type: "pie" }, { type: choose }],
       [{ type: "bar", title: "   " }, { title: "Enter a chart title." }],
       [
         { type: "bar", title: "x".repeat(81) },

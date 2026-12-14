@@ -20,7 +20,8 @@ import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
-import { renderBarLine, type MissingMapping } from "../render/barLine";
+import { renderChart } from "../render/chart";
+import type { MissingMapping } from "../render/common";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { browserSessionStorage } from "./pendingStorage";
 import {
@@ -159,7 +160,10 @@ function cellValue(column: DatasetColumn, draft: string): { value: unknown } | {
 
 const MISSING_TEXT: Record<MissingMapping, string> = {
   x: "an x field",
+  numericX: "a numeric x field",
   y: "one or more numeric y fields",
+  category: "a y field",
+  value: "a numeric value field",
   series: "a series field that exists in the data",
 };
 
@@ -174,18 +178,10 @@ function ChartDrawing({ chart }: { chart: ChartState }) {
   const theme = useMemo(() => readChartTheme(), []);
   const { type, config, columns, rows } = chart;
   const result = useMemo(() => {
-    if (type !== "bar" && type !== "line") return null;
     const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    return renderBarLine(type, config, { columns, rows }, theme, { animation });
+    return renderChart(type, config, { columns, rows }, theme, { animation });
   }, [type, config, columns, rows, theme]);
 
-  if (result === null) {
-    return (
-      <EmptyState title="Can’t draw this chart yet" headingLevel={3}>
-        This chart type can’t be drawn yet.
-      </EmptyState>
-    );
-  }
   if (result.kind === "empty") {
     return (
       <EmptyState title="Nothing to draw yet" headingLevel={3}>

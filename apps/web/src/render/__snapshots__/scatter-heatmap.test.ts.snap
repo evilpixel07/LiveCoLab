@@ -1,0 +1,246 @@
+// Vitest Snapshot v1, https://vitest.dev/guide/snapshot.html
+
+exports[`heatmaps > colors each month and channel cell on a labeled sequential scale 1`] = `
+{
+  "animation": false,
+  "grid": {
+    "bottom": 104,
+    "left": 96,
+    "right": 24,
+    "top": 24,
+  },
+  "series": [
+    {
+      "data": [
+        [
+          0,
+          0,
+          72,
+        ],
+        [
+          1,
+          0,
+          87,
+        ],
+        [
+          2,
+          0,
+          102,
+        ],
+        [
+          3,
+          0,
+          93,
+        ],
+        [
+          0,
+          1,
+          48,
+        ],
+        [
+          1,
+          1,
+          58,
+        ],
+        [
+          2,
+          1,
+          68,
+        ],
+        [
+          3,
+          1,
+          62,
+        ],
+      ],
+      "itemStyle": {
+        "borderColor": "#ffffff",
+        "borderWidth": 2,
+      },
+      "name": "Visits",
+      "type": "heatmap",
+    },
+  ],
+  "textStyle": {
+    "color": "#555d74",
+    "fontFamily": "Inter",
+  },
+  "visualMap": {
+    "bottom": 0,
+    "calculable": false,
+    "dimension": 2,
+    "inRange": {
+      "color": [
+        "#e5e3f7",
+        "#4f46c8",
+      ],
+    },
+    "left": "center",
+    "max": 102,
+    "min": 48,
+    "orient": "horizontal",
+    "text": [
+      "102",
+      "48",
+    ],
+    "textStyle": {
+      "color": "#555d74",
+    },
+    "type": "continuous",
+  },
+  "xAxis": {
+    "axisLabel": {
+      "color": "#555d74",
+    },
+    "axisLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "data": [
+      "January",
+      "February",
+      "March",
+      "April",
+    ],
+    "name": "Month",
+    "nameGap": 32,
+    "nameLocation": "middle",
+    "nameTextStyle": {
+      "color": "#555d74",
+    },
+    "type": "category",
+  },
+  "yAxis": {
+    "axisLabel": {
+      "color": "#555d74",
+    },
+    "axisLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "data": [
+      "Web",
+      "Mobile",
+    ],
+    "name": "Channel",
+    "nameGap": 72,
+    "nameLocation": "middle",
+    "nameTextStyle": {
+      "color": "#555d74",
+    },
+    "type": "category",
+  },
+}
+`;
+
+exports[`scatter plots > plots Sign-ups against Visits, one point per row 1`] = `
+{
+  "animation": false,
+  "grid": {
+    "bottom": 56,
+    "left": 64,
+    "right": 24,
+    "top": 48,
+  },
+  "legend": {
+    "pageTextStyle": {
+      "color": "#555d74",
+    },
+    "show": true,
+    "textStyle": {
+      "color": "#555d74",
+    },
+    "top": 0,
+    "type": "scroll",
+  },
+  "series": [
+    {
+      "data": [
+        [
+          120,
+          12,
+        ],
+        [
+          145,
+          18,
+        ],
+        [
+          170,
+          21,
+        ],
+        [
+          155,
+          17,
+        ],
+      ],
+      "itemStyle": {
+        "color": "#4f46c8",
+      },
+      "name": "Sign-ups",
+      "symbol": "circle",
+      "symbolSize": 10,
+      "type": "scatter",
+    },
+  ],
+  "textStyle": {
+    "color": "#555d74",
+    "fontFamily": "Inter",
+  },
+  "xAxis": {
+    "axisLabel": {
+      "color": "#555d74",
+    },
+    "axisLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "boundaryGap": [
+      "5%",
+      "5%",
+    ],
+    "name": "Visits",
+    "nameGap": 32,
+    "nameLocation": "middle",
+    "nameTextStyle": {
+      "color": "#555d74",
+    },
+    "scale": true,
+    "splitLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "type": "value",
+  },
+  "yAxis": {
+    "axisLabel": {
+      "color": "#555d74",
+    },
+    "axisLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "boundaryGap": [
+      "5%",
+      "5%",
+    ],
+    "name": "Sign-ups",
+    "nameGap": 48,
+    "nameLocation": "middle",
+    "nameTextStyle": {
+      "color": "#555d74",
+    },
+    "scale": true,
+    "splitLine": {
+      "lineStyle": {
+        "color": "#dfe3ed",
+      },
+    },
+    "type": "value",
+  },
+}
+`;
