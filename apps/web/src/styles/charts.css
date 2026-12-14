@@ -136,3 +136,75 @@
   color: var(--color-text);
   cursor: not-allowed;
 }
+
+/* The compact chart toolbar above the drawing: the chart type control. */
+.chart-toolbar {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.chart-toolbar-select {
+  width: auto;
+  min-width: 160px;
+}
+
+/* The Configure inspector: Data, Axes, and Appearance groups of settings. */
+.configure {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+}
+
+.configure-group {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.configure-heading {
+  margin: 0;
+  font-size: var(--text-body-size);
+  line-height: var(--text-body-line);
+  font-weight: var(--font-weight-semibold);
+  color: var(--color-text);
+}
+
+.configure-choices {
+  margin: 0;
+  padding: 0;
+  border: 0;
+  gap: var(--space-2);
+}
+
+.configure-choices legend {
+  padding: 0;
+  margin-bottom: var(--space-1);
+}
+
+.configure-choice {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 24px;
+}
+
+.configure-view-only {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-2);
+}
+
+.configure-view-only p {
+  margin: 0;
+}
+
+.configure .field-input:disabled {
+  border-color: var(--color-border);
+  background: var(--color-surface-subtle);
+  color: var(--color-text);
+  cursor: not-allowed;
+}

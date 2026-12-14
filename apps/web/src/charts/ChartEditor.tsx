@@ -1,11 +1,12 @@
 import {
   CELL_TEXT_MAX_LENGTH,
+  CHART_TYPES,
   chartTitleSchema,
   type CellValue,
+  type ChartType,
   type DatasetColumn,
 } from "@livecolab/shared";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
-import type { KeyboardEvent } from "react";
+import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { AlertIcon, CloseIcon } from "../components/icons";
 import {
@@ -20,9 +21,13 @@ import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
-import { renderChart } from "../render/chart";
-import type { MissingMapping } from "../render/common";
+import { renderChart, type ChartOption } from "../render/chart";
+import type { RenderResult } from "../render/common";
+import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
+import { CommitInput } from "./CommitInput";
+import { ConfigurePanel } from "./ConfigurePanel";
+import { MISSING_TEXT } from "./configure";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
@@ -33,12 +38,8 @@ import {
   type ChartView,
 } from "./store";
 
-const inspector: InspectorContent = {
-  configure: (
-    <EmptyState title="Nothing else to configure yet" headingLevel={3}>
-      Edit the title and the data on the chart canvas.
-    </EmptyState>
-  ),
+/** Comments and History until their tasks fill them. */
+const laterSections: Omit<InspectorContent, "configure"> = {
   comments: (
     <EmptyState title="No comments yet" headingLevel={3}>
       Comments on this chart appear here.
@@ -64,84 +65,6 @@ const LOADING_VIEW: ChartView = {
 const noSubscription = () => () => undefined;
 const loadingView = () => LOADING_VIEW;
 
-/**
- * A text input that keeps the user's draft while they type and commits it on Enter or when
- * focus leaves; Escape drops the draft. Without a draft it shows the rendered value, so edits by
- * others appear in fields the user is not editing. A refused draft stays visible with its error.
- */
-function CommitInput({
-  id,
-  label,
-  value,
-  disabled,
-  onCommit,
-  className,
-  numeric = false,
-  maxLength,
-  describedBy,
-}: {
-  id?: string;
-  label?: string;
-  value: string;
-  disabled: boolean;
-  /** Returns an error to show, or null when the draft was accepted. */
-  onCommit: (draft: string) => string | null;
-  className: string;
-  numeric?: boolean;
-  maxLength?: number;
-  describedBy?: string;
-}) {
-  const [draft, setDraft] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
-  const errorId = useId();
-
-  function commit() {
-    if (draft === null) return;
-    const result = draft === value ? null : onCommit(draft);
-    setError(result);
-    if (result === null) setDraft(null);
-  }
-
-  function onKeyDown(event: KeyboardEvent<HTMLInputElement>) {
-    if (event.key === "Enter") {
-      event.preventDefault();
-      commit();
-    } else if (event.key === "Escape") {
-      setDraft(null);
-      setError(null);
-    }
-  }
-
-  const description = [describedBy, error === null ? undefined : errorId]
-    .filter((part) => part !== undefined)
-    .join(" ");
-  return (
-    <>
-      <input
-        id={id}
-        className={className}
-        type="text"
-        inputMode={numeric ? "decimal" : undefined}
-        aria-label={label}
-        aria-invalid={error === null ? undefined : true}
-        aria-describedby={description === "" ? undefined : description}
-        value={draft ?? value}
-        disabled={disabled}
-        maxLength={maxLength}
-        onChange={(event) => setDraft(event.target.value)}
-        onKeyDown={onKeyDown}
-        onBlur={commit}
-      />
-      {error === null ? null : (
-        <span className="field-error meta" id={errorId}>
-          <AlertIcon small />
-          {error}
-        </span>
-      )}
-    </>
-  );
-}
-
 function cellText(value: CellValue | undefined): string {
   return value === null || value === undefined ? "" : String(value);
 }
@@ -158,30 +81,27 @@ function cellValue(column: DatasetColumn, draft: string): { value: unknown } | {
   return Number.isFinite(number) ? { value: number } : { error: "Enter a number." };
 }
 
-const MISSING_TEXT: Record<MissingMapping, string> = {
-  x: "an x field",
-  numericX: "a numeric x field",
-  y: "one or more numeric y fields",
-  category: "a y field",
-  value: "a numeric value field",
-  series: "a series field that exists in the data",
-};
-
 /** "a, b, and c" */
 function listText(items: readonly string[]): string {
   if (items.length <= 2) return items.join(" and ");
   return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
 }
 
-/** The chart, or an empty state naming the mappings it still needs. */
-function ChartDrawing({ chart }: { chart: ChartState }) {
-  const theme = useMemo(() => readChartTheme(), []);
-  const { type, config, columns, rows } = chart;
-  const result = useMemo(() => {
-    const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    return renderChart(type, config, { columns, rows }, theme, { animation });
-  }, [type, config, columns, rows, theme]);
+type DrawResult = RenderResult<ChartOption>;
 
+/** The chart's drawing, or the mappings it still needs; shared by the canvas and Configure. */
+function useDrawResult(chart: ChartState | null): DrawResult | null {
+  const theme = useMemo(() => readChartTheme(), []);
+  return useMemo(() => {
+    if (chart === null) return null;
+    const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    const { type, config, columns, rows } = chart;
+    return renderChart(type, config, { columns, rows }, theme, { animation });
+  }, [chart, theme]);
+}
+
+/** The chart, or an empty state naming the mappings it still needs. */
+function ChartDrawing({ result }: { result: DrawResult }) {
   if (result.kind === "empty") {
     return (
       <EmptyState title="Nothing to draw yet" headingLevel={3}>
@@ -192,13 +112,50 @@ function ChartDrawing({ chart }: { chart: ChartState }) {
   return <ChartFigure option={result.option} label={result.label} />;
 }
 
-/** The title field, the chart, and the editable data table. */
+/** The compact chart toolbar: the chart type, changed with one `setField` operation. */
+function ChartToolbar({
+  type,
+  editable,
+  onEdit,
+}: {
+  type: ChartType;
+  editable: boolean;
+  onEdit: (edit: ChartEdit) => string | null;
+}) {
+  const id = useId();
+  return (
+    <div className="chart-toolbar">
+      <label className="field-label" htmlFor={id}>
+        Chart type
+      </label>
+      <select
+        id={id}
+        className="field-input chart-toolbar-select"
+        value={type}
+        disabled={!editable}
+        onChange={(event) =>
+          onEdit({ kind: "setField", target: "type", value: event.target.value })
+        }
+      >
+        {CHART_TYPES.map((value) => (
+          <option key={value} value={value}>
+            {CHART_TYPE_LABELS[value]}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
+/** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
+  result,
   editable,
   onEdit,
 }: {
   chart: ChartState;
+  result: DrawResult;
   editable: boolean;
   onEdit: (edit: ChartEdit) => string | null;
 }) {
@@ -230,7 +187,8 @@ function ChartCanvas({
           Up to 80 characters. Press Enter to save.
         </span>
       </div>
-      <ChartDrawing chart={chart} />
+      <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
+      <ChartDrawing result={result} />
       <div className="data-table-wrap">
         <table className="data-table">
           <caption className="data-table-caption panel-title">{chart.datasetName}</caption>
@@ -336,6 +294,29 @@ export function ChartEditorPage({
     else status = <ViewOnlyBadge />;
   }
 
+  const chart = view.status === "ready" ? view.chart : null;
+  const result = useDrawResult(chart);
+  const onEdit = (edit: ChartEdit) => {
+    if (store === null) return null;
+    const outcome = store.edit(edit);
+    return outcome.ok ? null : outcome.error;
+  };
+  const inspector: InspectorContent = {
+    configure:
+      chart === null || result === null ? (
+        <LoadingSkeleton shape="table" label="Loading the chart settings" />
+      ) : (
+        <ConfigurePanel
+          chart={chart}
+          missing={result.kind === "empty" ? result.missing : []}
+          editable={editable}
+          viewOnly={!canEdit}
+          onEdit={(target, value) => onEdit({ kind: "setField", target, value })}
+        />
+      ),
+    ...laterSections,
+  };
+
   const message =
     view.message === null || store === null ? null : (
       <div className="form-error chart-message" role="alert">
@@ -366,7 +347,7 @@ export function ChartEditorPage({
         Check your connection and try again.
       </FailedState>
     );
-  } else if (view.chart === null || store === null) {
+  } else if (view.chart === null || store === null || result === null) {
     content = <LoadingSkeleton shape="chart" label="Loading the chart" />;
   } else {
     content = (
@@ -381,14 +362,7 @@ export function ChartEditorPage({
             </p>
           </div>
         ) : null}
-        <ChartCanvas
-          chart={view.chart}
-          editable={editable}
-          onEdit={(edit) => {
-            const result = store.edit(edit);
-            return result.ok ? null : result.error;
-          }}
-        />
+        <ChartCanvas chart={view.chart} result={result} editable={editable} onEdit={onEdit} />
       </>
     );
   }

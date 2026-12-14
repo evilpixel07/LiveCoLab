@@ -1,4 +1,3 @@
-import { randomUUID } from "node:crypto";
 import type { Page, TestInfo } from "@playwright/test";
 import { expectNoAxeViolations } from "./a11y";
 import { SIGNED_IN_STATE, sharedWorkspacePath } from "./auth-state";
@@ -36,52 +35,6 @@ async function createChart(page: Page, type = "bar") {
 }
 
 /**
- * Sends one `setField` over a second Socket.IO connection from the page (the Engine.IO v4
- * text protocol), standing in for the Configure inspector that T023 adds. Resolves with the
- * operation's ack.
- */
-async function setField(page: Page, chartId: string, target: string, value: unknown) {
-  const op = {
-    opId: randomUUID(),
-    chartId,
-    scope: "chart",
-    baseRevision: 0,
-    kind: "setField",
-    target,
-    value,
-  };
-  return page.evaluate(
-    (op) =>
-      new Promise<unknown>((resolve, reject) => {
-        const origin = location.origin.replace(/^http/, "ws");
-        const socket = new WebSocket(`${origin}/socket.io/?EIO=4&transport=websocket`);
-        const fail = (reason: string) => {
-          socket.close();
-          reject(new Error(reason));
-        };
-        const timer = setTimeout(() => fail("no ack within 10 s"), 10_000);
-        socket.onmessage = (event) => {
-          const packet = String(event.data);
-          if (packet === "2") socket.send("3");
-          else if (packet.startsWith("0")) socket.send("40");
-          else if (packet.startsWith("40")) {
-            socket.send(`420${JSON.stringify(["chart:join", { chartId: op.chartId }])}`);
-          } else if (packet.startsWith("430")) {
-            const [ack] = JSON.parse(packet.slice(3)) as [{ ok: boolean }];
-            if (!ack.ok) fail(`join refused: ${packet}`);
-            else socket.send(`421${JSON.stringify(["op:submit", op])}`);
-          } else if (packet.startsWith("431")) {
-            clearTimeout(timer);
-            socket.close();
-            resolve((JSON.parse(packet.slice(3)) as unknown[])[0]);
-          } else if (packet.startsWith("44")) fail(`connect refused: ${packet}`);
-        };
-      }),
-    op,
-  );
-}
-
-/**
  * How many canvas pixels are close to `color`, over every canvas layer of the chart (ECharts
  * draws progressive series such as heatmaps on layers of their own).
  */
@@ -103,6 +56,11 @@ async function pixelsNear(page: Page, color: readonly [number, number, number]) 
     }
     return count;
   }, color);
+}
+
+/** The right inspector, whose Configure tab holds the chart settings. */
+function inspector(page: Page) {
+  return page.getByRole("complementary", { name: "Inspector" });
 }
 
 /** Saves a screenshot of the editor in the test's output folder and attaches it to the report. */
@@ -131,16 +89,17 @@ test("draws a bar chart, then a line chart after a type switch, with no CSP erro
   await attachScreenshot(page, testInfo, "bar chart at 1440 px");
   await expectNoAxeViolations(page);
 
-  // Line: the same data as one indigo line with markers, which colors far fewer pixels.
-  expect(await setField(page, chartId, "type", "line")).toMatchObject({ ok: true });
+  // Line, from the toolbar: the same data as one indigo line with markers, which colors far
+  // fewer pixels.
+  await page.getByLabel("Chart type").selectOption("line");
   await expect(page.getByRole("img", { name: "Line chart of Visits by Month" })).toBeVisible();
   await expect.poll(() => pixelsNear(page, INDIGO)).toBeGreaterThan(100);
   expect(await pixelsNear(page, INDIGO)).toBeLessThan(barPixels / 2);
   await attachScreenshot(page, testInfo, "line chart at 1440 px");
   await expectNoAxeViolations(page);
 
-  // A chart with no x field shows the empty state instead of a drawing.
-  expect(await setField(page, chartId, "encoding.x", null)).toMatchObject({ ok: true });
+  // Clearing the x field in the Configure inspector shows the empty state instead of a drawing.
+  await inspector(page).getByLabel("X field").selectOption("");
   await expect(page.getByRole("heading", { name: "Nothing to draw yet" })).toBeVisible();
   await expect(page.getByText("This chart needs an x field before it can be drawn.")).toBeVisible();
   await expect(page.locator(".chart-canvas")).toHaveCount(0);
@@ -198,8 +157,10 @@ test("draws a scatter plot and a heatmap with sequential and diverging scales", 
   await expectNoAxeViolations(page);
 
   // A diverging scale centered on 80 runs from orange (48) through white to indigo (112).
-  expect(await setField(page, heatmapId, "heatmap.scale", "diverging")).toMatchObject({ ok: true });
-  expect(await setField(page, heatmapId, "heatmap.midpoint", 80)).toMatchObject({ ok: true });
+  await inspector(page).getByLabel("Color scale").selectOption("diverging");
+  const midpoint = inspector(page).getByLabel("Midpoint");
+  await midpoint.fill("80");
+  await midpoint.press("Enter");
   const diverging = "Heatmap of Visits by Month and Channel, diverging scale from 48 to 112";
   await expect(page.getByRole("img", { name: diverging })).toBeVisible();
   await expect.poll(() => pixelsNear(page, ORANGE)).toBeGreaterThan(2000);

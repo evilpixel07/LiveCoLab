@@ -5,7 +5,12 @@ export const APP_NAME = "LiveCoLab";
 
 export { displayNameSchema, emailSchema, passwordSchema } from "./auth.js";
 export {
+  AGGREGATES,
   CHART_CONFIG_SCHEMAS,
+  COLOR_SCHEMES,
+  HEATMAP_SCALES,
+  MAX_Y_COLUMNS,
+  axisLabelSchema,
   isValidChartConfig,
   switchChartType,
   type SetFieldPath,
