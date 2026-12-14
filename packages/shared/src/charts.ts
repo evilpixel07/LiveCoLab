@@ -27,10 +27,15 @@ export const chartTitleSchema = z
 export const chartCreateBodySchema = z.strictObject({
   type: z.enum(CHART_TYPES, { error: "Choose a bar, line, scatter, or heatmap chart." }),
   title: chartTitleSchema.optional(),
+  /** An existing dataset of the same workspace to bind; without it, new Sample data. */
+  datasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
 });
 
 /** Longest text cell (ARCHITECTURE.md section 11.1). */
 export const CELL_TEXT_MAX_LENGTH = 1000;
+
+/** Most rows in one dataset, as for imports (PROPOSAL, PRD AC-DATA-04-1); `insertRow` stops here. */
+export const MAX_DATASET_ROWS = 50_000;
 
 /** The name of the dataset a new chart is created with. */
 export const SAMPLE_DATASET_NAME = "Sample data";

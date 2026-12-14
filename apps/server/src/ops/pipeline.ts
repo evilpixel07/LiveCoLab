@@ -1,5 +1,6 @@
 import { performance } from "node:perf_hooks";
 import {
+  MAX_DATASET_ROWS,
   OP_MAX_PAYLOAD_BYTES,
   isValidChartConfig,
   opSubmitPayloadSchema,
@@ -21,6 +22,7 @@ import { authorize } from "../permissions/guard.js";
 import { chartRoom, replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
+import { positionBetween } from "./positions.js";
 
 /** How long an operation may wait for a pooled connection, and how long its transaction may run. */
 export interface OpTransactionLimits {
@@ -45,7 +47,7 @@ export interface OpPipelineDeps {
 }
 
 type ChartOp = Extract<OpSubmitPayload, { scope: "chart" }>;
-type CellOp = Extract<OpSubmitPayload, { kind: "setCell" }>;
+type DatasetOp = Extract<OpSubmitPayload, { scope: "dataset" }>;
 
 /** Rolls the transaction back and rejects the operation with `code`. */
 class OpRejected extends Error {
@@ -213,6 +215,7 @@ function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
 }
 
 const storedColumnsSchema = z.array(z.looseObject({ id: z.string(), type: z.string() }));
+type StoredColumn = z.infer<typeof storedColumnsSchema>[number];
 
 function fitsColumn(type: string, value: CellValue): boolean {
   if (value === null) return true;
@@ -221,33 +224,122 @@ function fitsColumn(type: string, value: CellValue): boolean {
   return false;
 }
 
-/**
- * Sets a cell under the dataset's revision lock; returns the new revision and the rooms of every
- * chart bound to the dataset. The lock statement also re-checks that the chart still uses the
- * dataset.
- */
-async function applyCellOp(
+/** Sets one cell; `target_missing` when the row is gone. */
+async function setCell(
   tx: Prisma.TransactionClient,
-  op: CellOp,
-  workspaceId: string,
-  afterLock: () => Promise<void>,
-): Promise<{ revision: number; rooms: string[] }> {
+  op: Extract<DatasetOp, { kind: "setCell" }>,
+  columns: StoredColumn[],
+): Promise<void> {
   const { datasetId, rowId, columnId } = op.target;
-  const [locked] = await tx.$queryRaw<{ revision: number; columns: Prisma.JsonValue }[]>`
-    UPDATE datasets AS d SET revision = d.revision + 1, updated_at = now()
-    FROM charts AS c
-    WHERE d.id = ${datasetId}::uuid AND d.workspace_id = ${workspaceId}::uuid
-      AND c.id = ${op.chartId}::uuid AND c.dataset_id = d.id AND c.workspace_id = d.workspace_id
-    RETURNING d.revision, d.columns`;
-  if (locked === undefined) throw new OpRejected("forbidden");
-  await afterLock();
-  const column = storedColumnsSchema.parse(locked.columns).find((c) => c.id === columnId);
+  const column = columns.find((c) => c.id === columnId);
   if (column === undefined || !fitsColumn(column.type, op.value)) throw new OpRejected("invalid");
   const updated = await tx.$executeRaw`
     UPDATE dataset_rows
     SET data = jsonb_set(data, ARRAY[${columnId}::text], ${JSON.stringify(op.value)}::jsonb)
     WHERE dataset_id = ${datasetId}::uuid AND row_id = ${rowId}::uuid`;
   if (updated === 0) throw new OpRejected("target_missing");
+}
+
+/**
+ * Inserts a row with the client's `rowId` right after `afterRowId` (null: first), with every
+ * column present (values left out are empty). The row ID must be unused (`invalid`), and the
+ * dataset below `MAX_DATASET_ROWS` (`invalid`). When `afterRowId` no longer exists the insert is
+ * rejected with `target_missing` rather than placed after a surviving neighbor (ARCHITECTURE.md
+ * section 4.4 default, PRD D31): the user sees why and can insert again where they want it.
+ */
+async function insertRow(
+  tx: Prisma.TransactionClient,
+  op: Extract<DatasetOp, { kind: "insertRow" }>,
+  columns: StoredColumn[],
+): Promise<void> {
+  const { datasetId, rowId, afterRowId } = op.target;
+  const data: Record<string, CellValue> = {};
+  for (const column of columns) data[column.id] = null;
+  for (const [columnId, value] of Object.entries(op.value)) {
+    const column = columns.find((c) => c.id === columnId);
+    if (column === undefined || !fitsColumn(column.type, value)) throw new OpRejected("invalid");
+    data[columnId] = value;
+  }
+  const where = { datasetId };
+  if ((await tx.datasetRow.count({ where })) >= MAX_DATASET_ROWS) throw new OpRejected("invalid");
+  const order = [{ position: "asc" as const }, { rowId: "asc" as const }];
+  let before = "";
+  let after: string | null;
+  if (afterRowId === null) {
+    const first = await tx.datasetRow.findFirst({
+      where,
+      orderBy: order,
+      select: { position: true },
+    });
+    after = first?.position ?? null;
+  } else {
+    const anchor = await tx.datasetRow.findUnique({
+      where: { datasetId_rowId: { datasetId, rowId: afterRowId } },
+      select: { position: true, rowId: true },
+    });
+    if (anchor === null) throw new OpRejected("target_missing");
+    before = anchor.position;
+    // The next row in (position, row_id) order.
+    const next = await tx.datasetRow.findFirst({
+      where: {
+        datasetId,
+        OR: [
+          { position: { gt: anchor.position } },
+          { position: anchor.position, rowId: { gt: anchor.rowId } },
+        ],
+      },
+      orderBy: order,
+      select: { position: true },
+    });
+    after = next?.position ?? null;
+  }
+  // Rows sharing a position (never created here) have no key between them; place after both.
+  if (after !== null && after <= before) after = null;
+  const inserted = await tx.datasetRow.createMany({
+    data: [{ datasetId, rowId, position: positionBetween(before, after), data }],
+    skipDuplicates: true,
+  });
+  if (inserted.count === 0) throw new OpRejected("invalid");
+}
+
+/** Deletes one row; `target_missing` when it is already gone. */
+async function deleteRow(
+  tx: Prisma.TransactionClient,
+  op: Extract<DatasetOp, { kind: "deleteRow" }>,
+): Promise<void> {
+  const { datasetId, rowId } = op.target;
+  const deleted = await tx.datasetRow.deleteMany({ where: { datasetId, rowId } });
+  if (deleted.count === 0) throw new OpRejected("target_missing");
+}
+
+/**
+ * Applies a cell or row operation under the dataset's revision lock; returns the new revision
+ * and the rooms of every chart bound to the dataset, so viewers of each of those charts get it.
+ * The lock statement also re-checks that the chart still uses the dataset. Read-only datasets
+ * (public API sources) refuse every operation with `invalid`.
+ */
+async function applyDatasetOp(
+  tx: Prisma.TransactionClient,
+  op: DatasetOp,
+  workspaceId: string,
+  afterLock: () => Promise<void>,
+): Promise<{ revision: number; rooms: string[] }> {
+  const { datasetId } = op.target;
+  const [locked] = await tx.$queryRaw<
+    { revision: number; columns: Prisma.JsonValue; read_only: boolean }[]
+  >`
+    UPDATE datasets AS d SET revision = d.revision + 1, updated_at = now()
+    FROM charts AS c
+    WHERE d.id = ${datasetId}::uuid AND d.workspace_id = ${workspaceId}::uuid
+      AND c.id = ${op.chartId}::uuid AND c.dataset_id = d.id AND c.workspace_id = d.workspace_id
+    RETURNING d.revision, d.columns, d.read_only`;
+  if (locked === undefined) throw new OpRejected("forbidden");
+  await afterLock();
+  if (locked.read_only) throw new OpRejected("invalid");
+  const columns = storedColumnsSchema.parse(locked.columns);
+  if (op.kind === "setCell") await setCell(tx, op, columns);
+  else if (op.kind === "insertRow") await insertRow(tx, op, columns);
+  else await deleteRow(tx, op);
   const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
   return { revision: locked.revision, rooms: charts.map((chart) => chartRoom(chart.id)) };
 }
@@ -318,7 +410,7 @@ async function commitOperation(
               revision: await applyChartOp(tx, op, workspaceId, afterLock),
               rooms: [chartRoom(op.chartId)],
             }
-          : await applyCellOp(tx, op, workspaceId, afterLock);
+          : await applyDatasetOp(tx, op, workspaceId, afterLock);
       await tx.operation.update({ where: { opId: op.opId }, data: { revision } });
       // Reserved by the lock statement, which every path to here ran.
       const slot = held.slot as DeliverySlot;

@@ -203,6 +203,43 @@ describe("POST /api/workspaces/:id/charts", () => {
     }
   });
 
+  it("binds a new chart to an existing dataset of the workspace with no mappings", async () => {
+    const first = (await post(editor, chartsUrl, { type: "bar" })).json<{ chart: ChartSummary }>()
+      .chart;
+    const datasets = await db.dataset.count({ where: { workspaceId } });
+    const response = await post(editor, chartsUrl, {
+      type: "scatter",
+      datasetId: first.dataset.id,
+    });
+    expect(response.statusCode).toBe(201);
+    const { chart } = response.json<{ chart: ChartSummary }>();
+    expect(chart).toMatchObject({ type: "scatter", title: "Sample data", dataset: first.dataset });
+    expect(await db.dataset.count({ where: { workspaceId } })).toBe(datasets);
+    const stored = await db.chart.findUniqueOrThrow({ where: { id: chart.id } });
+    expect(stored).toMatchObject({ datasetId: first.dataset.id, workspaceId, config: {} });
+  });
+
+  it("refuses a dataset of another workspace or one that does not exist, the same way", async () => {
+    const elsewhere = (await get(outsider, "/api/workspaces")).json<{
+      workspaces: { id: string }[];
+    }>().workspaces[0]?.id;
+    const theirs = await post(outsider, `/api/workspaces/${elsewhere}/charts`, { type: "bar" });
+    const theirDataset = theirs.json<{ chart: ChartSummary }>().chart.dataset.id;
+    const before = await db.chart.count({ where: { workspaceId } });
+    for (const datasetId of [theirDataset, randomUUID()]) {
+      const response = await post(editor, chartsUrl, { type: "bar", datasetId });
+      expect(response.statusCode).toBe(400);
+      expect(response.json()).toEqual({
+        error: "invalid_input",
+        fields: { datasetId: "Choose a dataset in this workspace." },
+      });
+    }
+    expect(await db.chart.count({ where: { workspaceId } })).toBe(before);
+    // A viewer is still refused before the dataset is looked at.
+    const viewerResponse = await post(viewer, chartsUrl, { type: "bar", datasetId: theirDataset });
+    expect(viewerResponse.statusCode).toBe(403);
+  });
+
   it("lets an admin create one with a title, trimmed", async () => {
     const response = await post(admin, chartsUrl, { type: "bar", title: "  Q1 visits  " });
     expect(response.statusCode).toBe(201);

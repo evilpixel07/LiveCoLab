@@ -17,6 +17,7 @@ export {
 } from "./chartConfig.js";
 export {
   CELL_TEXT_MAX_LENGTH,
+  MAX_DATASET_ROWS,
   CHART_TYPES,
   DEFAULT_CHART_TITLES,
   SAMPLE_CHANNEL_DATA,

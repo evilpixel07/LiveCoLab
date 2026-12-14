@@ -59,7 +59,8 @@ export const chartSnapshotPayloadSchema = z.object({
     workspaceId: z.string(),
     title: z.string(),
     type: chartTypeSchema,
-    dataset: z.object({ id: z.string(), name: z.string() }),
+    // Read-only datasets (public API sources) refuse cell and row operations.
+    dataset: z.object({ id: z.string(), name: z.string(), readOnly: z.boolean() }),
   }),
   config: z.record(z.string(), z.unknown()),
   revision: z.int().nonnegative(),
@@ -84,7 +85,7 @@ export const replayedOpSchema = z.object({
   scope: z.enum(["chart", "dataset"]),
   scopeId: z.string(),
   revision: z.int().positive(),
-  kind: z.enum(["setField", "setCell"]),
+  kind: z.enum(["setField", "setCell", "insertRow", "deleteRow"]),
   target: z.unknown(),
   value: z.unknown(),
   authorId: z.string().nullable(),

@@ -34,7 +34,7 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       workspaceId,
       title: overrides.title ?? "Monthly visits",
       type: "bar",
-      dataset: { id: datasetId, name: "Sample data" },
+      dataset: { id: datasetId, name: "Sample data", readOnly: false },
       updatedAt: new Date().toISOString(),
     },
     config: { encoding: { x: month, y: [visits] } },
@@ -433,5 +433,115 @@ describe("ChartStore", () => {
     store.stop();
     expect(channel.leaves).toBe(1);
     expect(channel.handlers).toBeNull();
+  });
+
+  describe("row edits", () => {
+    function rowApplied(
+      kind: "insertRow" | "deleteRow",
+      revision: number,
+      target: Record<string, unknown>,
+      value: unknown = null,
+    ): OpAppliedPayload {
+      return {
+        opId: randomUUID(),
+        scope: "dataset",
+        scopeId: datasetId,
+        kind,
+        target: { datasetId, ...target },
+        value,
+        revision,
+        authorId: otherUser,
+      } as OpAppliedPayload;
+    }
+
+    it("inserts a row optimistically after its anchor, or first, as an insertRow operation", () => {
+      const store = readyStore();
+      const april = randomUUID();
+      const first = randomUUID();
+      const values = { [month]: "April", [visits]: 155 };
+      expect(store.edit({ kind: "insertRow", rowId: april, afterRowId: march, values })).toEqual({
+        ok: true,
+      });
+      expect(store.edit({ kind: "insertRow", rowId: first, afterRowId: null, values: {} })).toEqual(
+        { ok: true },
+      );
+      expect(store.getView().chart?.rows.map((row) => row.id)).toEqual([first, march, april]);
+      // Columns the insert leaves out show empty.
+      expect(store.getView().chart?.rows[0]?.data).toEqual({ [month]: null, [visits]: null });
+      expect(channel.submits[0]?.op).toMatchObject({
+        scope: "dataset",
+        kind: "insertRow",
+        baseRevision: 1,
+        target: { datasetId, rowId: april, afterRowId: march },
+        value: values,
+      });
+
+      const insert = channel.submits[0];
+      insert?.ack({ ok: true, opId: insert.op.opId, revision: 2 });
+      expect(store.getConfirmed()?.rows.map((row) => row.id)).toEqual([march, april]);
+    });
+
+    it("deletes a row optimistically and applies others' inserts and deletes in order", () => {
+      const store = readyStore();
+      const april = randomUUID();
+      channel.applied(rowApplied("insertRow", 2, { rowId: april, afterRowId: march }, {}));
+      expect(store.getConfirmed()?.rows.map((row) => row.id)).toEqual([march, april]);
+
+      expect(store.edit({ kind: "deleteRow", rowId: march })).toEqual({ ok: true });
+      expect(store.getView().chart?.rows.map((row) => row.id)).toEqual([april]);
+      expect(channel.lastSubmit().op).toMatchObject({
+        kind: "deleteRow",
+        target: { datasetId, rowId: march },
+        value: null,
+      });
+
+      channel.applied(rowApplied("deleteRow", 3, { rowId: april }));
+      expect(store.getView().chart?.rows).toEqual([]);
+    });
+
+    it("drops a rejected insert and says the row it followed was deleted", () => {
+      const store = readyStore();
+      const april = randomUUID();
+      store.edit({ kind: "insertRow", rowId: april, afterRowId: march, values: {} });
+      const { op, ack } = channel.lastSubmit();
+      ack({ ok: false, opId: op.opId, code: "target_missing" });
+      expect(store.getView().chart?.rows.map((row) => row.id)).toEqual([march]);
+      expect(store.getView().message).toBe(
+        "Couldn’t save the new row: the row it followed was deleted.",
+      );
+    });
+
+    it("names the deleted row when a delete is refused", () => {
+      const store = readyStore();
+      store.edit({ kind: "deleteRow", rowId: march });
+      const { op, ack } = channel.lastSubmit();
+      ack({ ok: false, opId: op.opId, code: "target_missing" });
+      expect(store.getView().message).toBe(
+        "Couldn’t save the deletion of March: the row no longer exists.",
+      );
+    });
+
+    it("refuses cell and row edits on a read-only dataset but not chart settings", () => {
+      const store = openStore();
+      const readOnly = snapshot();
+      readOnly.chart.dataset.readOnly = true;
+      channel.answerJoin(readOnly);
+      expect(store.getView().chart?.datasetReadOnly).toBe(true);
+      const refused = {
+        ok: false,
+        error: "This dataset comes from a public source and can’t be edited.",
+      };
+      expect(store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 1 })).toEqual(
+        refused,
+      );
+      expect(
+        store.edit({ kind: "insertRow", rowId: randomUUID(), afterRowId: null, values: {} }),
+      ).toEqual(refused);
+      expect(store.edit({ kind: "deleteRow", rowId: march })).toEqual(refused);
+      expect(channel.submits).toHaveLength(0);
+      expect(store.edit({ kind: "setField", target: "title", value: "Still editable" })).toEqual({
+        ok: true,
+      });
+    });
   });
 });

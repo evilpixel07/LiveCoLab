@@ -21,7 +21,9 @@ export async function readChartSnapshot(db: Db, resource: ChartResource, members
           config: true,
           revision: true,
           updatedAt: true,
-          dataset: { select: { id: true, name: true, revision: true, columns: true } },
+          dataset: {
+            select: { id: true, name: true, revision: true, columns: true, readOnly: true },
+          },
         },
       });
       if (chart === null) return null;
@@ -42,7 +44,7 @@ export async function readChartSnapshot(db: Db, resource: ChartResource, members
       workspaceId: chart.workspaceId,
       title: chart.title,
       type: chart.type,
-      dataset: { id: chart.dataset.id, name: chart.dataset.name },
+      dataset: { id: chart.dataset.id, name: chart.dataset.name, readOnly: chart.dataset.readOnly },
       updatedAt: chart.updatedAt,
     },
     config: chart.config,

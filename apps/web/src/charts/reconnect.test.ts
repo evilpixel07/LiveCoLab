@@ -39,7 +39,7 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       workspaceId,
       title: overrides.title ?? "Monthly visits",
       type: "bar",
-      dataset: { id: datasetId, name: "Sample data" },
+      dataset: { id: datasetId, name: "Sample data", readOnly: false },
     },
     config: {},
     revision: overrides.revision ?? 0,

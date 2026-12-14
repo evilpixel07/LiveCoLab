@@ -62,6 +62,7 @@ function chart(type: ChartType, config: Record<string, unknown> = {}): ChartStat
     config,
     datasetId: "d",
     datasetName: "Sample data",
+    datasetReadOnly: false,
     columns: [
       { id: MONTH, name: "Month", type: "string" },
       { id: VISITS, name: "Visits", type: "number" },

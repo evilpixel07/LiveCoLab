@@ -22,6 +22,10 @@ export interface ChartRoutesOptions {
 
 const NOT_FOUND = { error: "not_found" } as const;
 const FORBIDDEN = { error: "forbidden" } as const;
+const NO_DATASET = {
+  error: "invalid_input",
+  fields: { datasetId: "Choose a dataset in this workspace." },
+} as const;
 
 /** What the overview list shows for a chart. */
 const summarySelect = {
@@ -144,8 +148,9 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
       };
     });
 
-    // Creates a chart bound to a new dataset holding Sample data that suits its type, in one
-    // transaction.
+    // Creates a chart in one transaction, bound to a new dataset holding Sample data that suits
+    // its type, or with `datasetId` to an existing dataset of the same workspace (PRD D31). A
+    // chart on an existing dataset starts with no mappings, so the inspector asks for them.
     app.post(
       "/workspaces/:id/charts",
       { preHandler: createChart.preHandler },
@@ -158,7 +163,8 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
             .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
         }
         const { workspaceId } = resource;
-        const sample = sampleDataset(parsed.data.type);
+        const { datasetId, type, title } = parsed.data;
+        const sample = sampleDataset(type);
         const chart = await db.$transaction(async (tx) => {
           // Checked again inside the transaction, so a role change that commits after the
           // guard's check cannot let a former editor create a chart.
@@ -171,7 +177,20 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
             userId: session.user.id,
             membership: stored === null ? null : { workspaceId, role: stored.role },
           };
-          if (!can(principal, "chart.create", resource)) return null;
+          if (!can(principal, "chart.create", resource)) return FORBIDDEN;
+          if (datasetId !== undefined) {
+            // The workspace comes from the stored dataset, never from the request alone; a
+            // dataset of another workspace looks the same as one that does not exist.
+            const existing = await tx.dataset.findFirst({
+              where: { id: datasetId, workspaceId },
+              select: { id: true, name: true },
+            });
+            if (existing === null) return NO_DATASET;
+            return tx.chart.create({
+              data: { workspaceId, datasetId, title: title ?? existing.name, type, config: {} },
+              select: summarySelect,
+            });
+          }
           const dataset = await tx.dataset.create({
             data: {
               workspaceId,
@@ -185,14 +204,15 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
             data: {
               workspaceId,
               datasetId: dataset.id,
-              title: parsed.data.title ?? DEFAULT_CHART_TITLES[parsed.data.type],
-              type: parsed.data.type,
+              title: title ?? DEFAULT_CHART_TITLES[type],
+              type,
               config: sample.config,
             },
             select: summarySelect,
           });
         });
-        if (chart === null) return reply.code(403).send(FORBIDDEN);
+        if (chart === FORBIDDEN) return reply.code(403).send(FORBIDDEN);
+        if (chart === NO_DATASET) return reply.code(400).send(NO_DATASET);
         return reply.code(201).send({ chart });
       },
     );

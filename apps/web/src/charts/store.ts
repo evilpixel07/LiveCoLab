@@ -47,6 +47,8 @@ export interface ChartState {
   config: Readonly<Record<string, unknown>>;
   datasetId: string;
   datasetName: string;
+  /** Public API sources: cells and rows cannot be edited. */
+  datasetReadOnly: boolean;
   columns: readonly DatasetColumn[];
   rows: readonly ChartRow[];
 }
@@ -72,7 +74,9 @@ export interface ChartView {
 /** An edit as the editor asks for it; the store adds the IDs and the base revision. */
 export type ChartEdit =
   | { kind: "setField"; target: SetFieldPath; value: unknown }
-  | { kind: "setCell"; rowId: string; columnId: string; value: unknown };
+  | { kind: "setCell"; rowId: string; columnId: string; value: unknown }
+  | { kind: "insertRow"; rowId: string; afterRowId: string | null; values: Record<string, unknown> }
+  | { kind: "deleteRow"; rowId: string };
 
 export type EditResult = { ok: true } | { ok: false; error: string };
 
@@ -128,7 +132,13 @@ type Change =
       kind: "setCell";
       target: { datasetId: string; rowId: string; columnId: string };
       value: CellValue;
-    };
+    }
+  | {
+      kind: "insertRow";
+      target: { datasetId: string; rowId: string; afterRowId: string | null };
+      value: Readonly<Record<string, CellValue>>;
+    }
+  | { kind: "deleteRow"; target: { datasetId: string; rowId: string }; value: null };
 
 const FIELD_LABELS: Record<SetFieldPath, string> = {
   title: "the title",
@@ -160,6 +170,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
 };
 
 const VIEW_ONLY = "You can only view this chart.";
+const READ_ONLY_DATASET = "This dataset comes from a public source and can’t be edited.";
 const PAUSED = "Editing is paused until your waiting edits are saved.";
 const NOW_VIEW_ONLY = "you can now only view this chart";
 const NO_ACCESS = "you no longer have access to this chart";
@@ -185,7 +196,28 @@ function withPath(
   return { ...config, [key]: rest.length === 0 ? value : withPath(childObject, rest, value) };
 }
 
+/**
+ * A row inserted right after `afterRowId` (null: first), as the server places it. A pending
+ * insert whose anchor row was deleted meanwhile shows last until the server rejects it.
+ */
+function insertRow(state: ChartState, change: Extract<Change, { kind: "insertRow" }>): ChartState {
+  const { rowId, afterRowId } = change.target;
+  if (state.rows.some((row) => row.id === rowId)) return state;
+  const data: Record<string, CellValue> = {};
+  for (const column of state.columns) data[column.id] = change.value[column.id] ?? null;
+  const row = { id: rowId, data };
+  const anchor = afterRowId === null ? -1 : state.rows.findIndex((r) => r.id === afterRowId);
+  const at = afterRowId !== null && anchor === -1 ? state.rows.length : anchor + 1;
+  return { ...state, rows: [...state.rows.slice(0, at), row, ...state.rows.slice(at)] };
+}
+
 function applyChange(state: ChartState, change: Change): ChartState {
+  if (change.kind === "insertRow" || change.kind === "deleteRow") {
+    if (change.target.datasetId !== state.datasetId) return state;
+    if (change.kind === "insertRow") return insertRow(state, change);
+    const { rowId } = change.target;
+    return { ...state, rows: state.rows.filter((row) => row.id !== rowId) };
+  }
   if (change.kind === "setCell") {
     const { datasetId, rowId, columnId } = change.target;
     if (datasetId !== state.datasetId) return state;
@@ -386,18 +418,40 @@ export class ChartStore {
       return { ok: false, error: VIEW_ONLY };
     }
     if (this.pending.length >= PENDING_LIMIT) return { ok: false, error: PAUSED };
+    if (edit.kind !== "setField" && confirmed.datasetReadOnly) {
+      return { ok: false, error: READ_ONLY_DATASET };
+    }
     const base = { opId: this.newOpId(), chartId: this.chartId };
-    const draft =
-      edit.kind === "setField"
-        ? { ...base, baseRevision: this.revision, scope: "chart", ...edit }
-        : {
-            ...base,
-            baseRevision: this.datasetRevision,
-            scope: "dataset",
-            kind: "setCell",
-            target: { datasetId: confirmed.datasetId, rowId: edit.rowId, columnId: edit.columnId },
-            value: edit.value,
-          };
+    const dataset = {
+      ...base,
+      baseRevision: this.datasetRevision,
+      scope: "dataset",
+      kind: edit.kind,
+    };
+    const { datasetId } = confirmed;
+    let draft;
+    switch (edit.kind) {
+      case "setField":
+        draft = { ...base, baseRevision: this.revision, scope: "chart", ...edit };
+        break;
+      case "setCell":
+        draft = {
+          ...dataset,
+          target: { datasetId, rowId: edit.rowId, columnId: edit.columnId },
+          value: edit.value,
+        };
+        break;
+      case "insertRow":
+        draft = {
+          ...dataset,
+          target: { datasetId, rowId: edit.rowId, afterRowId: edit.afterRowId },
+          value: edit.values,
+        };
+        break;
+      case "deleteRow":
+        draft = { ...dataset, target: { datasetId, rowId: edit.rowId }, value: null };
+        break;
+    }
     const parsed = opSubmitPayloadSchema.safeParse(draft);
     if (!parsed.success) return { ok: false, error: "That value isn’t allowed here." };
     const op = parsed.data;
@@ -545,6 +599,7 @@ export class ChartStore {
       config: snapshot.config,
       datasetId: snapshot.chart.dataset.id,
       datasetName: snapshot.chart.dataset.name,
+      datasetReadOnly: snapshot.chart.dataset.readOnly,
       columns: snapshot.columns,
       rows: snapshot.rows,
     };
@@ -674,9 +729,15 @@ export class ChartStore {
   private onRejected(opId: string | null, code: OpRejectionCode): void {
     const op = this.pending.find((p) => p.opId === opId);
     if (op === undefined) return;
+    const what = this.describe(op);
     this.removePending(op.opId);
     this.unsaved += 1;
-    const detail = `Couldn’t save ${this.describe(op)}: ${REJECTION_REASONS[code]}.`;
+    // An insert's missing target is the row it was placed after.
+    const reason =
+      op.kind === "insertRow" && code === "target_missing"
+        ? "the row it followed was deleted"
+        : REJECTION_REASONS[code];
+    const detail = `Couldn’t save ${what}: ${reason}.`;
     this.message = this.unsaved === 1 ? detail : `${unsavedEdits(this.unsaved)}. Latest: ${detail}`;
     this.update();
   }
@@ -684,11 +745,15 @@ export class ChartStore {
   /** Names the edited field, such as "the title" or "Visits for March". */
   private describe(op: OpSubmitPayload): string {
     if (op.kind === "setField") return FIELD_LABELS[op.target];
+    if (op.kind === "insertRow") return "the new row";
     const state = this.confirmed;
-    const column = state?.columns.find((c) => c.id === op.target.columnId);
     const row = state?.rows.find((r) => r.id === op.target.rowId);
     const rowLabel = row === undefined ? undefined : rowName(state?.columns ?? [], row);
-    const columnName = column?.name ?? "a cell";
+    if (op.kind === "deleteRow") {
+      return rowLabel === undefined ? "a row deletion" : `the deletion of ${rowLabel}`;
+    }
+    const { columnId } = op.target;
+    const columnName = state?.columns.find((c) => c.id === columnId)?.name ?? "a cell";
     return rowLabel === undefined ? columnName : `${columnName} for ${rowLabel}`;
   }
 

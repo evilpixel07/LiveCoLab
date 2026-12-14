@@ -3,7 +3,7 @@ import { SET_FIELD_SCHEMAS, type SetFieldPath } from "./chartConfig.js";
 import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
 
 // Operations: the small edits clients send with `op:submit` and the server applies in revision
-// order (ARCHITECTURE.md section 4). Only `setField` and `setCell` exist so far.
+// order (ARCHITECTURE.md section 4): `setField`, `setCell`, `insertRow`, and `deleteRow`.
 
 /** Largest `op:submit` payload, as JSON in UTF-8: 16 KB (PROPOSAL, ARCHITECTURE.md section 15). */
 export const OP_MAX_PAYLOAD_BYTES = 16 * 1024;
@@ -52,7 +52,9 @@ function setField<const P extends SetFieldPath>(path: P) {
  * `op:submit`. `setField` sets one chart setting from the allowlist in chartConfig.ts, with
  * that path's value schema; the server then checks the whole config against the chart type.
  * `setCell` sets one cell, addressed by stable dataset, row, and column IDs; the server checks
- * the value against the column's type.
+ * the value against the column's type. `insertRow` adds a row with a client-generated `rowId`
+ * right after `afterRowId` (null: first), with initial values by column ID (columns left out are
+ * empty); `deleteRow` removes one. Rows are never addressed by position.
  */
 export const opSubmitPayloadSchema = z.union([
   setField("title"),
@@ -77,6 +79,24 @@ export const opSubmitPayloadSchema = z.union([
     scope: z.literal("dataset"),
     target: z.strictObject({ datasetId: z.uuid(), rowId: z.uuid(), columnId: z.uuid() }),
     value: cellValueSchema,
+  }),
+  z.strictObject({
+    ...opBase,
+    kind: z.literal("insertRow"),
+    scope: z.literal("dataset"),
+    target: z.strictObject({
+      datasetId: z.uuid(),
+      rowId: z.uuid(),
+      afterRowId: z.uuid().nullable(),
+    }),
+    value: z.record(z.uuid(), cellValueSchema),
+  }),
+  z.strictObject({
+    ...opBase,
+    kind: z.literal("deleteRow"),
+    scope: z.literal("dataset"),
+    target: z.strictObject({ datasetId: z.uuid(), rowId: z.uuid() }),
+    value: z.null(),
   }),
 ]);
 export type OpSubmitPayload = z.infer<typeof opSubmitPayloadSchema>;

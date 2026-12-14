@@ -1,11 +1,4 @@
-import {
-  CELL_TEXT_MAX_LENGTH,
-  CHART_TYPES,
-  chartTitleSchema,
-  type CellValue,
-  type ChartType,
-  type DatasetColumn,
-} from "@livecolab/shared";
+import { CHART_TYPES, chartTitleSchema, type ChartType } from "@livecolab/shared";
 import { useEffect, useId, useMemo, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { AlertIcon, CloseIcon } from "../components/icons";
@@ -26,13 +19,13 @@ import type { RenderResult } from "../render/common";
 import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { CommitInput } from "./CommitInput";
+import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
 import { MISSING_TEXT } from "./configure";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
   PENDING_LIMIT,
-  rowName,
   type ChartEdit,
   type ChartState,
   type ChartView,
@@ -64,22 +57,6 @@ const LOADING_VIEW: ChartView = {
 
 const noSubscription = () => () => undefined;
 const loadingView = () => LOADING_VIEW;
-
-function cellText(value: CellValue | undefined): string {
-  return value === null || value === undefined ? "" : String(value);
-}
-
-/**
- * The value to send for a typed cell. An emptied cell is sent as "", which the shared operation
- * schema turns into null, the one stored form of an empty cell.
- */
-function cellValue(column: DatasetColumn, draft: string): { value: unknown } | { error: string } {
-  if (column.type !== "number") return { value: draft };
-  const text = draft.trim();
-  if (text === "") return { value: "" };
-  const number = Number(text);
-  return Number.isFinite(number) ? { value: number } : { error: "Enter a number." };
-}
 
 /** "a, b, and c" */
 function listText(items: readonly string[]): string {
@@ -161,7 +138,6 @@ function ChartCanvas({
 }) {
   const titleId = useId();
   const titleHintId = useId();
-  const { columns, rows } = chart;
 
   return (
     <div className="chart-editor">
@@ -189,55 +165,7 @@ function ChartCanvas({
       </div>
       <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
       <ChartDrawing result={result} />
-      <div className="data-table-wrap">
-        <table className="data-table">
-          <caption className="data-table-caption panel-title">{chart.datasetName}</caption>
-          <thead>
-            <tr>
-              {columns.map((column) => (
-                <th key={column.id} scope="col">
-                  {column.name}
-                </th>
-              ))}
-            </tr>
-          </thead>
-          <tbody>
-            {rows.map((row, index) => {
-              const name = rowName(columns, row) ?? `row ${index + 1}`;
-              return (
-                <tr key={row.id}>
-                  {columns.map((column) => (
-                    <td key={column.id}>
-                      <CommitInput
-                        className={
-                          column.type === "number"
-                            ? "cell-input cell-input-number tabular-nums"
-                            : "cell-input"
-                        }
-                        label={`${column.name}, ${name}`}
-                        value={cellText(row.data[column.id])}
-                        disabled={!editable}
-                        numeric={column.type === "number"}
-                        maxLength={CELL_TEXT_MAX_LENGTH}
-                        onCommit={(draft) => {
-                          const parsed = cellValue(column, draft);
-                          if ("error" in parsed) return parsed.error;
-                          return onEdit({
-                            kind: "setCell",
-                            rowId: row.id,
-                            columnId: column.id,
-                            value: parsed.value,
-                          });
-                        }}
-                      />
-                    </td>
-                  ))}
-                </tr>
-              );
-            })}
-          </tbody>
-        </table>
-      </div>
+      <DataGrid chart={chart} editable={editable} onEdit={onEdit} />
     </div>
   );
 }
