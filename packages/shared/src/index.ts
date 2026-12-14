@@ -4,7 +4,12 @@ import "./zod-config.js";
 export const APP_NAME = "LiveCoLab";
 
 export { displayNameSchema, emailSchema, passwordSchema } from "./auth.js";
-export { isValidChartConfig, switchChartType, type SetFieldPath } from "./chartConfig.js";
+export {
+  CHART_CONFIG_SCHEMAS,
+  isValidChartConfig,
+  switchChartType,
+  type SetFieldPath,
+} from "./chartConfig.js";
 export {
   CELL_TEXT_MAX_LENGTH,
   CHART_TYPES,

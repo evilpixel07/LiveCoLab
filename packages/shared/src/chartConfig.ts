@@ -123,7 +123,7 @@ const commonConfig = {
 const mappingSchema = columnIdSchema.nullable().optional();
 
 /** Bar and line charts: x categories, one or more value columns, an optional series split. */
-const seriesChartConfigSchema = z.strictObject({
+const seriesChartConfig = {
   ...commonConfig,
   encoding: z
     .strictObject({
@@ -134,7 +134,15 @@ const seriesChartConfigSchema = z.strictObject({
     })
     .optional(),
   comparison: comparisonSchema(COMPARISON_LAYOUTS).nullable().optional(),
+};
+
+/** Bar charts: grouped by default, or stacked. */
+const barChartConfigSchema = z.strictObject({
+  ...seriesChartConfig,
+  bar: z.strictObject({ stacked: z.boolean().optional() }).optional(),
 });
+
+const lineChartConfigSchema = z.strictObject(seriesChartConfig);
 
 /** Scatter plots: numeric x and y, one point per row, so no aggregation. */
 const scatterChartConfigSchema = z.strictObject({
@@ -170,8 +178,8 @@ const heatmapChartConfigSchema = z.strictObject({
 
 /** The config schema for each chart type; a config with a setting its type lacks is invalid. */
 export const CHART_CONFIG_SCHEMAS = {
-  bar: seriesChartConfigSchema,
-  line: seriesChartConfigSchema,
+  bar: barChartConfigSchema,
+  line: lineChartConfigSchema,
   scatter: scatterChartConfigSchema,
   heatmap: heatmapChartConfigSchema,
 } as const satisfies Record<ChartType, z.ZodType>;
@@ -179,11 +187,12 @@ export const CHART_CONFIG_SCHEMAS = {
 /**
  * The `setField` allowlist: each path a client may set, with the schema its value must match.
  * After the value is set, the whole config must still match its chart type's schema. `type`
- * accepts only `bar` until the other renderers exist (PRD decision D20).
+ * accepts only the types that have a renderer: bar and line until scatter and heatmap
+ * renderers exist (PRD decisions D20 and D28).
  */
 export const SET_FIELD_SCHEMAS = {
   title: chartTitleSchema,
-  type: z.literal("bar"),
+  type: z.enum(["bar", "line"]),
   "axes.x.label": axisLabelSchema,
   "axes.y.label": axisLabelSchema,
   "encoding.x": columnIdSchema.nullable(),
@@ -192,6 +201,7 @@ export const SET_FIELD_SCHEMAS = {
   "encoding.aggregate": aggregateSchema,
   "encoding.value": columnIdSchema.nullable(),
   colorScheme: colorSchemeSchema,
+  "bar.stacked": z.boolean(),
   "heatmap.scale": z.enum(HEATMAP_SCALES),
   "heatmap.midpoint": z.number().nullable(),
   "legend.visible": z.boolean(),
@@ -216,9 +226,9 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * server and every client get the same result from the same operation. Mappings the new type
  * also has are kept, even when their column type does not suit it: the renderer and inspector
  * treat those as missing. Settings the new type lacks are removed: `encoding.value` and
- * `heatmap` outside heatmaps, `encoding.series` in heatmaps, and `encoding.aggregate` in
- * scatter plots. A heatmap keeps only the first y column, and an overlay comparison becomes
- * side by side.
+ * `heatmap` outside heatmaps, `bar` (stacking) outside bar charts, `encoding.series` in
+ * heatmaps, and `encoding.aggregate` in scatter plots. A heatmap keeps only the first y
+ * column, and an overlay comparison becomes side by side.
  */
 export function switchChartType(
   config: Readonly<Record<string, unknown>>,
@@ -226,6 +236,7 @@ export function switchChartType(
 ): Record<string, unknown> {
   const next: Record<string, unknown> = { ...config };
   if (type !== "heatmap") delete next.heatmap;
+  if (type !== "bar") delete next.bar;
   if (isObject(config.encoding)) {
     const encoding: Record<string, unknown> = { ...config.encoding };
     if (type === "heatmap") {

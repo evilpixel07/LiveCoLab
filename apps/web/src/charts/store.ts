@@ -141,6 +141,7 @@ const FIELD_LABELS: Record<SetFieldPath, string> = {
   "encoding.aggregate": "the aggregation",
   "encoding.value": "the value field",
   colorScheme: "the color scheme",
+  "bar.stacked": "bar stacking",
   "heatmap.scale": "the heatmap scale",
   "heatmap.midpoint": "the heatmap midpoint",
   "legend.visible": "the legend",

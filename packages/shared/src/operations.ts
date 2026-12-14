@@ -65,6 +65,7 @@ export const opSubmitPayloadSchema = z.union([
   setField("encoding.aggregate"),
   setField("encoding.value"),
   setField("colorScheme"),
+  setField("bar.stacked"),
   setField("heatmap.scale"),
   setField("heatmap.midpoint"),
   setField("legend.visible"),

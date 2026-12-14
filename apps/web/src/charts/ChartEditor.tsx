@@ -20,7 +20,8 @@ import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
-import { BarChart } from "./BarChart";
+import { renderBarLine, type MissingMapping } from "../render/barLine";
+import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
@@ -156,11 +157,46 @@ function cellValue(column: DatasetColumn, draft: string): { value: unknown } | {
   return Number.isFinite(number) ? { value: number } : { error: "Enter a number." };
 }
 
-function axisLabel(value: unknown, fallback: string): string {
-  return typeof value === "string" && value !== "" ? value : fallback;
+const MISSING_TEXT: Record<MissingMapping, string> = {
+  x: "an x field",
+  y: "one or more numeric y fields",
+  series: "a series field that exists in the data",
+};
+
+/** "a, b, and c" */
+function listText(items: readonly string[]): string {
+  if (items.length <= 2) return items.join(" and ");
+  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
 }
 
-/** The title field, the bar chart, and the editable data table. */
+/** The chart, or an empty state naming the mappings it still needs. */
+function ChartDrawing({ chart }: { chart: ChartState }) {
+  const theme = useMemo(() => readChartTheme(), []);
+  const { type, config, columns, rows } = chart;
+  const result = useMemo(() => {
+    if (type !== "bar" && type !== "line") return null;
+    const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
+    return renderBarLine(type, config, { columns, rows }, theme, { animation });
+  }, [type, config, columns, rows, theme]);
+
+  if (result === null) {
+    return (
+      <EmptyState title="Can’t draw this chart yet" headingLevel={3}>
+        This chart type can’t be drawn yet.
+      </EmptyState>
+    );
+  }
+  if (result.kind === "empty") {
+    return (
+      <EmptyState title="Nothing to draw yet" headingLevel={3}>
+        {`This chart needs ${listText(result.missing.map((m) => MISSING_TEXT[m]))} before it can be drawn.`}
+      </EmptyState>
+    );
+  }
+  return <ChartFigure option={result.option} label={result.label} />;
+}
+
+/** The title field, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
   editable,
@@ -172,26 +208,7 @@ function ChartCanvas({
 }) {
   const titleId = useId();
   const titleHintId = useId();
-  const { columns, rows, config } = chart;
-  const encoding = (config.encoding ?? {}) as { x?: unknown; y?: unknown };
-  const xColumn = columns.find((c) => c.id === encoding.x) ?? columns[0];
-  const yColumnIds = Array.isArray(encoding.y) ? (encoding.y as unknown[]) : [];
-  const yColumn = columns.find((c) => c.id === yColumnIds[0]) ?? columns[1];
-  const axes = (config.axes ?? {}) as { x?: { label?: unknown }; y?: { label?: unknown } };
-  const scheme = typeof config.colorScheme === "string" ? config.colorScheme : "default";
-
-  const categories = useMemo(
-    () => rows.map((row) => cellText(xColumn === undefined ? null : row.data[xColumn.id])),
-    [rows, xColumn],
-  );
-  const values = useMemo(
-    () =>
-      rows.map((row) => {
-        const value = yColumn === undefined ? null : row.data[yColumn.id];
-        return typeof value === "number" ? value : null;
-      }),
-    [rows, yColumn],
-  );
+  const { columns, rows } = chart;
 
   return (
     <div className="chart-editor">
@@ -217,16 +234,7 @@ function ChartCanvas({
           Up to 80 characters. Press Enter to save.
         </span>
       </div>
-      {xColumn === undefined || yColumn === undefined ? null : (
-        <BarChart
-          categories={categories}
-          values={values}
-          seriesName={yColumn.name}
-          xLabel={axisLabel(axes.x?.label, xColumn.name)}
-          yLabel={axisLabel(axes.y?.label, yColumn.name)}
-          color={scheme === "default" ? "indigo" : scheme}
-        />
-      )}
+      <ChartDrawing chart={chart} />
       <div className="data-table-wrap">
         <table className="data-table">
           <caption className="data-table-caption panel-title">{chart.datasetName}</caption>

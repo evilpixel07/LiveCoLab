@@ -37,6 +37,7 @@ const VALID: Record<SetFieldPath, unknown> = {
   "encoding.aggregate": "sum",
   "encoding.value": sales,
   colorScheme: "teal",
+  "bar.stacked": true,
   "heatmap.scale": "diverging",
   "heatmap.midpoint": 0,
   "legend.visible": false,
@@ -60,6 +61,7 @@ const INVALID: Record<SetFieldPath, unknown> = {
   "encoding.aggregate": "median",
   "encoding.value": 42,
   colorScheme: "neon",
+  "bar.stacked": "yes",
   "heatmap.scale": "rainbow",
   "heatmap.midpoint": Number.POSITIVE_INFINITY,
   "legend.visible": "yes",
@@ -77,6 +79,7 @@ const CONFIG_PATHS: Record<ChartType, SetFieldPath[]> = {
     "encoding.series",
     "encoding.aggregate",
     "colorScheme",
+    "bar.stacked",
     "legend.visible",
     "filters.shared",
     "comparison",
@@ -295,8 +298,11 @@ describe("setField allowlist", () => {
     }
   });
 
-  it("allows only bar charts as a type until the other renderers exist", () => {
-    for (const type of ["line", "scatter", "heatmap"]) {
+  it("allows only the chart types that have a renderer", () => {
+    for (const type of ["bar", "line"]) {
+      expect(opSubmitPayloadSchema.safeParse(setFieldOp("type", type)).success).toBe(true);
+    }
+    for (const type of ["scatter", "heatmap"]) {
       expect(opSubmitPayloadSchema.safeParse(setFieldOp("type", type)).success).toBe(false);
     }
   });
@@ -328,11 +334,13 @@ describe("type switch", () => {
 
   it("keeps the mappings and settings the new type also has", () => {
     const bar = fullConfig("bar");
-    expect(switchChartType(bar, "line")).toEqual(bar);
-    expect(switchChartType(bar, "scatter")).toEqual({
-      ...bar,
-      encoding: { x: month, y: [visits], series: region },
+    expect(switchChartType(bar, "line")).toEqual(fullConfig("line"));
+    expect(switchChartType(bar, "scatter")).toEqual(fullConfig("scatter"));
+    expect(switchChartType(fullConfig("line"), "bar")).toEqual({
+      ...fullConfig("line"),
+      encoding: { x: month, y: [visits], series: region, aggregate: "sum" },
     });
+    expect(switchChartType(bar, "line")).not.toHaveProperty("bar");
   });
 
   it("clears what a heatmap lacks and keeps one y field", () => {
