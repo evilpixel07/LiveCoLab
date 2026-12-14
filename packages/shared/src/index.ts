@@ -98,6 +98,7 @@ export {
   type ReplayedOp,
 } from "./realtime.js";
 export {
+  memberRoleBodySchema,
   workspaceBodySchema,
   workspaceListResponseSchema,
   workspaceNameSchema,

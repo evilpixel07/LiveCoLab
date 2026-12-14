@@ -60,6 +60,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/workspaces/:id": "workspace.read",
   "PATCH /api/workspaces/:id": "workspace.manage",
   "GET /api/workspaces/:id/members": "workspace.read",
+  "PATCH /api/workspaces/:id/members/:userId": "member.manage",
+  "DELETE /api/workspaces/:id/members/:userId": "member.manage",
   "POST /api/workspaces/:id/invites": "member.manage",
   "GET /api/workspaces/:id/invites": "member.manage",
   "DELETE /api/invites/:inviteId": "member.manage",

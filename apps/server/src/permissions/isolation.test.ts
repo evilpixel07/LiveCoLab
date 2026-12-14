@@ -73,6 +73,7 @@ function resourceRequests(
   inviteId: string,
   chartId: string,
   datasetId: string,
+  memberId: string,
 ): ResourceRequest[] {
   return [
     { method: "GET", url: `/api/workspaces/${workspaceId}` },
@@ -91,6 +92,13 @@ function resourceRequests(
     { method: "POST", url: `/api/workspaces/${workspaceId}/invites`, payload: { role: "admin" } },
     { method: "GET", url: `/api/workspaces/${workspaceId}/invites` },
     { method: "DELETE", url: `/api/invites/${inviteId}` },
+    {
+      method: "PATCH",
+      url: `/api/workspaces/${workspaceId}/members/${memberId}`,
+      payload: { role: "viewer" },
+    },
+    // Last, as it removes the member.
+    { method: "DELETE", url: `/api/workspaces/${workspaceId}/members/${memberId}` },
   ];
 }
 
@@ -117,6 +125,15 @@ let workspaceB: string;
 let inviteB: string;
 let chartB: string;
 let datasetB: string;
+/** A viewer of workspace B, the target of the member routes. */
+let memberB: string;
+
+/** A new viewer of the workspace, by user ID. */
+async function addMember(workspaceId: string): Promise<string> {
+  const member = await register("member");
+  await db.membership.create({ data: { workspaceId, userId: member.id, role: "viewer" } });
+  return member.id;
+}
 
 async function datasetOf(chartId: string): Promise<string> {
   return (await db.chart.findUniqueOrThrow({ where: { id: chartId } })).datasetId;
@@ -138,12 +155,13 @@ beforeAll(async () => {
   workspaceB = await createWorkspace(bea, "Workspace B");
   inviteB = await createInvite(bea, workspaceB);
   chartB = await createChart(bea, workspaceB);
+  memberB = await addMember(workspaceB);
   datasetB = await datasetOf(chartB);
 });
 
 describe("every resource route", () => {
   it("answers 401 without a session", async () => {
-    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB, memberB)) {
       const response = await call(null, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(401);
       expect(response.json()).toEqual({ error: "unauthenticated" });
@@ -154,7 +172,7 @@ describe("every resource route", () => {
 describe("workspace isolation", () => {
   it("gives a workspace A admin 404 on every workspace B resource and changes nothing", async () => {
     const before = await snapshot(workspaceB);
-    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB)) {
+    for (const request of resourceRequests(workspaceB, inviteB, chartB, datasetB, memberB)) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBe(404);
       expect(response.json()).toEqual({ error: "not_found" });
@@ -163,7 +181,13 @@ describe("workspace isolation", () => {
     // The same requests on workspace A's own resources succeed, so the 404 is about B.
     const inviteA = await createInvite(ada, workspaceA);
     const chartA = await createChart(ada, workspaceA);
-    for (const request of resourceRequests(workspaceA, inviteA, chartA, await datasetOf(chartA))) {
+    for (const request of resourceRequests(
+      workspaceA,
+      inviteA,
+      chartA,
+      await datasetOf(chartA),
+      await addMember(workspaceA),
+    )) {
       const response = await call(ada, request.method, request.url, request.payload);
       expect(response.statusCode, `${request.method} ${request.url}`).toBeLessThan(300);
     }
@@ -206,7 +230,7 @@ describe("role checks", () => {
       `/api/datasets/${datasetB}`,
     ]);
     // Chart creation is an editor action; charts/create.test.ts covers it for each role.
-    const requests = resourceRequests(workspaceB, inviteB, chartB, datasetB).filter(
+    const requests = resourceRequests(workspaceB, inviteB, chartB, datasetB, memberB).filter(
       (request) => !(request.method === "POST" && request.url.endsWith("/charts")),
     );
     for (const member of [viewer, editor]) {

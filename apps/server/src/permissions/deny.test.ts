@@ -69,6 +69,8 @@ let chartId: string;
 let restrictedId: string;
 let datasetId: string;
 let inviteId: string;
+/** A viewer the member routes act on. */
+let spareId: string;
 let rowId: string;
 let visits: string;
 
@@ -91,6 +93,8 @@ beforeAll(async () => {
       { workspaceId, userId: people.editorView.id, role: "editor" },
     ],
   });
+  spareId = (await register("spare")).id;
+  await db.membership.create({ data: { workspaceId, userId: spareId, role: "viewer" } });
   const charts = `/api/workspaces/${workspaceId}/charts`;
   const chart = (await call(admin, "POST", charts, { type: "bar" })).json<{
     chart: { id: string; dataset: { id: string } };
@@ -182,6 +186,22 @@ const HTTP_CASES: HttpCase[] = [
     action: "member.manage (revoke invite)",
     method: "DELETE",
     path: () => `/api/invites/${inviteId}`,
+    denied: ["editor", "viewer", "viewerEdit", "editorView"],
+    allowed: "admin",
+  },
+  {
+    action: "member.manage (change role)",
+    method: "PATCH",
+    path: () => `/api/workspaces/${workspaceId}/members/${spareId}`,
+    payload: () => ({ role: "admin" }),
+    allowedPayload: () => ({ role: "viewer" }),
+    denied: ["editor", "viewer", "viewerEdit", "editorView"],
+    allowed: "admin",
+  },
+  {
+    action: "member.manage (remove)",
+    method: "DELETE",
+    path: () => `/api/workspaces/${workspaceId}/members/${spareId}`,
     denied: ["editor", "viewer", "viewerEdit", "editorView"],
     allowed: "admin",
   },

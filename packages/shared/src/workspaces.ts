@@ -36,3 +36,8 @@ export const workspaceResponseSchema = z.object({ workspace: workspaceSummarySch
 export const workspaceListResponseSchema = z.object({
   workspaces: z.array(workspaceSummarySchema),
 });
+
+/** Body of `PATCH /api/workspaces/:id/members/:userId`: the member's new role. */
+export const memberRoleBodySchema = z.strictObject({
+  role: z.enum(WORKSPACE_ROLES, { error: "Choose viewer, editor, or admin." }),
+});
