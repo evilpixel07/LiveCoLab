@@ -77,6 +77,42 @@ export function watchSession(socket: Socket, onEnded: () => void): () => void {
   };
 }
 
+/**
+ * Reconnects after a server shutdown (a deploy or restart, ARCHITECTURE.md section 13). The
+ * server sends `server:shutdown`, then disconnects the socket itself, and Socket.IO does not retry
+ * a disconnect the server asked for; so after `server:shutdown` it is retried here with
+ * `RECONNECT_BACKOFF`, whose jitter spreads clients out over the new instance. Further failures
+ * are retried by Socket.IO (or by `watchSession` for refused handshakes). Returns the function that
+ * stops watching.
+ */
+export function reconnectAfterShutdown(socket: Socket): () => void {
+  let shuttingDown = false;
+  let attempt = 0;
+  let retry: ReturnType<typeof setTimeout> | undefined;
+  const onShutdown = () => {
+    shuttingDown = true;
+  };
+  const onDisconnect = (reason: string) => {
+    if (!shuttingDown || reason !== "io server disconnect") return;
+    clearTimeout(retry);
+    retry = setTimeout(() => socket.connect(), backoffDelay(attempt));
+    attempt += 1;
+  };
+  const onConnect = () => {
+    shuttingDown = false;
+    attempt = 0;
+  };
+  socket.on("server:shutdown", onShutdown);
+  socket.on("disconnect", onDisconnect);
+  socket.on("connect", onConnect);
+  return () => {
+    clearTimeout(retry);
+    socket.off("server:shutdown", onShutdown);
+    socket.off("disconnect", onDisconnect);
+    socket.off("connect", onConnect);
+  };
+}
+
 /** The signed-in user's connection; null while signed out. */
 export const RealtimeContext: Context<Socket | null> = createContext<Socket | null>(null);
 
@@ -112,6 +148,7 @@ export function chartChannel(socket: Socket): ChartChannel {
       const accessChanged = (payload: AccessChangedPayload) => handlers.accessChanged(payload);
       const connected = () => handlers.connected();
       const disconnected = () => handlers.disconnected();
+      const serverShutdown = () => handlers.serverShutdown();
       socket.on("chart:snapshot", handlers.snapshot);
       socket.on("chart:replay", handlers.replay);
       socket.on("op:applied", applied);
@@ -119,6 +156,7 @@ export function chartChannel(socket: Socket): ChartChannel {
       socket.on("access:changed", accessChanged);
       socket.on("connect", connected);
       socket.on("disconnect", disconnected);
+      socket.on("server:shutdown", serverShutdown);
       return () => {
         socket.off("chart:snapshot", handlers.snapshot);
         socket.off("chart:replay", handlers.replay);
@@ -127,6 +165,7 @@ export function chartChannel(socket: Socket): ChartChannel {
         socket.off("access:changed", accessChanged);
         socket.off("connect", connected);
         socket.off("disconnect", disconnected);
+        socket.off("server:shutdown", serverShutdown);
       };
     },
   };

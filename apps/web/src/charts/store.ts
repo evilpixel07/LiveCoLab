@@ -103,6 +103,11 @@ export interface ChartChannelHandlers {
   connected: () => void;
   /** The connection dropped; Socket.IO keeps trying to reconnect. */
   disconnected: () => void;
+  /**
+   * The server is shutting down (a deploy or restart): it still acknowledges what it received,
+   * then disconnects. Nothing new is sent until the next connection.
+   */
+  serverShutdown: () => void;
 }
 
 /** Where the pending queue is mirrored: `sessionStorage` in the browser. */
@@ -318,6 +323,8 @@ export class ChartStore {
   private syncing = true;
   /** Applying the held operations after a snapshot or replay. */
   private draining = false;
+  /** The server sent `server:shutdown`; cleared by the next connection. */
+  private serverStopping = false;
   /** Counts `chart:join`s; only the latest one's ack is used. */
   private joinCount = 0;
   private online = false;
@@ -379,6 +386,7 @@ export class ChartStore {
       accessChanged: (payload) => this.onAccessChanged(payload),
       connected: () => this.onConnected(),
       disconnected: () => this.onDisconnected(),
+      serverShutdown: () => this.onServerShutdown(),
     });
     this.online = this.channel.connected();
     if (this.online) this.join();
@@ -477,7 +485,7 @@ export class ChartStore {
 
   /** Sends, in order, the pending operations not yet sent on this connection. */
   private flush(): void {
-    if (!this.online || !this.joined || this.cancelFlush !== null) return;
+    if (!this.online || this.serverStopping || !this.joined || this.cancelFlush !== null) return;
     for (const op of this.pending) {
       if (this.sent.has(op.opId)) continue;
       const wait = this.takeToken();
@@ -538,13 +546,22 @@ export class ChartStore {
 
   private resync(): void {
     // Offline, the next connection rejoins anyway.
-    if (this.syncing || !this.online) return;
+    if (this.syncing || !this.online || this.serverStopping) return;
     this.join();
   }
 
   private onConnected(): void {
     this.online = true;
+    this.serverStopping = false;
     this.join();
+    this.update();
+  }
+
+  /** Shows "Reconnecting…" at once and holds new edits; acks for sent ones still arrive. */
+  private onServerShutdown(): void {
+    this.serverStopping = true;
+    this.cancelFlush?.();
+    this.cancelFlush = null;
     this.update();
   }
 
@@ -782,7 +799,7 @@ export class ChartStore {
       level: this.level,
       chart: confirmed === null ? null : this.pending.reduce(applyChange, confirmed),
       pendingCount: this.pending.length,
-      connection: this.online ? "online" : "reconnecting",
+      connection: this.online && !this.serverStopping ? "online" : "reconnecting",
       paused: this.pending.length >= PENDING_LIMIT,
       message: this.message,
     };

@@ -22,6 +22,7 @@ import { Prisma } from "../generated/prisma/client.js";
 import { authorize } from "../permissions/guard.js";
 import { chartRoom, replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
+import type { InFlight } from "./in-flight.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 import { positionBetween } from "./positions.js";
 
@@ -45,6 +46,8 @@ export interface OpPipelineDeps {
   transactionLimits: OpTransactionLimits;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
+  /** Shared by every socket: operations from receipt until their ack, for a graceful shutdown. */
+  inFlight: InFlight;
 }
 
 type ChartOp = Extract<OpSubmitPayload, { scope: "chart" }>;
@@ -437,7 +440,17 @@ async function commitOperation(
  * Client timestamps are never read; the server's revision is the only order.
  */
 export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps): void {
-  const { db, io, log, delivery, allowUser, transactionLimits, currentSession, endSession } = deps;
+  const {
+    db,
+    io,
+    log,
+    delivery,
+    allowUser,
+    transactionLimits,
+    currentSession,
+    endSession,
+    inFlight,
+  } = deps;
 
   socket.on("op:submit", (payload, ack) => {
     const reply = replier<OpSubmitAck>(ack);
@@ -493,13 +506,17 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         revision,
         authorId: userId,
       } as OpAppliedPayload;
-      delivery.settle(`${op.scope}:${applied.scopeId}`, committed.slot, () => {
-        reply({ ok: true, opId: op.opId, revision });
-        io.to(committed.rooms).emit("op:applied", applied);
+      // Resolves once the ack is sent, which may wait for earlier revisions to go out first.
+      await new Promise<void>((acked) => {
+        delivery.settle(`${op.scope}:${applied.scopeId}`, committed.slot, () => {
+          reply({ ok: true, opId: op.opId, revision });
+          io.to(committed.rooms).emit("op:applied", applied);
+          acked();
+        });
       });
     };
 
-    submit().catch((err: unknown) => {
+    const handled = submit().catch((err: unknown) => {
       if (err instanceof OpRejected) {
         reject(err.code);
         return;
@@ -511,5 +528,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
       else log.error({ err, opId }, "op:submit failed");
       reject("unavailable");
     });
+    // A shutdown waits for it, so an operation received before the shutdown is committed and acked.
+    inFlight.track(handled);
   });
 }

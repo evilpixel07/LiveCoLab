@@ -12,6 +12,7 @@ import { SESSION_COOKIE, findActiveSession, type ActiveSession } from "../auth/s
 import type { ChartSnapshot } from "../charts/snapshot.js";
 import { DEFAULT_OP_RETENTION } from "../config.js";
 import type { Db } from "../db.js";
+import { InFlight } from "../ops/in-flight.js";
 import { OrderedDelivery } from "../ops/ordered-delivery.js";
 import {
   OP_TRANSACTION_LIMITS,
@@ -27,6 +28,8 @@ export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
   "chart:replay": (replay: ChartReplayPayload) => void;
   "session:revoked": (payload: Record<string, never>) => void;
+  /** This instance is shutting down; reconnect (to the new instance after a deploy). */
+  "server:shutdown": (payload: Record<string, never>) => void;
   "access:changed": (payload: AccessChangedPayload) => void;
   "op:applied": (payload: OpAppliedPayload) => void;
   "op:rejected": (payload: OpRejectedPayload) => void;
@@ -56,6 +59,12 @@ declare module "fastify" {
     io: RealtimeServer;
     /** Cuts off connected sockets when a session ends or access drops. */
     realtime: Revocation;
+    /**
+     * Starts a graceful shutdown of the real-time layer: refuses new connections, sends
+     * `server:shutdown` to every socket, and resolves `true` once every operation received so far
+     * was committed or rejected and acknowledged, or `false` if some remain after `timeoutMs`.
+     */
+    drainRealtime: (timeoutMs: number) => Promise<boolean>;
   }
 }
 
@@ -103,6 +112,8 @@ export function attachSocketServer(
     opRetention = DEFAULT_OP_RETENTION,
   }: SocketServerOptions,
 ) {
+  // Set by `drainRealtime`: no new connections on an instance that is shutting down.
+  let stopping = false;
   const io: RealtimeServer = new Server(app.server, {
     path: "/socket.io",
     serveClient: false,
@@ -111,7 +122,7 @@ export function attachSocketServer(
     // Runs before the WebSocket upgrade. Browsers always send Origin on WebSocket handshakes, so
     // a missing or foreign Origin is refused with 403 (SEC-11).
     allowRequest: (request, callback) => {
-      callback(null, request.headers.origin === appOrigin);
+      callback(null, !stopping && request.headers.origin === appOrigin);
     },
   });
 
@@ -147,6 +158,7 @@ export function attachSocketServer(
 
   const delivery = new OrderedDelivery();
   const allowUser = userTokenBuckets(OP_RATE_LIMIT);
+  const inFlight = new InFlight();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
     registerChartRoomHandlers(socket, {
@@ -165,6 +177,7 @@ export function attachSocketServer(
       transactionLimits: opTransactionLimits,
       currentSession,
       endSession,
+      inFlight,
     });
   });
 
@@ -186,4 +199,9 @@ export function attachSocketServer(
 
   app.decorate("io", io);
   app.decorate("realtime", realtime);
+  app.decorate("drainRealtime", (timeoutMs: number) => {
+    stopping = true;
+    io.emit("server:shutdown", {});
+    return inFlight.idle(timeoutMs);
+  });
 }

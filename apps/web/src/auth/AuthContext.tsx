@@ -4,7 +4,12 @@ import { Navigate } from "react-router";
 import { LoadingSkeleton } from "../components/states";
 import { getJson } from "../lib/api";
 import type { Socket } from "socket.io-client";
-import { connectRealtime, RealtimeContext, watchSession } from "../realtime/socket";
+import {
+  connectRealtime,
+  reconnectAfterShutdown,
+  RealtimeContext,
+  watchSession,
+} from "../realtime/socket";
 import {
   browserSessionStorage,
   clearPendingEdits,
@@ -121,9 +126,11 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setUser(null);
       }),
     );
+    const unwatchShutdown = reconnectAfterShutdown(connection);
     setSocket(connection);
     return () => {
       unwatch();
+      unwatchShutdown();
       connection.disconnect();
       setSocket(null);
     };

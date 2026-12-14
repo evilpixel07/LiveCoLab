@@ -11,7 +11,12 @@ import type {
 import type { Socket } from "socket.io-client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ownSignOut } from "../auth/session";
-import { RECONNECT_BACKOFF, backoffDelay, watchSession } from "../realtime/socket";
+import {
+  RECONNECT_BACKOFF,
+  backoffDelay,
+  reconnectAfterShutdown,
+  watchSession,
+} from "../realtime/socket";
 import { discardPendingEdits, pendingStorageKey, sessionEndedNotice } from "./pendingStorage";
 import {
   ChartStore,
@@ -754,5 +759,60 @@ describe("session end", () => {
     expect(backoffDelay(2, () => 1)).toBe(6000);
     expect(backoffDelay(0, () => 0)).toBe(1000);
     expect(backoffDelay(10, () => 1)).toBe(30_000);
+  });
+});
+
+describe("server shutdown", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  it("shows Reconnecting at once, holds new edits, still takes acks, and resends after reconnecting", () => {
+    const store = readyStore();
+    editTitle(store, "Sent before");
+    expect(channel.submits).toHaveLength(1);
+    channel.handlers?.serverShutdown();
+    expect(store.getView().connection).toBe("reconnecting");
+
+    // Held, not sent: the instance is about to close.
+    editCell(store, 180);
+    expect(channel.submits).toHaveLength(1);
+    // The operation sent before the shutdown is committed and acknowledged during the drain.
+    const [sent] = channel.submits;
+    sent?.ack({ ok: true, opId: sent.op.opId, revision: 1 });
+    expect(store.getView().pendingCount).toBe(1);
+    expect(stored().map((op) => op.kind)).toEqual(["setCell"]);
+
+    channel.drop();
+    channel.restore();
+    channel.answerWithReplay({ chartOps: [], datasetOps: [], revision: 1, datasetRevision: 1 });
+    expect(store.getView().connection).toBe("online");
+    expect(channel.submits.map(({ op }) => op.kind)).toEqual(["setField", "setCell"]);
+  });
+
+  it("reconnects with backoff after the server's own disconnect, only after server:shutdown", () => {
+    vi.useFakeTimers();
+    vi.spyOn(Math, "random").mockReturnValue(0.5);
+    const socket = new FakeSocket();
+    reconnectAfterShutdown(socket as unknown as Socket);
+    // A disconnect the server asks for at other times (such as a revoked session) is final.
+    socket.emit("disconnect", "io server disconnect");
+    vi.advanceTimersByTime(30_000);
+    expect(socket.connects).toBe(0);
+
+    socket.emit("server:shutdown", {});
+    socket.emit("disconnect", "io server disconnect");
+    vi.advanceTimersByTime(999);
+    expect(socket.connects).toBe(0);
+    vi.advanceTimersByTime(1);
+    expect(socket.connects).toBe(1);
+
+    // Once connected, the next shutdown starts from the first delay again.
+    socket.emit("connect");
+    socket.emit("server:shutdown", {});
+    socket.emit("disconnect", "io server disconnect");
+    vi.advanceTimersByTime(1000);
+    expect(socket.connects).toBe(2);
   });
 });

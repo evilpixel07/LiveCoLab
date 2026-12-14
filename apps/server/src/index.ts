@@ -7,6 +7,7 @@ import { AUTH_RATE_LIMITS } from "./auth/routes.js";
 import { loadConfig } from "./config.js";
 import { createDb } from "./db.js";
 import { serializeRequest } from "./logging.js";
+import { shutDown } from "./shutdown.js";
 
 // Local runs read the repository-root .env (from both src/ and dist/). Render sets real
 // environment variables, and variables already set always win over the file.
@@ -50,10 +51,15 @@ if (!hasWebBuild) {
 for (const signal of ["SIGINT", "SIGTERM"] as const) {
   process.once(signal, () => {
     app.log.info({ signal }, "shutting down");
-    void app
-      .close()
+    shutDown(app)
       .then(() => db.$disconnect())
-      .then(() => process.exit(0));
+      .then(
+        () => process.exit(0),
+        (err: unknown) => {
+          app.log.error({ err }, "shutdown failed");
+          process.exit(1);
+        },
+      );
   });
 }
 
