@@ -73,6 +73,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/charts/:id/access": "chart.manageAccess",
   "PUT /api/charts/:id/access": "chart.manageAccess",
   "GET /api/datasets/:id": "dataset.read",
+  "GET /api/datasets/:id/rows": "dataset.read",
+  "GET /api/workspaces/:id/datasets": "dataset.read",
 };
 
 /**

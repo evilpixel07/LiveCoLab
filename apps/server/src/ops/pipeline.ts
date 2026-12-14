@@ -255,6 +255,7 @@ async function insertRow(
   tx: Prisma.TransactionClient,
   op: Extract<DatasetOp, { kind: "insertRow" }>,
   columns: StoredColumn[],
+  rowCount: number,
 ): Promise<void> {
   const { datasetId, rowId, afterRowId } = op.target;
   const data: Record<string, CellValue> = {};
@@ -265,7 +266,7 @@ async function insertRow(
     data[columnId] = value;
   }
   const where = { datasetId };
-  if ((await tx.datasetRow.count({ where })) >= MAX_DATASET_ROWS) throw new OpRejected("invalid");
+  if (rowCount >= MAX_DATASET_ROWS) throw new OpRejected("invalid");
   const order = [{ position: "asc" as const }, { rowId: "asc" as const }];
   let before = "";
   let after: string | null;
@@ -304,6 +305,7 @@ async function insertRow(
     skipDuplicates: true,
   });
   if (inserted.count === 0) throw new OpRejected("invalid");
+  await tx.$executeRaw`UPDATE datasets SET row_count = row_count + 1 WHERE id = ${datasetId}::uuid`;
 }
 
 /** Deletes one row; `target_missing` when it is already gone. */
@@ -314,6 +316,7 @@ async function deleteRow(
   const { datasetId, rowId } = op.target;
   const deleted = await tx.datasetRow.deleteMany({ where: { datasetId, rowId } });
   if (deleted.count === 0) throw new OpRejected("target_missing");
+  await tx.$executeRaw`UPDATE datasets SET row_count = row_count - 1 WHERE id = ${datasetId}::uuid`;
 }
 
 /**
@@ -330,19 +333,19 @@ async function applyDatasetOp(
 ): Promise<{ revision: number; rooms: string[] }> {
   const { datasetId } = op.target;
   const [locked] = await tx.$queryRaw<
-    { revision: number; columns: Prisma.JsonValue; read_only: boolean }[]
+    { revision: number; columns: Prisma.JsonValue; read_only: boolean; row_count: number }[]
   >`
     UPDATE datasets AS d SET revision = d.revision + 1, updated_at = now()
     FROM charts AS c
     WHERE d.id = ${datasetId}::uuid AND d.workspace_id = ${workspaceId}::uuid
       AND c.id = ${op.chartId}::uuid AND c.dataset_id = d.id AND c.workspace_id = d.workspace_id
-    RETURNING d.revision, d.columns, d.read_only`;
+    RETURNING d.revision, d.columns, d.read_only, d.row_count`;
   if (locked === undefined) throw new OpRejected("forbidden");
   await afterLock();
   if (locked.read_only) throw new OpRejected("invalid");
   const columns = storedColumnsSchema.parse(locked.columns);
   if (op.kind === "setCell") await setCell(tx, op, columns);
-  else if (op.kind === "insertRow") await insertRow(tx, op, columns);
+  else if (op.kind === "insertRow") await insertRow(tx, op, columns, locked.row_count);
   else await deleteRow(tx, op);
   const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
   return { revision: locked.revision, rooms: charts.map((chart) => chartRoom(chart.id)) };

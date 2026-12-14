@@ -111,3 +111,15 @@ export {
   type WorkspaceRole,
   type WorkspaceSummary,
 } from "./workspaces.js";
+export {
+  DATASET_ROWS_PAGE,
+  DATASET_SOURCE_TYPES,
+  datasetListResponseSchema,
+  datasetResponseSchema,
+  datasetRowsQuerySchema,
+  datasetRowsResponseSchema,
+  datasetSummarySchema,
+  type DatasetRowsQuery,
+  type DatasetSourceType,
+  type DatasetSummary,
+} from "./datasets.js";

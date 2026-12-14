@@ -14,21 +14,22 @@ datasource db {
 }
 
 model User {
-  id                String        @id @default(uuid()) @db.Uuid
+  id                String         @id @default(uuid()) @db.Uuid
   /// Stored lowercased; the API lowercases before every insert and lookup.
-  email             String        @unique
-  displayName       String        @map("display_name")
+  email             String         @unique
+  displayName       String         @map("display_name")
   /// Argon2id hash in PHC string format. The plain password is never stored.
-  passwordHash      String        @map("password_hash")
-  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  passwordHash      String         @map("password_hash")
+  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
   sessions          Session[]
   memberships       Membership[]
   /// Workspaces this user created. A workspace keeps its creator, so a creator cannot be deleted.
   createdWorkspaces Workspace[]
-  createdInvites    Invite[]      @relation("InviteCreatedBy")
-  usedInvites       Invite[]      @relation("InviteUsedBy")
+  createdInvites    Invite[]       @relation("InviteCreatedBy")
+  usedInvites       Invite[]       @relation("InviteUsedBy")
   operations        Operation[]
   chartAccess       ChartAccess[]
+  importReports     ImportReport[]
 
   @@map("users")
 }
@@ -58,16 +59,17 @@ enum WorkspaceRole {
 }
 
 model Workspace {
-  id          String       @id @default(uuid()) @db.Uuid
-  name        String
-  createdById String       @map("created_by") @db.Uuid
-  createdBy   User         @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  memberships Membership[]
-  invites     Invite[]
-  datasets    Dataset[]
-  charts      Chart[]
-  operations  Operation[]
+  id            String         @id @default(uuid()) @db.Uuid
+  name          String
+  createdById   String         @map("created_by") @db.Uuid
+  createdBy     User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  memberships   Membership[]
+  invites       Invite[]
+  datasets      Dataset[]
+  charts        Chart[]
+  operations    Operation[]
+  importReports ImportReport[]
 
   @@map("workspaces")
 }
@@ -118,23 +120,43 @@ enum ChartType {
   @@map("chart_type")
 }
 
-/// A minimal dataset: columns with stable IDs and rows in `dataset_rows`. Charts are created with
-/// the Sample data; imports and the full dataset model replace this through later migrations.
+/// Where a dataset came from. `sample` is the Sample data a new chart starts with.
+enum DatasetSourceType {
+  sample
+  upload
+  open_meteo
+  frankfurter
+  copy
+
+  @@map("dataset_source_type")
+}
+
+/// A dataset: columns with stable IDs, rows in `dataset_rows` (the head state), and snapshots of
+/// past revisions in `dataset_snapshots` (ARCHITECTURE.md section 8).
 model Dataset {
-  id          String       @id @default(uuid()) @db.Uuid
-  workspaceId String       @map("workspace_id") @db.Uuid
-  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  name        String
+  id                  String            @id @default(uuid()) @db.Uuid
+  workspaceId         String            @map("workspace_id") @db.Uuid
+  workspace           Workspace         @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  name                String
   /// Assigned by the server only; starts at 1 and advances by 1 per committed dataset change.
-  revision    Int          @default(1)
+  revision            Int               @default(1)
   /// Ordered `[{id, name, type}]`; `id` is a stable UUID that rows use as their data keys.
-  columns     Json
+  columns             Json
   /// Public API sources are read-only: cell and row operations on them are rejected (`invalid`).
-  readOnly    Boolean      @default(false) @map("read_only")
-  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime     @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  rows        DatasetRow[]
-  charts      Chart[]
+  readOnly            Boolean           @default(false) @map("read_only")
+  sourceType          DatasetSourceType @map("source_type")
+  /// The dataset revision a restore last wrote; null until the first restore.
+  lastRestoreRevision Int?              @map("last_restore_revision")
+  /// Ordered transform steps (filter, sort, derived columns), applied when reading; `[]` for none.
+  pipeline            Json              @default("[]")
+  /// Rows in `dataset_rows`, kept in step by every change in the same transaction.
+  rowCount            Int               @default(0) @map("row_count")
+  createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt           DateTime          @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  rows                DatasetRow[]
+  charts              Chart[]
+  snapshots           DatasetSnapshot[]
+  importReports       ImportReport[]
 
   /// Lets charts reference (id, workspace_id), so a chart's dataset is always in its workspace.
   @@unique([id, workspaceId])
@@ -251,4 +273,60 @@ model Operation {
   @@index([chartId])
   @@index([workspaceId])
   @@map("operations")
+}
+
+/// Why a dataset snapshot was written.
+enum DatasetSnapshotReason {
+  created
+  import
+  refresh
+  checkpoint
+  restore
+
+  @@map("dataset_snapshot_reason")
+}
+
+/// A dataset's columns and rows at one revision, so a version can restore its exact data. Rows
+/// are a gzip-compressed JSON array of `{id, position, data}` in row order.
+model DatasetSnapshot {
+  datasetId String                @map("dataset_id") @db.Uuid
+  dataset   Dataset               @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  revision  Int
+  columns   Json
+  rows      Bytes
+  rowCount  Int                   @map("row_count")
+  reason    DatasetSnapshotReason
+  createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([datasetId, revision])
+  @@map("dataset_snapshots")
+}
+
+enum ImportStatus {
+  succeeded
+  partial
+  rejected
+
+  @@map("import_status")
+}
+
+/// The validation report of one file import. A rejected import of a new dataset has no dataset.
+model ImportReport {
+  id          String       @id @default(uuid()) @db.Uuid
+  workspaceId String       @map("workspace_id") @db.Uuid
+  workspace   Workspace    @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetId   String?      @map("dataset_id") @db.Uuid
+  dataset     Dataset?     @relation(fields: [datasetId], references: [id], onDelete: SetNull)
+  status      ImportStatus
+  /// `[{severity, row, column, message}]`, row and column when the issue has one.
+  issues      Json         @default("[]")
+  fileName    String       @map("file_name")
+  fileType    String       @map("file_type")
+  createdById String?      @map("created_by") @db.Uuid
+  createdBy   User?        @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([workspaceId, createdAt])
+  @@index([datasetId])
+  @@map("import_reports")
 }

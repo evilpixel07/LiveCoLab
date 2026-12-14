@@ -87,6 +87,8 @@ function resourceRequests(
       payload: { restricted: true, overrides: [] },
     },
     { method: "GET", url: `/api/datasets/${datasetId}` },
+    { method: "GET", url: `/api/datasets/${datasetId}/rows` },
+    { method: "GET", url: `/api/workspaces/${workspaceId}/datasets` },
     { method: "PATCH", url: `/api/workspaces/${workspaceId}`, payload: { name: "Taken over" } },
     { method: "GET", url: `/api/workspaces/${workspaceId}/members` },
     { method: "POST", url: `/api/workspaces/${workspaceId}/invites`, payload: { role: "admin" } },
@@ -199,6 +201,11 @@ describe("workspace isolation", () => {
       [`/api/invites/${inviteB}`, `/api/invites/${randomUUID()}`, "/api/invites/nope"],
       [`/api/charts/${chartB}`, `/api/charts/${randomUUID()}`, "/api/charts/nope"],
       [`/api/datasets/${datasetB}`, `/api/datasets/${randomUUID()}`, "/api/datasets/nope"],
+      [
+        `/api/datasets/${datasetB}/rows`,
+        `/api/datasets/${randomUUID()}/rows`,
+        "/api/datasets/nope/rows",
+      ],
     ];
     for (const urls of pairs) {
       const method = urls[0]?.startsWith("/api/invites") ? "DELETE" : "GET";
@@ -228,6 +235,8 @@ describe("role checks", () => {
       `/api/workspaces/${workspaceB}/charts`,
       `/api/charts/${chartB}`,
       `/api/datasets/${datasetB}`,
+      `/api/datasets/${datasetB}/rows`,
+      `/api/workspaces/${workspaceB}/datasets`,
     ]);
     // Chart creation is an editor action; charts/create.test.ts covers it for each role.
     const requests = resourceRequests(workspaceB, inviteB, chartB, datasetB, memberB).filter(

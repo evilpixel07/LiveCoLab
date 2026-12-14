@@ -60,6 +60,9 @@ function call(account: Account, method: "GET" | "POST" | "PUT", path: string, pa
 
 interface DatasetRead {
   dataset: { id: string; name: string; columns: { id: string; name: string }[] };
+}
+
+interface RowsRead {
   rows: { id: string; data: Record<string, unknown> }[];
 }
 
@@ -119,12 +122,17 @@ describe("restricting a chart", () => {
     const { admin, eve, val, outsider, xId, yId, datasetId } = await restrictedChartOnSharedData();
     const asAdmin = await call(admin, "GET", `/api/datasets/${datasetId}`);
     expect(asAdmin.statusCode).toBe(200);
+    const rowsAsAdmin = await call(admin, "GET", `/api/datasets/${datasetId}/rows`);
     for (const member of [eve, val]) {
       const read = await call(member, "GET", `/api/datasets/${datasetId}`);
       expect(read.statusCode).toBe(200);
       expect(read.json()).toEqual(asAdmin.json());
+      const rowsRead = await call(member, "GET", `/api/datasets/${datasetId}/rows`);
+      expect(rowsRead.statusCode).toBe(200);
+      expect(rowsRead.json()).toEqual(rowsAsAdmin.json());
     }
-    const { dataset, rows } = asAdmin.json<DatasetRead>();
+    const { dataset } = asAdmin.json<DatasetRead>();
+    const { rows } = rowsAsAdmin.json<RowsRead>();
     expect(dataset).toMatchObject({ id: datasetId, name: "Sample data", readOnly: false });
     expect(rows).toHaveLength(4);
 
@@ -142,12 +150,13 @@ describe("restricting a chart", () => {
       value: 999,
     })) as OpSubmitAck;
     expect(edited.ok).toBe(true);
-    const after = (await call(val, "GET", `/api/datasets/${datasetId}`)).json<DatasetRead>();
+    const after = (await call(val, "GET", `/api/datasets/${datasetId}/rows`)).json<RowsRead>();
     expect(after.rows[0]?.data[visits]).toBe(999);
     expect((await joinChart(eve, xId)).ack).toEqual({ ok: false, code: "not_found" });
 
     // Outside the workspace the dataset does not exist.
     expect((await call(outsider, "GET", `/api/datasets/${datasetId}`)).statusCode).toBe(404);
+    expect((await call(outsider, "GET", `/api/datasets/${datasetId}/rows`)).statusCode).toBe(404);
   });
 
   it("answers 404 for unknown and malformed dataset IDs and 401 without a session", async () => {

@@ -12,6 +12,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
+import { writeDatasetSnapshot } from "../datasets/snapshots.js";
 import { permissionGuard, workspaceLoader } from "../permissions/guard.js";
 import { chartLoader, chartOverrides } from "./access.js";
 import { readChartSnapshot } from "./snapshot.js";
@@ -196,10 +197,14 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
               workspaceId,
               name: SAMPLE_DATASET_NAME,
               columns: sample.columns,
+              sourceType: "sample",
+              rowCount: sample.rows.length,
               rows: { create: sample.rows },
             },
             select: { id: true },
           });
+          // Revision 1 is restorable from the start.
+          await writeDatasetSnapshot(tx, dataset.id, "created");
           return tx.chart.create({
             data: {
               workspaceId,

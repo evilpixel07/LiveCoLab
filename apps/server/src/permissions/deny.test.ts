@@ -123,9 +123,11 @@ beforeAll(async () => {
   inviteId = invite.json<{ invite: { id: string } }>().invite.id;
   const dataset = (await call(admin, "GET", `/api/datasets/${datasetId}`)).json<{
     dataset: { columns: { id: string; name: string }[] };
+  }>();
+  const page = (await call(admin, "GET", `/api/datasets/${datasetId}/rows`)).json<{
     rows: { id: string }[];
   }>();
-  rowId = dataset.rows[0]?.id ?? "";
+  rowId = page.rows[0]?.id ?? "";
   visits = dataset.dataset.columns.find((column) => column.name === "Visits")?.id ?? "";
 });
 
