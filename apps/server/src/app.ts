@@ -26,6 +26,8 @@ import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
 import type { OpTransactionLimits } from "./ops/pipeline.js";
 import { attachSocketServer } from "./socket/server.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
+import { noCheckpointYet, type BeforeDatasetReplace } from "./datasets/replaceHook.js";
+import { importConfirmRoutes } from "./import/confirm.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
@@ -60,6 +62,11 @@ export interface AppOptions {
    * Default 0: the header is ignored and `request.ip` is the socket's peer address.
    */
   trustProxyHops?: number;
+  /**
+   * Called before an import replaces a dataset's data or a chart switches datasets, inside that
+   * transaction (the forced checkpoint, T049). Default: does nothing yet.
+   */
+  beforeDatasetReplace?: BeforeDatasetReplace;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -190,7 +197,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
     { prefix: "/api" },
   );
-  await app.register(chartRoutes({ db: options.db }), { prefix: "/api" });
+  const beforeDatasetReplace = options.beforeDatasetReplace ?? noCheckpointYet;
+  await app.register(chartRoutes({ db: options.db, beforeDatasetReplace }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(
@@ -200,6 +208,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
     { prefix: "/api" },
   );
+  await app.register(importConfirmRoutes({ db: options.db, beforeDatasetReplace }), {
+    prefix: "/api",
+  });
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

@@ -154,6 +154,7 @@ export function chartChannel(socket: Socket): ChartChannel {
       socket.on("op:applied", applied);
       socket.on("op:rejected", rejected);
       socket.on("access:changed", accessChanged);
+      socket.on("dataset:updated", handlers.datasetUpdated);
       socket.on("connect", connected);
       socket.on("disconnect", disconnected);
       socket.on("server:shutdown", serverShutdown);
@@ -163,6 +164,7 @@ export function chartChannel(socket: Socket): ChartChannel {
         socket.off("op:applied", applied);
         socket.off("op:rejected", rejected);
         socket.off("access:changed", accessChanged);
+        socket.off("dataset:updated", handlers.datasetUpdated);
         socket.off("connect", connected);
         socket.off("disconnect", disconnected);
         socket.off("server:shutdown", serverShutdown);

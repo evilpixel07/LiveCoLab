@@ -16,8 +16,9 @@ export const OP_RATE_LIMIT = { burst: 30, perSecond: 10 } as const;
 
 /**
  * A cell value before it is checked against its column's type. `null` is the only stored form
- * of an empty cell, so an empty string parses to `null` (PRD decision D22). Server and client
- * both parse with this schema.
+ * of an empty cell, so an empty string parses to `null` (PRD decision D22). Text and `date`
+ * cells (`YYYY-MM-DD`) are strings, `number` cells numbers, `boolean` cells booleans. Server
+ * and client both parse with this schema.
  */
 export const cellValueSchema = z.union([
   z
@@ -25,6 +26,7 @@ export const cellValueSchema = z.union([
     .max(CELL_TEXT_MAX_LENGTH)
     .transform((text) => (text === "" ? null : text)),
   z.number(),
+  z.boolean(),
   z.null(),
 ]);
 export type CellValue = z.infer<typeof cellValueSchema>;

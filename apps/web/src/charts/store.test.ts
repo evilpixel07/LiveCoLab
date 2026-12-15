@@ -292,6 +292,29 @@ describe("ChartStore", () => {
     expect(channel.joins).toHaveLength(2);
   });
 
+  it("rejoins when an import replaces its dataset's data or the chart switches datasets", () => {
+    readyStore();
+    const updated = (payload: unknown) => channel.handlers?.datasetUpdated(payload);
+    // Not newer, another dataset, another chart, or malformed: nothing to do.
+    updated({ datasetId, datasetRevision: 1, reason: "import" });
+    updated({ datasetId: randomUUID(), datasetRevision: 5, reason: "import" });
+    updated({
+      datasetId: randomUUID(),
+      datasetRevision: 1,
+      reason: "switch",
+      chartId: randomUUID(),
+    });
+    updated({ datasetId });
+    expect(channel.joins).toHaveLength(1);
+    // Replaced data: a rejoin, whose snapshot has the new rows.
+    updated({ datasetId, datasetRevision: 2, reason: "import" });
+    expect(channel.joins).toHaveLength(2);
+    channel.answerJoin(snapshot({ datasetRevision: 2 }));
+    // This chart now uses another dataset.
+    updated({ datasetId: randomUUID(), datasetRevision: 1, reason: "switch", chartId });
+    expect(channel.joins).toHaveLength(3);
+  });
+
   it("detects a gap in the dataset revision separately from the chart revision", () => {
     const store = readyStore();
     channel.applied(cellApplied(2, 10));

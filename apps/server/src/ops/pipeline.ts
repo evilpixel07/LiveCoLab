@@ -2,6 +2,7 @@ import { performance } from "node:perf_hooks";
 import {
   MAX_DATASET_ROWS,
   OP_MAX_PAYLOAD_BYTES,
+  castImportCell,
   isValidChartConfig,
   opSubmitPayloadSchema,
   switchChartType,
@@ -221,11 +222,25 @@ function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
 const storedColumnsSchema = z.array(z.looseObject({ id: z.string(), type: z.string() }));
 type StoredColumn = z.infer<typeof storedColumnsSchema>[number];
 
+/**
+ * Whether `value` may be stored in a column of `type`: numbers in `number` columns, booleans in
+ * `boolean` columns, real calendar dates as `YYYY-MM-DD` in `date` columns, text in `string`
+ * columns, and empty (null) anywhere.
+ */
 function fitsColumn(type: string, value: CellValue): boolean {
   if (value === null) return true;
-  if (type === "number") return typeof value === "number";
-  if (type === "string") return typeof value === "string";
-  return false;
+  switch (type) {
+    case "number":
+      return typeof value === "number";
+    case "boolean":
+      return typeof value === "boolean";
+    case "date":
+      return typeof value === "string" && castImportCell(value, { type: "date" }) === value;
+    case "string":
+      return typeof value === "string";
+    default:
+      return false;
+  }
 }
 
 /** Sets one cell; `target_missing` when the row is gone. */

@@ -2,6 +2,7 @@ import {
   OP_RATE_LIMIT,
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
+  datasetUpdatedPayloadSchema,
   opSubmitPayloadSchema,
   switchChartType,
   type AccessChangedPayload,
@@ -99,6 +100,8 @@ export interface ChartChannelHandlers {
   applied: (payload: OpAppliedPayload) => void;
   rejected: (payload: OpRejectedPayload) => void;
   accessChanged: (payload: AccessChangedPayload) => void;
+  /** `dataset:updated`: data replaced by an import, or the chart switched datasets. */
+  datasetUpdated: (payload: unknown) => void;
   /** The connection came up, at first or after a drop; the socket is in no chart room yet. */
   connected: () => void;
   /** The connection dropped; Socket.IO keeps trying to reconnect. */
@@ -384,6 +387,7 @@ export class ChartStore {
       applied: (payload) => this.intake(payload),
       rejected: ({ opId, code }) => this.onRejected(opId, code),
       accessChanged: (payload) => this.onAccessChanged(payload),
+      datasetUpdated: (payload) => this.onDatasetUpdated(payload),
       connected: () => this.onConnected(),
       disconnected: () => this.onDisconnected(),
       serverShutdown: () => this.onServerShutdown(),
@@ -675,6 +679,23 @@ export class ChartStore {
     for (const committed of held) this.intake(committed);
     this.draining = false;
     this.update();
+  }
+
+  /**
+   * The dataset's data was replaced without operations (an import), or this chart now uses
+   * another dataset: rejoin, which answers with a snapshot of the new data. Pending edits are
+   * sent again after it, as after any resync; those aimed at rows that are gone are refused.
+   */
+  private onDatasetUpdated(payload: unknown): void {
+    const parsed = datasetUpdatedPayloadSchema.safeParse(payload);
+    const confirmed = this.confirmed;
+    if (!parsed.success || confirmed === null || !this.online || this.serverStopping) return;
+    const { datasetId, datasetRevision, chartId } = parsed.data;
+    const affected =
+      chartId === undefined
+        ? datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision
+        : chartId === this.chartId;
+    if (affected) this.join();
   }
 
   private onAccessChanged({ chartId, level }: AccessChangedPayload): void {

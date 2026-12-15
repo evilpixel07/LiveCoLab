@@ -6,19 +6,26 @@ import {
   SAMPLE_DATASET_NAME,
   can,
   chartCreateBodySchema,
+  chartUpdateBodySchema,
   type ChartType,
   type UserPrincipal,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
+import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
-import { permissionGuard, workspaceLoader } from "../permissions/guard.js";
-import { chartLoader, chartOverrides } from "./access.js";
+import type { DeliverySlot } from "../ops/ordered-delivery.js";
+import { authorize, permissionGuard, workspaceLoader } from "../permissions/guard.js";
+import { Refused } from "../refused.js";
+import { chartRoom } from "../socket/chart-room.js";
+import { chartLoader, chartOverrides, loadChartResource } from "./access.js";
 import { readChartSnapshot } from "./snapshot.js";
 
 export interface ChartRoutesOptions {
   db: Db;
+  /** Called before a chart switches datasets, inside that transaction (the forced checkpoint). */
+  beforeDatasetReplace: BeforeDatasetReplace;
 }
 
 const NOT_FOUND = { error: "not_found" } as const;
@@ -108,11 +115,12 @@ function sampleDataset(type: ChartType) {
   };
 }
 
-export function chartRoutes({ db }: ChartRoutesOptions) {
+export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
   const loadWorkspace = workspaceLoader(db);
   const listCharts = permissionGuard(db, "workspace.read", loadWorkspace);
   const createChart = permissionGuard(db, "chart.create", loadWorkspace);
   const viewChart = permissionGuard(db, "chart.view", chartLoader(db));
+  const editChart = permissionGuard(db, "chart.edit", chartLoader(db));
 
   return async function chartPlugin(app: FastifyInstance): Promise<void> {
     // The charts the caller may view, most recently updated first.
@@ -230,6 +238,86 @@ export function chartRoutes({ db }: ChartRoutesOptions) {
       // Deleted between the guard and this read.
       if (snapshot === null) return reply.code(404).send(NOT_FOUND);
       return snapshot;
+    });
+
+    // Switches the chart to another dataset of its workspace (AC-COL-03-3). Under the chart's
+    // revision row lock, `chart.edit` is checked again, `beforeDatasetReplace` checkpoints the
+    // chart as it was, and the chart's revision advances; after commit, in revision order with
+    // its operations, its room gets `dataset:updated` so viewers rejoin and load the new data.
+    // Mappings are kept: those naming columns the new dataset lacks show as missing.
+    app.patch("/charts/:id", { preHandler: editChart.preHandler }, async (request, reply) => {
+      const { session, resource } = editChart.access(request);
+      const parsed = chartUpdateBodySchema.safeParse(request.body);
+      if (!parsed.success) {
+        return reply.code(400).send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
+      }
+      const { datasetId } = parsed.data;
+      const { chartId, workspaceId } = resource;
+      const userId = session.user.id;
+      const scopeKey = `chart:${chartId}`;
+      const held: { slot?: DeliverySlot; ended?: boolean } = {};
+      let result: { chart: unknown; datasetRevision: number | null };
+      try {
+        result = await db.$transaction(async (tx) => {
+          const [locked] = await tx.$queryRaw<{ dataset_id: string }[]>`
+            SELECT dataset_id FROM charts
+            WHERE id = ${chartId}::uuid AND workspace_id = ${workspaceId}::uuid
+            FOR UPDATE`;
+          if (locked === undefined) throw new Refused(404, NOT_FOUND);
+          const current = await loadChartResource(tx, chartId, userId);
+          const access =
+            current === null ? null : await authorize(tx, userId, "chart.edit", current);
+          if (access === null || !access.ok) {
+            throw access?.reason === "forbidden"
+              ? new Refused(403, FORBIDDEN)
+              : new Refused(404, NOT_FOUND);
+          }
+          // The workspace comes from the stored chart; another workspace's dataset is not found.
+          const target = await tx.dataset.findFirst({
+            where: { id: datasetId, workspaceId },
+            select: { revision: true },
+          });
+          if (target === null) throw new Refused(400, NO_DATASET);
+          if (locked.dataset_id === datasetId) {
+            const chart = await tx.chart.findUniqueOrThrow({
+              where: { id: chartId },
+              select: summarySelect,
+            });
+            return { chart, datasetRevision: null };
+          }
+          if (held.ended === true) throw new Refused(503, { error: "unavailable" });
+          held.slot = app.delivery.reserve(scopeKey);
+          await beforeDatasetReplace(tx, {
+            datasetId: locked.dataset_id,
+            chartIds: [chartId],
+            reason: "switch",
+          });
+          const chart = await tx.chart.update({
+            where: { id: chartId },
+            data: { datasetId, revision: { increment: 1 } },
+            select: summarySelect,
+          });
+          return { chart, datasetRevision: target.revision };
+        });
+      } catch (err) {
+        // Rolled back: release the place in the delivery order without sending anything.
+        held.ended = true;
+        if (held.slot !== undefined) app.delivery.settle(scopeKey, held.slot, null);
+        if (err instanceof Refused) return reply.code(err.status).send(err.body);
+        throw err;
+      }
+      const { chart, datasetRevision } = result;
+      if (held.slot !== undefined && datasetRevision !== null) {
+        app.delivery.settle(scopeKey, held.slot, () => {
+          app.io.to(chartRoom(chartId)).emit("dataset:updated", {
+            datasetId,
+            datasetRevision,
+            reason: "switch",
+            chartId,
+          });
+        });
+      }
+      return { chart };
     });
   };
 }

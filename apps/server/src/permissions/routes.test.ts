@@ -70,12 +70,14 @@ const EXPECTED: Record<string, string> = {
   "GET /api/workspaces/:id/charts": "workspace.read",
   "POST /api/workspaces/:id/charts": "chart.create",
   "GET /api/charts/:id": "chart.view",
+  "PATCH /api/charts/:id": "chart.edit",
   "GET /api/charts/:id/access": "chart.manageAccess",
   "PUT /api/charts/:id/access": "chart.manageAccess",
   "GET /api/datasets/:id": "dataset.read",
   "GET /api/datasets/:id/rows": "dataset.read",
   "GET /api/workspaces/:id/datasets": "dataset.read",
   "POST /api/workspaces/:id/datasets/uploads": "dataset.import",
+  "POST /api/uploads/:uploadId/confirm": "dataset.import",
 };
 
 /**

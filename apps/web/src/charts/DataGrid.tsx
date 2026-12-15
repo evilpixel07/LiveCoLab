@@ -1,24 +1,13 @@
-import { CELL_TEXT_MAX_LENGTH, type CellValue, type DatasetColumn } from "@livecolab/shared";
+import { CELL_TEXT_MAX_LENGTH, type CellValue } from "@livecolab/shared";
 import { useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LockIcon, PlusIcon, TrashIcon } from "../components/icons";
+import { cellValue } from "./cellValue";
 import { CommitInput } from "./CommitInput";
 import { rowName, type ChartEdit, type ChartState } from "./store";
 
 function cellText(value: CellValue | undefined): string {
   return value === null || value === undefined ? "" : String(value);
-}
-
-/**
- * The value to send for a typed cell. An emptied cell is sent as "", which the shared operation
- * schema turns into null, the one stored form of an empty cell.
- */
-function cellValue(column: DatasetColumn, draft: string): { value: unknown } | { error: string } {
-  if (column.type !== "number") return { value: draft };
-  const text = draft.trim();
-  if (text === "") return { value: "" };
-  const number = Number(text);
-  return Number.isFinite(number) ? { value: number } : { error: "Enter a number." };
 }
 
 /**

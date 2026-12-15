@@ -43,6 +43,19 @@ export interface AccessChangedPayload {
   level: ChartLevel;
 }
 
+/**
+ * `dataset:updated`: a dataset's data changed without operations (an import replaced it), or a
+ * chart now uses another dataset (`reason: "switch"`, with `chartId`). Sent after commit to the
+ * rooms of the charts concerned; clients rejoin to get the new snapshot.
+ */
+export const datasetUpdatedPayloadSchema = z.object({
+  datasetId: z.string(),
+  datasetRevision: z.int().positive(),
+  reason: z.enum(["import", "switch"]),
+  chartId: z.string().optional(),
+});
+export type DatasetUpdatedPayload = z.infer<typeof datasetUpdatedPayloadSchema>;
+
 /** A dataset column: stable ID, display name, and value type. */
 export const datasetColumnSchema = z.object({ id: z.string(), name: z.string(), type: z.string() });
 export type DatasetColumn = z.infer<typeof datasetColumnSchema>;
@@ -69,7 +82,7 @@ export const chartSnapshotPayloadSchema = z.object({
   rows: z.array(
     z.object({
       id: z.string(),
-      data: z.record(z.string(), z.union([z.string(), z.number(), z.null()])),
+      data: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
     }),
   ),
   level: z.enum(["view", "edit", "manage"]),

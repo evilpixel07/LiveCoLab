@@ -31,6 +31,11 @@ export const chartCreateBodySchema = z.strictObject({
   datasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
 });
 
+/** `PATCH /api/charts/:id`: switch the chart to another dataset of its workspace. */
+export const chartUpdateBodySchema = z.strictObject({
+  datasetId: z.uuid({ error: "Choose a dataset in this workspace." }),
+});
+
 /** Longest text cell (ARCHITECTURE.md section 11.1). */
 export const CELL_TEXT_MAX_LENGTH = 1000;
 

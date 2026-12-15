@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
+import { datasetColumnSchema } from "./realtime.js";
 
 // File imports (ARCHITECTURE.md section 11.1): `POST /api/workspaces/:id/datasets/uploads` parses
 // a file into a preview kept for a while, and a later confirm turns it into a dataset.
@@ -240,6 +242,98 @@ export const uploadPreviewResponseSchema = z.object({
   }),
 });
 export type UploadPreviewResponse = z.infer<typeof uploadPreviewResponseSchema>;
+
+/** Longest dataset name, after trimming (PROPOSAL, D40). */
+export const DATASET_NAME_MAX_LENGTH = 100;
+
+/** The issues that lose non-empty values, which a confirm must acknowledge (D38, D39). */
+export const CONFIRMABLE_ISSUE_CODES = [
+  "type_mismatch",
+  "number_precision",
+  "extra_values",
+] as const;
+
+/** Acknowledges one issue that loses values: by its code and, for column issues, its column. */
+export const importAcknowledgementSchema = z.strictObject({
+  code: z.enum(CONFIRMABLE_ISSUE_CODES),
+  column: z.string().max(CELL_TEXT_MAX_LENGTH).optional(),
+});
+export type ImportAcknowledgement = z.infer<typeof importAcknowledgementSchema>;
+
+/**
+ * `POST /api/uploads/:uploadId/confirm`: the editor's type for each column of the upload, in
+ * order, with the order of slash dates for a `date` column that has them (required there), and
+ * an acknowledgement of each issue that loses values with those types. With `replaceDatasetId`
+ * the upload replaces that dataset's data (Replace data); otherwise it creates a dataset named
+ * `name`, or the file name without its extension.
+ */
+export const importConfirmBodySchema = z
+  .strictObject({
+    name: z
+      .string()
+      .trim()
+      .min(1, { error: "Enter a name." })
+      .max(DATASET_NAME_MAX_LENGTH, {
+        error: `Use at most ${DATASET_NAME_MAX_LENGTH} characters.`,
+      })
+      .optional(),
+    replaceDatasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
+    columns: z
+      .array(
+        z.strictObject({
+          type: z.enum(IMPORT_COLUMN_TYPES),
+          dateOrder: z.enum(DATE_ORDERS).optional(),
+        }),
+      )
+      .min(1)
+      .max(MAX_DATASET_COLUMNS),
+    acknowledge: z
+      .array(importAcknowledgementSchema)
+      .max(MAX_DATASET_COLUMNS + 1)
+      .default([]),
+  })
+  .refine((body) => body.name === undefined || body.replaceDatasetId === undefined, {
+    path: ["name"],
+    error: "Replacing data keeps the dataset’s name.",
+  });
+export type ImportConfirmBody = z.infer<typeof importConfirmBodySchema>;
+
+/** A stored import report, as the confirm and the upload return it. */
+export const importReportSchema = z.object({
+  id: z.string(),
+  status: z.enum(["succeeded", "partial", "rejected"]),
+  fileName: z.string(),
+  fileType: z.string(),
+  issues: z.array(importIssueSchema),
+});
+export type ImportReport = z.infer<typeof importReportSchema>;
+
+/**
+ * `201` (a new dataset) or `200` (Replace data) from a confirm: the dataset as imported and the
+ * stored report, `succeeded` or `partial` (imported with warnings).
+ */
+export const importConfirmResponseSchema = z.object({
+  dataset: z.object({
+    id: z.string(),
+    name: z.string(),
+    revision: z.number().int(),
+    rowCount: z.number().int(),
+    columns: z.array(datasetColumnSchema),
+  }),
+  report: importReportSchema,
+});
+export type ImportConfirmResponse = z.infer<typeof importConfirmResponseSchema>;
+
+/**
+ * `409` from a confirm: with the chosen types, these issues would lose values and were not
+ * acknowledged. Nothing was imported; the upload is still pending.
+ */
+export const importConfirmationRequiredSchema = z.object({
+  error: z.literal("confirmation_required"),
+  message: z.string(),
+  issues: z.array(importIssueSchema),
+});
+export type ImportConfirmationRequired = z.infer<typeof importConfirmationRequiredSchema>;
 
 /** `422` from an upload: nothing was kept but the import report, whose issues say why. */
 export const uploadRejectedResponseSchema = z.object({

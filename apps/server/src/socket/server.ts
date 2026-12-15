@@ -3,6 +3,7 @@ import {
   type AccessChangedPayload,
   type ChartLevel,
   type ChartReplayPayload,
+  type DatasetUpdatedPayload,
   type OpAppliedPayload,
   type OpRejectedPayload,
 } from "@livecolab/shared";
@@ -33,6 +34,7 @@ export interface ServerToClientEvents {
   "access:changed": (payload: AccessChangedPayload) => void;
   "op:applied": (payload: OpAppliedPayload) => void;
   "op:rejected": (payload: OpRejectedPayload) => void;
+  "dataset:updated": (payload: DatasetUpdatedPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
@@ -59,6 +61,11 @@ declare module "fastify" {
     io: RealtimeServer;
     /** Cuts off connected sockets when a session ends or access drops. */
     realtime: Revocation;
+    /**
+     * Each chart's and dataset's broadcasts in revision order (`chart:<id>`, `dataset:<id>`).
+     * A route that advances a revision reserves a slot while it holds the revision row lock.
+     */
+    delivery: OrderedDelivery;
     /**
      * Starts a graceful shutdown of the real-time layer: refuses new connections, sends
      * `server:shutdown` to every socket, and resolves `true` once every operation received so far
@@ -199,6 +206,7 @@ export function attachSocketServer(
 
   app.decorate("io", io);
   app.decorate("realtime", realtime);
+  app.decorate("delivery", delivery);
   app.decorate("drainRealtime", (timeoutMs: number) => {
     stopping = true;
     io.emit("server:shutdown", {});

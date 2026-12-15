@@ -163,11 +163,13 @@ const ORDER_NAMES: Record<DateOrder, string> = {
  * would leave them empty. In a number column, numbers a stored number cannot keep exactly get
  * their own `number_precision` warning: they are never rounded (D39). A date column without a chosen order counts a slash date as fitting
  * when it is valid in either order. Columns with slash dates get a `date_order` note. The confirm
- * checks again with the types and orders the editor chose.
+ * checks again with the types and orders the editor chose (`stage: "confirm"`), so its note says
+ * how the dates were read rather than inviting a change.
  */
 export function validateColumns(
   columns: readonly PreviewColumn[],
   cells: readonly RawCell[][],
+  stage: "preview" | "confirm" = "preview",
 ): ImportIssue[] {
   const issues: ImportIssue[] = [];
   columns.forEach((column, index) => {
@@ -229,9 +231,11 @@ export function validateColumns(
         severity: "note",
         column: column.name,
         message:
-          column.dateOrder === null
-            ? `Dates in "${column.name}" such as 03/04/2024 could be day/month/year or month/day/year. Choose which.`
-            : `Slash dates in "${column.name}" were read as ${ORDER_NAMES[column.dateOrder]}, the order they fit. You can change it.`,
+          stage === "confirm" && column.dateOrder !== null
+            ? `Slash dates in "${column.name}" were read as ${ORDER_NAMES[column.dateOrder]}.`
+            : column.dateOrder === null
+              ? `Dates in "${column.name}" such as 03/04/2024 could be day/month/year or month/day/year. Choose which.`
+              : `Slash dates in "${column.name}" were read as ${ORDER_NAMES[column.dateOrder]}, the order they fit. You can change it.`,
       });
     }
   });
