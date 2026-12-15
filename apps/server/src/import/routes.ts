@@ -7,6 +7,7 @@ import {
   UPLOAD_PREVIEW_ROWS,
   UPLOAD_RATE_LIMIT,
   UPLOAD_TTL_MS,
+  uploadSheetSchema,
   type ImportIssue,
   type UploadPreviewResponse,
   type UploadRejectedResponse,
@@ -16,6 +17,8 @@ import type { Db } from "../db.js";
 import { userTokenBuckets } from "../ops/pipeline.js";
 import { permissionGuard, workspaceLoader } from "../permissions/guard.js";
 import { readCsv } from "./csv.js";
+import { readExcel } from "./excel.js";
+import { readJson } from "./json.js";
 import { checkTable, errorIssue, type Checked, type CheckedTable } from "./table.js";
 
 const compress = promisify(gzip);
@@ -28,6 +31,16 @@ export interface ImportRoutesOptions {
 
 /** The extensions an upload may have (ARCHITECTURE.md section 11.1; Excel formats per D6). */
 const IMPORT_EXTENSIONS = new Set(["csv", "json", "xlsx", "xls"]);
+
+/** Extensions of Excel files, the only ones with sheets. */
+const EXCEL_EXTENSIONS = new Set(["xlsx", "xls"]);
+
+/** A parsed upload; Excel files add their sheet list and the sheet read. */
+interface ParsedUpload {
+  table: CheckedTable;
+  sheets?: string[];
+  sheet?: string;
+}
 
 function invalidUpload(message: string) {
   return { error: "invalid_input", message } as const;
@@ -48,8 +61,23 @@ function extensionOf(fileName: string): string {
   return dot <= 0 ? "" : fileName.slice(dot + 1).toLowerCase();
 }
 
-/** Reads the file by its extension; the parser then checks that the content matches it. */
-function parseUpload(fileType: string, bytes: Buffer): Checked<CheckedTable> {
+/** Reads the file by its extension; each parser then checks that the content matches it. */
+function parseUpload(
+  fileType: string,
+  bytes: Buffer,
+  sheet: string | undefined,
+): Checked<ParsedUpload> {
+  if (fileType === "xlsm") {
+    return {
+      ok: false,
+      issues: [
+        errorIssue(
+          "macros",
+          "Macro-enabled workbooks (.xlsm) are not accepted. Save a copy without macros as .xlsx and try again.",
+        ),
+      ],
+    };
+  }
   if (!IMPORT_EXTENSIONS.has(fileType)) {
     return {
       ok: false,
@@ -58,34 +86,45 @@ function parseUpload(fileType: string, bytes: Buffer): Checked<CheckedTable> {
       ],
     };
   }
-  if (fileType !== "csv") {
-    // JSON and Excel parsers come next (T031); until then they are refused plainly.
-    return {
-      ok: false,
-      issues: [
-        errorIssue(
-          "unsupported_type",
-          "JSON and Excel files cannot be imported yet. Save the data as CSV and try again.",
-        ),
-      ],
-    };
+  if (fileType === "xlsx" || fileType === "xls") {
+    const read = readExcel(bytes, fileType, sheet);
+    if (!read.ok) return read;
+    const table = checkTable(read.value.table);
+    return table.ok
+      ? {
+          ok: true,
+          value: { table: table.value, sheets: read.value.sheets, sheet: read.value.sheet },
+        }
+      : table;
   }
-  const read = readCsv(bytes);
-  return read.ok ? checkTable(read.value) : read;
+  const read = fileType === "csv" ? readCsv(bytes) : readJson(bytes);
+  if (!read.ok) return read;
+  const table = checkTable(read.value);
+  return table.ok ? { ok: true, value: { table: table.value } } : table;
 }
 
 /**
- * Reads the body's only part, a file in the field `file`, or says why the request is not a
- * single-file upload. The whole body is read, so a second part is noticed (and refused by the
- * parts limit) rather than ignored. `bytes` is null when the file is over `UPLOAD_MAX_BYTES`.
+ * Reads the body: an optional `sheet` field, then one file in the field `file`, and nothing else;
+ * or says why the request is not such an upload. The whole body is read, so a further part is
+ * noticed (and refused by the parts limit) rather than ignored. `bytes` is null when the file is
+ * over `UPLOAD_MAX_BYTES`.
  */
-async function readFilePart(
+async function readUploadParts(
   parts: AsyncIterable<Multipart>,
-): Promise<{ fileName: string; bytes: Buffer | null } | { invalid: string }> {
+): Promise<{ fileName: string; bytes: Buffer | null; sheet?: string } | { invalid: string }> {
   const notOneFile = { invalid: "Attach one file in the “file” field." };
+  let sheet: string | undefined;
   let read: { fileName: string; bytes: Buffer | null } | undefined;
   for await (const part of parts) {
-    if (read !== undefined || part.type !== "file" || part.fieldname !== "file") return notOneFile;
+    if (read !== undefined) return notOneFile;
+    if (part.type === "field") {
+      if (part.fieldname !== "sheet" || sheet !== undefined) return notOneFile;
+      const name = uploadSheetSchema.safeParse(part.valueTruncated ? null : part.value);
+      if (!name.success) return { invalid: "Choose a sheet from the workbook’s list." };
+      sheet = name.data;
+      continue;
+    }
+    if (part.fieldname !== "file") return notOneFile;
     const fileName = cleanFileName(part.filename);
     if (fileName === null) {
       return {
@@ -96,17 +135,20 @@ async function readFilePart(
       read = { fileName, bytes: await part.toBuffer() };
     } catch (err) {
       if (err instanceof Error && "code" in err && err.code === "FST_REQ_FILE_TOO_LARGE") {
-        return { fileName, bytes: null };
+        return { fileName, bytes: null, ...(sheet === undefined ? {} : { sheet }) };
       }
       throw err;
     }
   }
-  return read ?? notOneFile;
+  if (read === undefined) return notOneFile;
+  return { ...read, ...(sheet === undefined ? {} : { sheet }) };
 }
 
 /**
  * `POST /api/workspaces/:id/datasets/uploads` (`dataset.import`, editors and admins): one file
- * in the multipart field `file`, at most `UPLOAD_MAX_BYTES`, enforced while it streams in. The
+ * in the multipart field `file` (CSV, JSON, `.xlsx`, or `.xls`), optionally preceded by a `sheet`
+ * field naming the worksheet of an Excel file to read (the first by default), at most
+ * `UPLOAD_MAX_BYTES`, enforced while it streams in. The
  * file is parsed and checked, each column gets a suggested type checked against every row, and
  * only the parsed cells are kept, uncast, as a pending upload that a confirm can import until it
  * expires. A file that fails a check is answered 422 with a rejected
@@ -117,9 +159,16 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
   const allowUpload = userTokenBuckets(uploadLimit);
 
   return async function importPlugin(app: FastifyInstance): Promise<void> {
-    // Only this plugin's routes accept multipart bodies. One file part and nothing else.
+    // Only this plugin's routes accept multipart bodies: at most a sheet name, then one file.
     await app.register(fastifyMultipart, {
-      limits: { fileSize: UPLOAD_MAX_BYTES, files: 1, fields: 0, parts: 1, headerPairs: 20 },
+      limits: {
+        fileSize: UPLOAD_MAX_BYTES,
+        files: 1,
+        fields: 1,
+        parts: 2,
+        fieldSize: 256,
+        headerPairs: 20,
+      },
     });
 
     app.post(
@@ -137,18 +186,23 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
         if (!request.isMultipart()) {
           return reply.code(400).send(invalidUpload("Send the file as multipart/form-data."));
         }
-        let part: Awaited<ReturnType<typeof readFilePart>>;
+        let part: Awaited<ReturnType<typeof readUploadParts>>;
         try {
-          part = await readFilePart(request.parts());
+          part = await readUploadParts(request.parts());
         } catch (err) {
           request.log.info({ err }, "upload: malformed multipart body");
           return reply.code(400).send(invalidUpload("Attach one file in the “file” field."));
         }
         if ("invalid" in part) return reply.code(400).send(invalidUpload(part.invalid));
 
-        const { fileName, bytes } = part;
+        const { fileName, bytes, sheet } = part;
         const fileType = extensionOf(fileName);
-        const parsed: Checked<CheckedTable> =
+        if (sheet !== undefined && !EXCEL_EXTENSIONS.has(fileType)) {
+          return reply
+            .code(400)
+            .send(invalidUpload("Only Excel files (.xlsx or .xls) have sheets to choose from."));
+        }
+        const parsed: Checked<ParsedUpload> =
           bytes === null
             ? {
                 ok: false,
@@ -159,7 +213,7 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
                   ),
                 ],
               }
-            : parseUpload(fileType, bytes);
+            : parseUpload(fileType, bytes, sheet);
 
         if (!parsed.ok) {
           const report = await db.importReport.create({
@@ -187,7 +241,7 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
           return reply.code(422).send(body);
         }
 
-        const { columns, cells, issues } = parsed.value;
+        const { columns, cells, issues } = parsed.value.table;
         const now = new Date();
         const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
         // Expired uploads are removed as new ones arrive; a confirm also checks the expiry.
@@ -219,6 +273,9 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
             columns,
             rows: cells.slice(0, UPLOAD_PREVIEW_ROWS),
             issues,
+            ...(parsed.value.sheets === undefined
+              ? {}
+              : { sheets: parsed.value.sheets, sheet: parsed.value.sheet }),
           },
         };
         return reply.code(201).send(body);

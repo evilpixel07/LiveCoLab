@@ -1,0 +1,18 @@
+[
+  {
+    "city": "Oslo",
+    "population": 709037,
+    "capital": true
+  },
+  {
+    "population": 285601,
+    "city": "Bergen",
+    "capital": false
+  },
+  {
+    "city": "Trondheim",
+    "population": 212660,
+    "capital": false,
+    "founded": "0997-01-01"
+  }
+]

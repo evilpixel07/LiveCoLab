@@ -1,25 +1,12 @@
 import { randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
-import {
-  UPLOAD_MAX_BYTES,
-  UPLOAD_TTL_MS,
-  uploadPreviewResponseSchema,
-  uploadRejectedResponseSchema,
-  type ImportIssue,
-} from "@livecolab/shared";
-import type { FastifyInstance } from "fastify";
+import { UPLOAD_MAX_BYTES, UPLOAD_TTL_MS } from "@livecolab/shared";
 import { afterAll, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
 import { createDb } from "../db.js";
-import {
-  NO_AUTH_RATE_LIMITS,
-  TEST_APP_ORIGIN,
-  cookieValue,
-  injectWithCsrf,
-  multipartFile,
-} from "../test/http.js";
+import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, injectWithCsrf } from "../test/http.js";
+import { codes, fixture, uploadHelpers } from "../test/uploads.js";
 import { inferColumnType } from "./table.js";
 
 // CSV upload (V-DATA-01-1 upload part, V-DATA-04-1, V-SEC-07-1 uploads, V-SEC-08-1 files):
@@ -46,75 +33,8 @@ afterAll(async () => {
   await db.$disconnect();
 });
 
-const fixture = (name: string) => readFileSync(new URL(`./fixtures/${name}`, import.meta.url));
-
-async function register(label: string, on: FastifyInstance = app) {
-  const response = await injectWithCsrf(on, {
-    method: "POST",
-    url: "/api/auth/register",
-    payload: {
-      email: `${label}-${randomUUID()}@example.com`,
-      displayName: `${label} tester`,
-      password: "a long enough password",
-    },
-  });
-  expect(response.statusCode).toBe(201);
-  const userId = response.json<{ user: { id: string } }>().user.id;
-  return { session: cookieValue(response, SESSION_COOKIE), userId };
-}
-
-/** A new user's own workspace (they are its admin). */
-async function workspace(label: string, on: FastifyInstance = app) {
-  const owner = await register(label, on);
-  const created = await injectWithCsrf(on, {
-    method: "POST",
-    url: "/api/workspaces",
-    payload: { name: `${label} imports` },
-    cookies: { [SESSION_COOKIE]: owner.session },
-  });
-  return { ...owner, workspaceId: created.json<{ workspace: { id: string } }>().workspace.id };
-}
-
-function upload(
-  session: string | null,
-  workspaceId: string,
-  fileName: string,
-  content: Buffer | string,
-  options?: Parameters<typeof multipartFile>[2],
-  on: FastifyInstance = app,
-) {
-  const body = multipartFile(fileName, content, options);
-  return injectWithCsrf(on, {
-    method: "POST",
-    url: `/api/workspaces/${workspaceId}/datasets/uploads`,
-    payload: body.payload,
-    headers: body.headers,
-    ...(session === null ? {} : { cookies: { [SESSION_COOKIE]: session } }),
-  });
-}
-
-async function preview(session: string, workspaceId: string, fileName: string, content?: Buffer) {
-  const response = await upload(session, workspaceId, fileName, content ?? fixture(fileName));
-  expect(response.statusCode, response.body.slice(0, 300)).toBe(201);
-  return uploadPreviewResponseSchema.parse(response.json()).upload;
-}
-
-async function rejection(session: string, workspaceId: string, fileName: string, content?: Buffer) {
-  const response = await upload(session, workspaceId, fileName, content ?? fixture(fileName));
-  expect(response.statusCode, response.body.slice(0, 300)).toBe(422);
-  return uploadRejectedResponseSchema.parse(response.json());
-}
-
-const codes = (issues: ImportIssue[]) => issues.map((issue) => issue.code);
-
-/** What uploads stored for a workspace: pending uploads and import reports. */
-async function storedFor(workspaceId: string) {
-  const [pending, reports] = await Promise.all([
-    db.pendingUpload.findMany({ where: { workspaceId } }),
-    db.importReport.findMany({ where: { workspaceId } }),
-  ]);
-  return { pending, reports };
-}
+const { register, workspace, upload, preview, rejection, storedFor } = uploadHelpers(app, db);
+const limited = uploadHelpers(limitedApp, db);
 
 describe("valid CSV files", () => {
   it("previews the first 100 rows with inferred types and keeps the parsed cells for 30 minutes", async () => {
@@ -410,14 +330,10 @@ describe("rejected files", () => {
   it("rejects unsupported types, quotes that never close, and header-only files", async () => {
     const { session, workspaceId } = await workspace("unreadable");
     const text = Buffer.from("a,b\n1,2\n");
-    for (const name of ["data.txt", "data", "data.xlsm"]) {
+    for (const name of ["data.txt", "data", "data.csv.exe"]) {
       const body = await rejection(session, workspaceId, name, text);
       expect(codes(body.report.issues), name).toEqual(["unsupported_type"]);
     }
-    // JSON and Excel are refused plainly until their parsers exist.
-    expect(codes((await rejection(session, workspaceId, "data.json", text)).report.issues)).toEqual(
-      ["unsupported_type"],
-    );
     const quote = await rejection(
       session,
       workspaceId,
@@ -500,11 +416,11 @@ describe("permissions and limits", () => {
   });
 
   it("allows 10 uploads per user, then answers 429, without affecting other users", async () => {
-    const first = await workspace("limit-a", limitedApp);
-    const second = await workspace("limit-b", limitedApp);
+    const first = await limited.workspace("limit-a");
+    const second = await limited.workspace("limit-b");
     const csv = Buffer.from("a\n1\n");
     const send = (who: { session: string; workspaceId: string }) =>
-      upload(who.session, who.workspaceId, "a.csv", csv, undefined, limitedApp);
+      limited.upload(who.session, who.workspaceId, "a.csv", csv);
 
     for (let i = 0; i < 10; i += 1) expect((await send(first)).statusCode).toBe(201);
     const over = await send(first);

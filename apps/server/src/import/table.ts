@@ -24,6 +24,8 @@ import {
 export interface ParsedTable {
   header: string[];
   rows: string[][];
+  /** Issues the parser found on the way (such as JSON values kept as text), kept with the rest. */
+  issues?: ImportIssue[];
 }
 
 /** A cell as kept for the confirm: its trimmed text, or null when empty. */
@@ -39,7 +41,12 @@ export interface CheckedTable {
   issues: ImportIssue[];
 }
 
-export type Checked<T> = { ok: true; value: T } | { ok: false; issues: ImportIssue[] };
+export interface Rejected {
+  ok: false;
+  issues: ImportIssue[];
+}
+
+export type Checked<T> = { ok: true; value: T } | Rejected;
 
 /** Non-empty values per column that type inference looks at (ARCHITECTURE.md section 11.1). */
 const INFER_SAMPLE_SIZE = 1000;
@@ -235,6 +242,7 @@ function nameColumns(header: readonly string[]): { names: string[]; issues: Impo
 
 /** The fatal checks; every one that fails is reported, not just the first. */
 function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
+  if (header.length === 0) return [errorIssue("empty_file", "The file has no columns of data.")];
   const errors: ImportIssue[] = [];
   if (rows.length === 0) {
     errors.push(errorIssue("no_rows", "The file has a header row but no data rows."));
@@ -243,7 +251,7 @@ function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
     errors.push(
       errorIssue(
         "too_many_rows",
-        `The file has ${count(rows.length)} data rows; the limit is ${count(MAX_DATASET_ROWS)}.`,
+        `The file has more than ${count(MAX_DATASET_ROWS)} data rows, the limit.`,
       ),
     );
   }
@@ -306,6 +314,7 @@ export function checkTable(table: ParsedTable): Checked<CheckedTable> {
   if (errors.length > 0) return { ok: false, issues: errors };
 
   const { names, issues } = nameColumns(table.header);
+  issues.push(...(table.issues ?? []));
   const width = names.length;
   const shortRows: number[] = [];
   const extraRows: number[] = [];

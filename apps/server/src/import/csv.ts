@@ -1,37 +1,18 @@
 import Papa from "papaparse";
+import { readUtf8Text } from "./sniff.js";
 import { errorIssue, rowIssue, type Checked, type ParsedTable } from "./table.js";
 
 // CSV files (ARCHITECTURE.md section 11.1, step 2): UTF-8 text, with or without a byte order
 // mark, comma, semicolon, or tab delimited, the first row being the header.
 
 /**
- * Reads a CSV file's bytes into a header and data rows. The content must be UTF-8 text: a NUL
- * byte or an invalid UTF-8 sequence means the file is not a CSV file, whatever its extension.
- * Blank lines are skipped. A quote that is never closed makes the file unparseable.
+ * Reads a CSV file's bytes into a header and data rows. The content must be UTF-8 text
+ * (`readUtf8Text`), whatever the extension says. Blank lines are skipped. A quote that is never closed makes the file unparseable.
  */
 export function readCsv(bytes: Buffer): Checked<ParsedTable> {
-  if (bytes.length === 0) {
-    return { ok: false, issues: [errorIssue("empty_file", "The file is empty.")] };
-  }
-  let text: string;
-  try {
-    if (bytes.includes(0)) throw new TypeError("NUL byte");
-    // `fatal` rejects invalid UTF-8; the byte order mark, if any, is dropped.
-    text = new TextDecoder("utf-8", { fatal: true }).decode(bytes);
-  } catch {
-    return {
-      ok: false,
-      issues: [
-        errorIssue(
-          "content_mismatch",
-          "The file is not UTF-8 text, so it is not a CSV file. Save it as CSV (UTF-8) and try again.",
-        ),
-      ],
-    };
-  }
-  if (text.trim() === "") {
-    return { ok: false, issues: [errorIssue("empty_file", "The file is empty.")] };
-  }
+  const decoded = readUtf8Text(bytes, "CSV");
+  if (!decoded.ok) return decoded;
+  const text = decoded.value;
   const parsed = Papa.parse<string[]>(text, {
     header: false,
     delimitersToGuess: [",", ";", "\t"],

@@ -21,6 +21,15 @@ export const UPLOAD_RATE_LIMIT = { burst: 10, perSecond: 10 / 3600 } as const;
 /** Longest file name kept with an upload and its report, in characters. */
 export const UPLOAD_FILE_NAME_MAX_LENGTH = 255;
 
+/** Longest Excel worksheet name; an upload may name the sheet to read (D39). */
+export const UPLOAD_SHEET_NAME_MAX_LENGTH = 31;
+
+/** The optional `sheet` field of an upload: the worksheet of an Excel file to read. */
+export const uploadSheetSchema = z
+  .string()
+  .min(1)
+  .max(UPLOAD_SHEET_NAME_MAX_LENGTH, { error: "Choose a sheet from the workbook's list." });
+
 /** Column types an import infers (ARCHITECTURE.md section 11.1, step 3). */
 export const IMPORT_COLUMN_TYPES = ["number", "boolean", "date", "string"] as const;
 export type ImportColumnType = (typeof IMPORT_COLUMN_TYPES)[number];
@@ -122,10 +131,13 @@ export const IMPORT_ISSUE_CODES = [
   "too_many_rows",
   "too_many_columns",
   "cell_too_long",
-  // Warnings: imported, as partial. The last two need confirmation.
+  "macros",
+  "sheet_not_found",
+  // Warnings: imported, as partial. `type_mismatch` and `extra_values` need confirmation.
   "header_renamed",
   "type_mismatch",
   "extra_values",
+  "nested_json",
   // Notes.
   "short_rows",
   "date_order",
@@ -191,6 +203,9 @@ export const uploadPreviewResponseSchema = z.object({
     /** The first `UPLOAD_PREVIEW_ROWS` rows, one cell per column, as the file has them. */
     rows: z.array(z.array(previewCellSchema)),
     issues: z.array(importIssueSchema),
+    /** Excel only: every worksheet, for the sheet picker, and the one read. */
+    sheets: z.array(z.string()).optional(),
+    sheet: z.string().optional(),
   }),
 });
 export type UploadPreviewResponse = z.infer<typeof uploadPreviewResponseSchema>;

@@ -48,29 +48,44 @@ export function cookieValue(response: LightMyRequestResponse, name: string): str
 }
 
 /**
- * A multipart/form-data body with one file part, as a browser sends a file input. `extra` adds
- * parts after it, to test bodies that carry more than one file.
+ * A multipart/form-data body with one file part, as a browser sends a file input. `before` adds
+ * parts ahead of it (such as an upload's `sheet` field) and `extra` parts after it.
  */
+/** A further part of a multipart body: a text field, or a file when `fileName` is set. */
+export interface MultipartPart {
+  field: string;
+  fileName?: string;
+  content: string;
+}
+
 export function multipartFile(
   fileName: string,
   content: Buffer | string,
   {
     field = "file",
+    before = [],
     extra = [],
-  }: { field?: string; extra?: { field: string; fileName?: string; content: string }[] } = {},
+  }: {
+    field?: string;
+    before?: MultipartPart[];
+    extra?: MultipartPart[];
+  } = {},
 ): { payload: Buffer; headers: Record<string, string> } {
   const boundary = `----livecolab${Math.random().toString(16).slice(2)}`;
   const part = (name: string, file: string | undefined, body: Buffer | string) =>
     Buffer.concat([
       Buffer.from(
         `--${boundary}\r\nContent-Disposition: form-data; name="${name}"` +
-          (file === undefined ? "" : `; filename="${file}"`) +
-          `\r\nContent-Type: application/octet-stream\r\n\r\n`,
+          // Like a browser: a file part has a name and a type, a text field neither.
+          (file === undefined
+            ? "\r\n\r\n"
+            : `; filename="${file}"\r\nContent-Type: application/octet-stream\r\n\r\n`),
       ),
       Buffer.isBuffer(body) ? body : Buffer.from(body),
       Buffer.from("\r\n"),
     ]);
   const payload = Buffer.concat([
+    ...before.map((item) => part(item.field, item.fileName, item.content)),
     part(field, fileName, content),
     ...extra.map((item) => part(item.field, item.fileName, item.content)),
     Buffer.from(`--${boundary}--\r\n`),
