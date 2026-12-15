@@ -14,22 +14,23 @@ datasource db {
 }
 
 model User {
-  id                String         @id @default(uuid()) @db.Uuid
+  id                String          @id @default(uuid()) @db.Uuid
   /// Stored lowercased; the API lowercases before every insert and lookup.
-  email             String         @unique
-  displayName       String         @map("display_name")
+  email             String          @unique
+  displayName       String          @map("display_name")
   /// Argon2id hash in PHC string format. The plain password is never stored.
-  passwordHash      String         @map("password_hash")
-  createdAt         DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  passwordHash      String          @map("password_hash")
+  createdAt         DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
   sessions          Session[]
   memberships       Membership[]
   /// Workspaces this user created. A workspace keeps its creator, so a creator cannot be deleted.
   createdWorkspaces Workspace[]
-  createdInvites    Invite[]       @relation("InviteCreatedBy")
-  usedInvites       Invite[]       @relation("InviteUsedBy")
+  createdInvites    Invite[]        @relation("InviteCreatedBy")
+  usedInvites       Invite[]        @relation("InviteUsedBy")
   operations        Operation[]
   chartAccess       ChartAccess[]
   importReports     ImportReport[]
+  pendingUploads    PendingUpload[]
 
   @@map("users")
 }
@@ -59,17 +60,18 @@ enum WorkspaceRole {
 }
 
 model Workspace {
-  id            String         @id @default(uuid()) @db.Uuid
-  name          String
-  createdById   String         @map("created_by") @db.Uuid
-  createdBy     User           @relation(fields: [createdById], references: [id], onDelete: Restrict)
-  createdAt     DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
-  memberships   Membership[]
-  invites       Invite[]
-  datasets      Dataset[]
-  charts        Chart[]
-  operations    Operation[]
-  importReports ImportReport[]
+  id             String          @id @default(uuid()) @db.Uuid
+  name           String
+  createdById    String          @map("created_by") @db.Uuid
+  createdBy      User            @relation(fields: [createdById], references: [id], onDelete: Restrict)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+  memberships    Membership[]
+  invites        Invite[]
+  datasets       Dataset[]
+  charts         Chart[]
+  operations     Operation[]
+  importReports  ImportReport[]
+  pendingUploads PendingUpload[]
 
   @@map("workspaces")
 }
@@ -318,7 +320,7 @@ model ImportReport {
   datasetId   String?      @map("dataset_id") @db.Uuid
   dataset     Dataset?     @relation(fields: [datasetId], references: [id], onDelete: SetNull)
   status      ImportStatus
-  /// `[{severity, row, column, message}]`, row and column when the issue has one.
+  /// `[{code, severity, message, column?, rows?, rowCount?}]` (`importIssueSchema` in shared).
   issues      Json         @default("[]")
   fileName    String       @map("file_name")
   fileType    String       @map("file_type")
@@ -329,4 +331,28 @@ model ImportReport {
   @@index([workspaceId, createdAt])
   @@index([datasetId])
   @@map("import_reports")
+}
+
+/// A parsed file waiting to be confirmed (ARCHITECTURE.md section 11.1). Only the parsed cells are
+/// kept, never the file itself (PRD A8), and only until `expires_at` (30 minutes, PROPOSAL).
+model PendingUpload {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  createdById String    @map("created_by") @db.Uuid
+  createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
+  fileName    String    @map("file_name")
+  fileType    String    @map("file_type")
+  /// `[{name, type}]` in file order, with the inferred types.
+  columns     Json
+  rowCount    Int       @map("row_count")
+  /// Gzip-compressed JSON `[[cell, ...], ...]`: trimmed text or null, one entry per column.
+  cells       Bytes
+  issues      Json      @default("[]")
+  expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([workspaceId])
+  @@index([expiresAt])
+  @@map("pending_uploads")
 }

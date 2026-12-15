@@ -75,6 +75,7 @@ const EXPECTED: Record<string, string> = {
   "GET /api/datasets/:id": "dataset.read",
   "GET /api/datasets/:id/rows": "dataset.read",
   "GET /api/workspaces/:id/datasets": "dataset.read",
+  "POST /api/workspaces/:id/datasets/uploads": "dataset.import",
 };
 
 /**

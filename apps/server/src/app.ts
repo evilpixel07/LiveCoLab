@@ -21,6 +21,7 @@ import { chartAccessRoutes } from "./charts/accessRoutes.js";
 import { chartRoutes } from "./charts/routes.js";
 import { datasetRoutes } from "./datasets/routes.js";
 import { pingDb, type Db } from "./db.js";
+import { importRoutes } from "./import/routes.js";
 import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
 import type { OpTransactionLimits } from "./ops/pipeline.js";
 import { attachSocketServer } from "./socket/server.js";
@@ -45,6 +46,8 @@ export interface AppOptions {
   inviteRateLimit?: RateLimit;
   /** Overrides invite creations per admin. Default: `INVITE_CREATE_LIMIT`. */
   inviteCreateLimit?: { burst: number; perSecond: number };
+  /** Overrides file uploads per user. Default: `UPLOAD_RATE_LIMIT` (10 an hour). */
+  uploadLimit?: { burst: number; perSecond: number };
   /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
@@ -190,6 +193,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(chartRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(
+    importRoutes({
+      db: options.db,
+      ...(options.uploadLimit === undefined ? {} : { uploadLimit: options.uploadLimit }),
+    }),
+    { prefix: "/api" },
+  );
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {

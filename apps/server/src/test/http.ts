@@ -46,3 +46,34 @@ export function cookieValue(response: LightMyRequestResponse, name: string): str
   if (value === undefined) throw new Error(`response did not set the ${name} cookie`);
   return value;
 }
+
+/**
+ * A multipart/form-data body with one file part, as a browser sends a file input. `extra` adds
+ * parts after it, to test bodies that carry more than one file.
+ */
+export function multipartFile(
+  fileName: string,
+  content: Buffer | string,
+  {
+    field = "file",
+    extra = [],
+  }: { field?: string; extra?: { field: string; fileName?: string; content: string }[] } = {},
+): { payload: Buffer; headers: Record<string, string> } {
+  const boundary = `----livecolab${Math.random().toString(16).slice(2)}`;
+  const part = (name: string, file: string | undefined, body: Buffer | string) =>
+    Buffer.concat([
+      Buffer.from(
+        `--${boundary}\r\nContent-Disposition: form-data; name="${name}"` +
+          (file === undefined ? "" : `; filename="${file}"`) +
+          `\r\nContent-Type: application/octet-stream\r\n\r\n`,
+      ),
+      Buffer.isBuffer(body) ? body : Buffer.from(body),
+      Buffer.from("\r\n"),
+    ]);
+  const payload = Buffer.concat([
+    part(field, fileName, content),
+    ...extra.map((item) => part(item.field, item.fileName, item.content)),
+    Buffer.from(`--${boundary}--\r\n`),
+  ]);
+  return { payload, headers: { "content-type": `multipart/form-data; boundary=${boundary}` } };
+}

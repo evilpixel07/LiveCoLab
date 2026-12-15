@@ -17,6 +17,7 @@
     "@fastify/cookie": "11.1.5",
     "@fastify/csrf-protection": "8.0.2",
     "@fastify/helmet": "13.2.1",
+    "@fastify/multipart": "10.1.10",
     "@fastify/rate-limit": "11.3.0",
     "@fastify/static": "11.0.0",
     "@livecolab/shared": "workspace:*",
@@ -24,11 +25,13 @@
     "@prisma/client": "7.10.1",
     "argon2": "0.45.2",
     "fastify": "5.12.8",
+    "papaparse": "5.7.1",
     "pg": "8.23.1",
     "socket.io": "4.8.4",
     "zod": "4.6.7"
   },
   "devDependencies": {
+    "@types/papaparse": "5.5.3",
     "@types/pg": "8.23.1",
     "esbuild": "0.28.2",
     "prisma": "7.10.1",

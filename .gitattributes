@@ -1,2 +1,4 @@
 # Check out text files with LF so Prettier's default line ending matches on every OS.
 * text=auto eol=lf
+# Import fixtures are byte-exact: line endings, byte order marks, and binary content are the test.
+apps/server/src/import/fixtures/** -text
