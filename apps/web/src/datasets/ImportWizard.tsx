@@ -1,5 +1,7 @@
 import {
+  alreadyConfirmedSchema,
   DATASET_NAME_MAX_LENGTH,
+  UPLOAD_RATE_LIMIT,
   type ImportAcknowledgement,
   type ImportConfirmBody,
   type ImportConfirmResponse,
@@ -34,6 +36,9 @@ import {
 import { ImportPreview, needsDateOrder, type ColumnChoice } from "./ImportPreview";
 
 const NETWORK_ERROR = "Could not reach the server. Check your connection and try again.";
+// A confirm whose answer was lost may have imported; resending the same request is safe (D40).
+const LOST_ANSWER =
+  "The answer to your import did not arrive, so it may have gone through. Try again sends the same request: the server answers it without importing twice.";
 const GENERIC_ERROR = "Something went wrong. Try again.";
 
 /** The dataset whose data the wizard replaces, at the revision the editor is looking at. */
@@ -41,6 +46,7 @@ export interface ReplaceTarget {
   id: string;
   name: string;
   revision: number;
+  chartCount: number;
 }
 
 /** What Retry keeps: the file type, the sheet, the type choices by column name, and the name. */
@@ -54,7 +60,10 @@ interface Selections {
 type Result =
   | { kind: "imported"; response: ImportConfirmResponse }
   | { kind: "rejected"; report: RejectedReport }
-  | { kind: "failed"; title: string; message: string };
+  | { kind: "failed"; title: string; message: string; action: "Upload again" };
+
+const chartsText = (count: number) =>
+  `${count.toLocaleString()} ${count === 1 ? "chart" : "charts"}`;
 
 type Step =
   | { kind: "choose" }
@@ -64,6 +73,10 @@ type Step =
 const rowsText = (count: number) => `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
 
 const timeFormat = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
+const dateTimeFormat = new Intl.DateTimeFormat(undefined, {
+  dateStyle: "medium",
+  timeStyle: "medium",
+});
 
 function IssueList({ issues }: { issues: readonly ImportIssue[] }) {
   return (
@@ -84,6 +97,54 @@ function IssueList({ issues }: { issues: readonly ImportIssue[] }) {
           </div>
         </li>
       ))}
+    </ul>
+  );
+}
+
+/**
+ * The values a confirm would lose (D38), each with how many rows it affects, the column, and
+ * examples, and for a column issue a way back to that column's type or date order choice.
+ */
+function LossList({
+  issues,
+  columns,
+  onFix,
+}: {
+  issues: readonly ImportIssue[];
+  columns: readonly string[];
+  onFix: (columnIndex: number) => void;
+}) {
+  return (
+    <ul className="import-issues">
+      {issues.map((issue, index) => {
+        const column = issue.column === undefined ? -1 : columns.indexOf(issue.column);
+        const count = issue.rowCount ?? issue.rows?.length;
+        const facts = [
+          ...(issue.column === undefined ? [] : [`Column “${issue.column}”`]),
+          ...(count === undefined ? [] : [`${rowsText(count)} affected`]),
+          ...(issue.values === undefined || issue.values.length === 0
+            ? []
+            : [`Examples: ${issue.values.map((value) => `“${value}”`).join(", ")}`]),
+        ];
+        return (
+          <li key={index} className="import-issue import-issue-warning">
+            <AlertIcon small />
+            <div className="import-loss">
+              <p>{issue.message}</p>
+              <p className="meta">{facts.join(" · ")}</p>
+              {column < 0 ? (
+                issue.code === "extra_values" ? (
+                  <p className="meta">To keep these values, add their columns to the file.</p>
+                ) : null
+              ) : (
+                <button type="button" className="button" onClick={() => onFix(column)}>
+                  Change “{issue.column}”
+                </button>
+              )}
+            </div>
+          </li>
+        );
+      })}
     </ul>
   );
 }
@@ -158,7 +219,7 @@ export function ImportWizard({
 
   async function upload(file: File, sheet: string | undefined, keepName = false) {
     setBusy("uploading");
-    setError(null);
+    clearConfirmation();
     const form = new FormData();
     // The server reads the sheet field before the file, and takes one only with a workbook.
     if (sheet !== undefined && /\.xlsx?$/i.test(file.name)) form.append("sheet", sheet);
@@ -192,9 +253,7 @@ export function ImportWizard({
         }
         setNameError(undefined);
         setOrderErrors({});
-        setToAcknowledge(null);
         setLatest(null);
-        setLastBody(null);
         setStep({ kind: "preview", upload: preview, file });
         setBusy(null);
         return;
@@ -211,12 +270,33 @@ export function ImportWizard({
     setBusy(null);
   }
 
+  /**
+   * Forgets the acknowledgements and any request waiting to be resent: they belong to the file,
+   * sheet, and column choices they were made for, and any of those changing voids them.
+   */
+  function clearConfirmation() {
+    setToAcknowledge(null);
+    setLastBody(null);
+    setError(null);
+  }
+
+  /** Leaves the lost-values list for the column's date order or type choice. */
+  function fixColumn(index: number) {
+    setToAcknowledge(null);
+    window.requestAnimationFrame(() => {
+      const target =
+        document.getElementById(`column-order-${index}`) ??
+        document.getElementById(`column-type-${index}`);
+      target?.focus();
+    });
+  }
+
   function changeChoice(index: number, choice: ColumnChoice) {
     if (step.kind !== "preview") return;
     const column = step.upload.columns[index];
     setChoices((current) => current.map((old, at) => (at === index ? choice : old)));
     setOrderErrors(({ [index]: _, ...rest }) => rest);
-    setToAcknowledge(null);
+    clearConfirmation();
     if (column !== undefined) {
       setSelections((current) => ({
         ...current,
@@ -264,6 +344,17 @@ export function ImportWizard({
           setToAcknowledge(issues);
           return;
         }
+        const confirmed = alreadyConfirmedSchema.safeParse(answer).data;
+        if (confirmed !== undefined) {
+          finish({
+            kind: "failed",
+            title: "This upload was already imported",
+            message:
+              "An earlier confirm of this upload went through with other choices; its dataset is on the Datasets screen. To import the file with these choices, upload it again.",
+            action: "Upload again",
+          });
+          return;
+        }
         const revision = parseDatasetChanged(answer);
         if (revision !== null && replace !== undefined) {
           setToAcknowledge(null);
@@ -285,7 +376,9 @@ export function ImportWizard({
         finish({
           kind: "failed",
           title: "This upload has expired",
-          message: "Uploads are kept for 30 minutes. Upload the file again to import it.",
+          message:
+            "Uploads are kept for 30 minutes before they are imported. Upload the file again to import it.",
+          action: "Upload again",
         });
         return;
       }
@@ -293,7 +386,7 @@ export function ImportWizard({
     } catch {
       // The import may have happened with its answer lost; "Try again" resends this request.
       setBusy(null);
-      setError(NETWORK_ERROR);
+      setError(LOST_ANSWER);
     }
   }
 
@@ -465,6 +558,7 @@ export function ImportWizard({
               <select
                 id={sheetId}
                 className="field-input"
+                aria-describedby={`${sheetId}-hint`}
                 value={preview.sheet}
                 disabled={busy !== null}
                 onChange={(event) => {
@@ -479,6 +573,10 @@ export function ImportWizard({
                   </option>
                 ))}
               </select>
+              <p id={`${sheetId}-hint`} className="meta">
+                Another sheet uploads the file again, which counts toward your{" "}
+                {UPLOAD_RATE_LIMIT.burst} uploads per hour.
+              </p>
             </div>
           )}
           {replace === undefined ? (
@@ -503,8 +601,15 @@ export function ImportWizard({
               )}
             </div>
           ) : (
-            <p className="meta">
-              Replaces every row of “{replace.name}”. Charts using it show the new data.
+            <p className="import-replace-summary">
+              Replaces every row of <strong>“{replace.name}”</strong>, used by{" "}
+              {chartsText(replace.chartCount)}.{" "}
+              {replace.chartCount === 0
+                ? ""
+                : replace.chartCount === 1
+                  ? "That chart shows the new data. "
+                  : "Those charts show the new data. "}
+              <span className="meta">You are replacing revision {replace.revision}.</span>
             </p>
           )}
         </div>
@@ -526,13 +631,17 @@ export function ImportWizard({
         {toAcknowledge === null ? null : (
           <FocusedSection title="Some values would be lost" tone="warning">
             <p>
-              With these column types, the values below would be left empty or dropped. Import
-              anyway, or go back and change the types.
+              With these column types and date orders, the values below would be left empty or
+              dropped. Change a column to keep them, or import anyway.
             </p>
-            <IssueList issues={toAcknowledge} />
+            <LossList
+              issues={toAcknowledge}
+              columns={preview.columns.map((column) => column.name)}
+              onFix={fixColumn}
+            />
             <div className="import-actions">
               <button type="button" className="button" onClick={() => setToAcknowledge(null)}>
-                Change types
+                Back to preview
               </button>
               <button
                 type="button"
@@ -548,9 +657,13 @@ export function ImportWizard({
         {latest === null ? null : (
           <FocusedSection title="This dataset changed since you opened it" tone="warning">
             <p>
-              Someone changed “{latest.name}” while you were reviewing this file. It now has{" "}
-              {rowsText(latest.rowCount)}. Its first rows are below; replace them with this file if
-              that is still right.
+              Someone changed “{latest.name}” while you were reviewing this file. It is now at
+              revision {latest.revision}, updated{" "}
+              <time dateTime={latest.updatedAt}>
+                {dateTimeFormat.format(new Date(latest.updatedAt))}
+              </time>
+              , with {rowsText(latest.rowCount)}. Its first rows are below. Confirm again to replace
+              this revision with your file.
             </p>
             <div className="preview-table-wrap">
               <table className="data-table">
@@ -589,13 +702,16 @@ export function ImportWizard({
                   confirm([], latest.revision);
                 }}
               >
-                Replace the latest data
+                Confirm replace again
               </button>
             </div>
           </FocusedSection>
         )}
         {feedback}
-        {toAcknowledge !== null || latest !== null ? null : (
+        {/* While a lost answer can be resent, only the identical request is offered. */}
+        {toAcknowledge !== null ||
+        latest !== null ||
+        (lastBody !== null && error !== null) ? null : (
           <div className="import-actions">
             <button type="button" className="button" onClick={retry}>
               Choose another file
@@ -715,7 +831,7 @@ function ImportResult({
           Back to datasets
         </button>
         <button type="button" className="button button-primary" onClick={onRetry}>
-          Retry
+          {rejected ? "Retry" : result.action}
         </button>
       </div>
     </FocusedSection>

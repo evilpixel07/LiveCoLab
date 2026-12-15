@@ -84,6 +84,7 @@ export function parseDatasetChanged(body: unknown): number | null {
 export interface LatestDataset {
   name: string;
   revision: number;
+  updatedAt: string;
   rowCount: number;
   columns: { id: string; name: string }[];
   rows: Record<string, unknown>[];
@@ -96,6 +97,7 @@ export function parseLatest(dataset: unknown, rows: unknown): LatestDataset | nu
   return {
     name: meta.name,
     revision: page.revision,
+    updatedAt: meta.updatedAt,
     rowCount: meta.rowCount,
     columns: meta.columns,
     rows: page.rows.map((row) => row.data),

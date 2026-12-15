@@ -187,10 +187,26 @@ test("confirms values that would be lost, then imports as partial", async ({
     await panel.getByLabel("Dataset name").fill(`Amounts ${Date.now()}`);
     await panel.getByRole("button", { name: "Import 12 rows" }).click();
     const lost = panel.getByRole("region", { name: "Some values would be lost" });
-    await expect(lost).toContainText("“n/a”");
-    await expect(lost).toContainText("more values than the header");
+    // Each loss says how many rows it affects, with examples, so the types can be fixed.
+    await expect(lost).toContainText("Column “amount” · 1 row affected · Examples: “n/a”");
+    await expect(lost).toContainText("1 row affected · Examples: “extra”");
     await expectNoAxeViolations(page);
     await attachScreenshot(page, testInfo, "values that would be lost");
+
+    // Back to preview, then importing again: nothing was acknowledged, so it asks again.
+    await lost.getByRole("button", { name: "Back to preview" }).click();
+    await expect(lost).toBeHidden();
+    await panel.getByRole("button", { name: "Import 12 rows" }).click();
+    await expect(lost).toContainText("“n/a”");
+
+    // Fixing the column clears the acknowledgements; the next confirm lists only what is left.
+    await lost.getByRole("button", { name: "Change “amount”" }).click();
+    await expect(lost).toBeHidden();
+    await expect(panel.getByLabel("Type of amount")).toBeFocused();
+    await panel.getByLabel("Type of amount").selectOption("string");
+    await panel.getByRole("button", { name: "Import 12 rows" }).click();
+    await expect(lost).toContainText("“extra”");
+    await expect(lost).not.toContainText("“n/a”");
     await lost.getByRole("button", { name: "Import anyway" }).click();
     await expect(panel.getByRole("heading", { name: "Imported with warnings" })).toBeVisible();
     await expect(panel).toContainText("12 rows and 3 columns");
@@ -212,6 +228,9 @@ test("shows a rejected import, and Retry keeps the file type, sheet, and types",
     const panel = wizard(page);
     await panel.getByLabel("File type").selectOption("excel");
     await panel.getByLabel("File", { exact: true }).setInputFiles(fixtures("book.xlsx"));
+    await expect(panel.getByLabel("Sheet")).toHaveAccessibleDescription(
+      "Another sheet uploads the file again, which counts toward your 10 uploads per hour.",
+    );
     await panel.getByLabel("Sheet").selectOption("Notes");
     await expect(panel.getByRole("cell", { name: "Budget" })).toBeVisible();
     const firstColumn = panel.locator('select[id="column-type-0"]');
@@ -269,6 +288,9 @@ test("Replace data reaches a collaborator's open chart, after reviewing a newer 
     buffer: Buffer.from("region,visits\nNorth,42\nSouth,7\n"),
   });
   await expect(panel.getByRole("button", { name: "Replace data" })).toBeVisible();
+  await expect(panel).toContainText(
+    `Replaces every row of “${name}”, used by 1 chart. That chart shows the new data. You are replacing revision 1.`,
+  );
 
   // Meanwhile the dataset moves on to revision 2, which B sees.
   await importCsv(b.context.request, "other.csv", "region,visits\nNorth,9\n", {
@@ -281,12 +303,80 @@ test("Replace data reaches a collaborator's open chart, after reviewing a newer 
   await panel.getByRole("button", { name: "Replace data" }).click();
   const changed = panel.getByRole("region", { name: "This dataset changed since you opened it" });
   await expect(changed.getByRole("cell", { name: "9" })).toBeVisible();
+  await expect(changed).toContainText("It is now at revision 2, updated");
+  await expect(changed.locator("time")).toHaveAttribute("datetime", /^\d{4}-\d{2}-\d{2}T/);
   await expectNoAxeViolations(a.page);
   await attachScreenshot(a.page, testInfo, "stale replace");
-  await changed.getByRole("button", { name: "Replace the latest data" }).click();
+  await changed.getByRole("button", { name: "Confirm replace again" }).click();
   await expect(panel.getByRole("heading", { name: "Import succeeded" })).toBeVisible();
 
   // B's open chart shows the new rows without reloading.
   await expect(grid.getByLabel("visits, North")).toHaveValue("42");
   await expect(grid.getByLabel("visits, South")).toHaveValue("7");
+});
+
+test("Try again resends a confirm whose answer was lost, and an expired upload offers Upload again", async ({
+  browser,
+}, testInfo) => {
+  const editor = await newEditor(browser);
+  const context = await browser.newContext({ storageState: editor });
+  const page = await context.newPage();
+  try {
+    await openDatasets(page);
+    await page.getByRole("button", { name: "Import data" }).click();
+    const panel = wizard(page);
+    await panel.getByLabel("File", { exact: true }).setInputFiles(fixtures("valid.csv"));
+    const name = `Lost answer ${Date.now()}`;
+    await panel.getByLabel("Dataset name").fill(name);
+
+    // The first confirm reaches the server and imports, but its answer never arrives.
+    const sent: string[] = [];
+    await page.route("**/api/uploads/*/confirm", async (route) => {
+      sent.push(route.request().postData() ?? "");
+      if (sent.length === 1) {
+        await route.fetch();
+        await route.abort("failed");
+      } else {
+        await route.continue();
+      }
+    });
+    await panel.getByRole("button", { name: /^Import [\d,]+ rows$/ }).click();
+    const lost = panel.getByRole("alert");
+    await expect(lost).toContainText("may have gone through");
+    await expect(lost).not.toContainText("Nothing was imported");
+    // Only the identical request is offered while the answer is unknown.
+    await expect(panel.getByRole("button", { name: /^Import [\d,]+ rows$/ })).toBeHidden();
+    await expectNoAxeViolations(page);
+    await attachScreenshot(page, testInfo, "lost answer");
+    await lost.getByRole("button", { name: "Try again" }).click();
+    await expect(panel.getByRole("heading", { name: "Import succeeded" })).toBeVisible();
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toBe(sent[0]);
+    const list = await context.request.get(`/api/workspaces/${workspaceId()}/datasets`);
+    const { datasets } = (await list.json()) as { datasets: { name: string; revision: number }[] };
+    expect(datasets.filter((dataset) => dataset.name === name)).toEqual([
+      expect.objectContaining({ revision: 1 }),
+    ]);
+    await page.unroute("**/api/uploads/*/confirm");
+
+    // An upload that expired before its confirm: Upload again, and no claim about the import.
+    await panel.getByRole("button", { name: "Back to datasets" }).click();
+    await page.getByRole("button", { name: "Import data" }).click();
+    await panel.getByLabel("File", { exact: true }).setInputFiles(fixtures("valid.csv"));
+    await page.route("**/api/uploads/*/confirm", (route) =>
+      route.fulfill({
+        status: 410,
+        contentType: "application/json",
+        body: JSON.stringify({ error: "upload_expired", message: "This upload has expired." }),
+      }),
+    );
+    await panel.getByRole("button", { name: /^Import [\d,]+ rows$/ }).click();
+    await expect(panel.getByRole("heading", { name: "This upload has expired" })).toBeFocused();
+    await expect(panel).not.toContainText("Nothing was imported");
+    await expect(panel.getByRole("button", { name: "Retry" })).toHaveCount(0);
+    await panel.getByRole("button", { name: "Upload again" }).click();
+    await expect(panel.getByLabel("File", { exact: true })).toBeVisible();
+  } finally {
+    await context.close();
+  }
 });

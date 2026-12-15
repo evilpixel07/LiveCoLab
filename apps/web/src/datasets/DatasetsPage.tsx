@@ -192,6 +192,7 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
                                 id: dataset.id,
                                 name: dataset.name,
                                 revision: dataset.revision,
+                                chartCount: dataset.chartCount,
                               },
                             })
                           }
