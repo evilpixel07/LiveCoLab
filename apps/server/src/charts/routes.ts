@@ -7,6 +7,10 @@ import {
   can,
   chartCreateBodySchema,
   chartUpdateBodySchema,
+  mappingIssues,
+  type DatasetColumn,
+  type DatasetResource,
+  type MappingIssue,
   type ChartType,
   type UserPrincipal,
 } from "@livecolab/shared";
@@ -241,10 +245,11 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
     });
 
     // Switches the chart to another dataset of its workspace (AC-COL-03-3). Under the chart's
-    // revision row lock, `chart.edit` is checked again, `beforeDatasetReplace` checkpoints the
-    // chart as it was, and the chart's revision advances; after commit, in revision order with
-    // its operations, its room gets `dataset:updated` so viewers rejoin and load the new data.
-    // Mappings are kept: those naming columns the new dataset lacks show as missing.
+    // revision row lock, `chart.edit` on the chart and `dataset.read` on the target are checked
+    // against stored records, `beforeDatasetReplace` checkpoints the chart as it was, and the
+    // chart's revision advances; after commit, in revision order with its operations, its room
+    // gets `dataset:updated` so viewers load a full snapshot of the new data. Every setting is
+    // kept; the answer lists the mappings the new dataset cannot serve, to be redone (D40).
     app.patch("/charts/:id", { preHandler: editChart.preHandler }, async (request, reply) => {
       const { session, resource } = editChart.access(request);
       const parsed = chartUpdateBodySchema.safeParse(request.body);
@@ -256,7 +261,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
       const userId = session.user.id;
       const scopeKey = `chart:${chartId}`;
       const held: { slot?: DeliverySlot; ended?: boolean } = {};
-      let result: { chart: unknown; datasetRevision: number | null };
+      let result: { chart: unknown; datasetRevision: number | null; mappings: MappingIssue[] };
       try {
         result = await db.$transaction(async (tx) => {
           const [locked] = await tx.$queryRaw<{ dataset_id: string }[]>`
@@ -275,15 +280,34 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
           // The workspace comes from the stored chart; another workspace's dataset is not found.
           const target = await tx.dataset.findFirst({
             where: { id: datasetId, workspaceId },
-            select: { revision: true },
+            select: { revision: true, columns: true },
           });
           if (target === null) throw new Refused(400, NO_DATASET);
+          const readable: DatasetResource = { kind: "dataset", workspaceId, datasetId };
+          if (!(await authorize(tx, userId, "dataset.read", readable)).ok) {
+            throw new Refused(403, FORBIDDEN);
+          }
+          const stored = await tx.chart.findUniqueOrThrow({
+            where: { id: chartId },
+            select: { type: true, config: true },
+          });
+          const config =
+            typeof stored.config === "object" &&
+            stored.config !== null &&
+            !Array.isArray(stored.config)
+              ? stored.config
+              : {};
+          const mappings = mappingIssues(
+            stored.type,
+            config,
+            target.columns as unknown as DatasetColumn[],
+          );
           if (locked.dataset_id === datasetId) {
             const chart = await tx.chart.findUniqueOrThrow({
               where: { id: chartId },
               select: summarySelect,
             });
-            return { chart, datasetRevision: null };
+            return { chart, datasetRevision: null, mappings };
           }
           if (held.ended === true) throw new Refused(503, { error: "unavailable" });
           held.slot = app.delivery.reserve(scopeKey);
@@ -297,7 +321,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
             data: { datasetId, revision: { increment: 1 } },
             select: summarySelect,
           });
-          return { chart, datasetRevision: target.revision };
+          return { chart, datasetRevision: target.revision, mappings };
         });
       } catch (err) {
         // Rolled back: release the place in the delivery order without sending anything.
@@ -306,7 +330,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
         if (err instanceof Refused) return reply.code(err.status).send(err.body);
         throw err;
       }
-      const { chart, datasetRevision } = result;
+      const { chart, datasetRevision, mappings } = result;
       if (held.slot !== undefined && datasetRevision !== null) {
         app.delivery.settle(scopeKey, held.slot, () => {
           app.io.to(chartRoom(chartId)).emit("dataset:updated", {
@@ -317,7 +341,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
           });
         });
       }
-      return { chart };
+      return { chart, mappings };
     });
   };
 }

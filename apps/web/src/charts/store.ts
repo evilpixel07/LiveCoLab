@@ -683,19 +683,21 @@ export class ChartStore {
 
   /**
    * The dataset's data was replaced without operations (an import), or this chart now uses
-   * another dataset: rejoin, which answers with a snapshot of the new data. Pending edits are
-   * sent again after it, as after any resync; those aimed at rows that are gone are refused.
+   * another dataset: rejoin, which answers with a snapshot of the new data. After a switch the
+   * join is a full one, without the old dataset's revision: the snapshot brings the new dataset's
+   * ID and revision, taken as they are even when that revision is lower. Pending edits are sent
+   * again after it, as after any resync; those aimed at rows that are gone are refused.
    */
   private onDatasetUpdated(payload: unknown): void {
     const parsed = datasetUpdatedPayloadSchema.safeParse(payload);
     const confirmed = this.confirmed;
     if (!parsed.success || confirmed === null || !this.online || this.serverStopping) return;
     const { datasetId, datasetRevision, chartId } = parsed.data;
-    const affected =
-      chartId === undefined
-        ? datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision
-        : chartId === this.chartId;
-    if (affected) this.join();
+    if (chartId !== undefined) {
+      if (chartId === this.chartId) this.join(true);
+      return;
+    }
+    if (datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision) this.join();
   }
 
   private onAccessChanged({ chartId, level }: AccessChangedPayload): void {

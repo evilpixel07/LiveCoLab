@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import {
+  datasetChangedSchema,
   importConfirmResponseSchema,
   importConfirmationRequiredSchema,
   type DatasetUpdatedPayload,
@@ -173,11 +174,20 @@ describe("confirming a new dataset", () => {
       createdById: userId,
     });
 
-    // The upload is used up; the dataset can be charted.
-    expect(await db.pendingUpload.count({ where: { id: upload.id } })).toBe(0);
-    expect((await confirm(session, upload.id, { columns: asSuggested(upload) })).statusCode).toBe(
-      404,
-    );
+    // A retry of the same request, its response lost, gets the same answer and imports nothing
+    // again. The upload keeps a receipt instead of its cells; other choices are refused.
+    const retry = await confirm(session, upload.id, { columns: asSuggested(upload) });
+    expect(retry.statusCode).toBe(201);
+    expect(retry.json()).toEqual(response.json());
+    expect(await db.dataset.count({ where: { workspaceId, sourceType: "upload" } })).toBe(1);
+    expect(await db.importReport.count({ where: { datasetId: dataset.id } })).toBe(1);
+    const receipt = await db.pendingUpload.findUniqueOrThrow({ where: { id: upload.id } });
+    expect(receipt.cells).toHaveLength(0);
+    const other = await confirm(session, upload.id, {
+      columns: upload.columns.map(() => ({ type: "string" })),
+    });
+    expect(other.statusCode).toBe(409);
+    expect(other.json()).toMatchObject({ error: "already_confirmed", datasetId: dataset.id });
     await chartOn(session, workspaceId, dataset.id);
   });
 
@@ -360,7 +370,10 @@ describe("confirming a new dataset", () => {
     const columns = asSuggested(upload);
     const invalid: object[] = [
       { columns: columns.slice(1) },
-      { columns, name: "x", replaceDatasetId: randomUUID() },
+      { columns, name: "x", replaceDatasetId: randomUUID(), expectedDatasetRevision: 1 },
+      { columns, replaceDatasetId: randomUUID() },
+      { columns, expectedDatasetRevision: 1 },
+      { columns, replaceDatasetId: randomUUID(), expectedDatasetRevision: 0 },
       { columns, name: "   " },
       { columns, extra: true },
       { columns: [{ type: "text" }] },
@@ -389,7 +402,10 @@ describe("confirming a new dataset", () => {
     const expired = await confirm(session, upload.id, { columns });
     expect(expired.statusCode).toBe(410);
     expect(expired.json()).toMatchObject({ error: "upload_expired" });
-    expect(await db.pendingUpload.count({ where: { id: upload.id } })).toBe(0);
+    // 410 while the record exists; a new upload clears expired ones, and then it is unknown.
+    expect((await confirm(session, upload.id, { columns })).statusCode).toBe(410);
+    await preview(session, workspaceId, "valid.csv");
+    expect((await confirm(session, upload.id, { columns })).statusCode).toBe(404);
     expect(await db.dataset.count({ where: { workspaceId, sourceType: "upload" } })).toBe(0);
   });
 });
@@ -409,7 +425,7 @@ describe("Replace data", () => {
       workspaceId,
       "new.csv",
       "visits,region,notes\n5,Far North,first\n6,Far South,second\n",
-      { replaceDatasetId: original.id },
+      { replaceDatasetId: original.id, expectedDatasetRevision: 1 },
     );
     expect(dataset).toMatchObject({ id: original.id, name: "valid", revision: 2, rowCount: 2 });
     const idOf = (columns: { id: string; name: string }[], name: string) =>
@@ -458,7 +474,11 @@ describe("Replace data", () => {
     const chartId = await chartOn(session, workspaceId, original.id);
     const { updates } = await watch(session, chartId);
     const upload = await preview(session, workspaceId, "new.csv", Buffer.from("visits\n1\n"));
-    const payload = { columns: asSuggested(upload), replaceDatasetId: original.id };
+    const payload = {
+      columns: asSuggested(upload),
+      replaceDatasetId: original.id,
+      expectedDatasetRevision: 1,
+    };
 
     failHook = true;
     try {
@@ -496,6 +516,7 @@ describe("Replace data", () => {
     const denied = await confirm(editor.session, upload.id, {
       columns: asSuggested(upload),
       replaceDatasetId: original.id,
+      expectedDatasetRevision: 1,
     });
     expect(denied.statusCode).toBe(403);
     expect(await db.dataset.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({
@@ -520,16 +541,135 @@ describe("Replace data", () => {
     const upload = await preview(session, workspaceId, "new.csv", Buffer.from("a\n1\n"));
     const columns = asSuggested(upload);
 
-    const foreign = await confirm(session, upload.id, { columns, replaceDatasetId: theirs.id });
+    const foreign = await confirm(session, upload.id, {
+      columns,
+      replaceDatasetId: theirs.id,
+      expectedDatasetRevision: 1,
+    });
     expect(foreign.statusCode).toBe(400);
     expect(foreign.json()).toMatchObject({ fields: { replaceDatasetId: expect.any(String) } });
-    const locked = await confirm(session, upload.id, { columns, replaceDatasetId: mine.id });
+    const locked = await confirm(session, upload.id, {
+      columns,
+      replaceDatasetId: mine.id,
+      expectedDatasetRevision: 1,
+    });
     expect(locked.statusCode).toBe(409);
     expect(locked.json()).toMatchObject({ error: "read_only" });
     expect(await db.dataset.findUniqueOrThrow({ where: { id: theirs.id } })).toMatchObject({
       revision: 1,
     });
     expect(await db.pendingUpload.count({ where: { id: upload.id } })).toBe(1);
+  });
+
+  it("refuses a stale replace with 409, keeping the upload for a confirm against the latest revision", async () => {
+    const { session, workspaceId } = await workspace("replace-stale");
+    const original = (await imported(session, workspaceId, "valid.csv")).dataset;
+    const reviewed = await preview(session, workspaceId, "mine.csv", Buffer.from("visits\n1\n"));
+    // Someone else replaces the data after this editor reviewed revision 1.
+    await imported(session, workspaceId, "theirs.csv", "visits\n2\n", {
+      replaceDatasetId: original.id,
+      expectedDatasetRevision: 1,
+    });
+    const calls = hookCalls.length;
+    const payload = { columns: asSuggested(reviewed), replaceDatasetId: original.id };
+
+    const stale = await confirm(session, reviewed.id, { ...payload, expectedDatasetRevision: 1 });
+    expect(stale.statusCode).toBe(409);
+    expect(datasetChangedSchema.parse(stale.json())).toMatchObject({
+      error: "dataset_changed",
+      datasetRevision: 2,
+    });
+    expect(hookCalls).toHaveLength(calls);
+    expect(await db.dataset.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({
+      revision: 2,
+    });
+    const kept = await db.pendingUpload.findUniqueOrThrow({ where: { id: reviewed.id } });
+    expect(kept.receipt).toBeNull();
+    expect(kept.cells.length).toBeGreaterThan(0);
+
+    // After reviewing revision 2, the same upload replaces it.
+    const fresh = await confirm(session, reviewed.id, { ...payload, expectedDatasetRevision: 2 });
+    expect(fresh.statusCode).toBe(200);
+    expect(importConfirmResponseSchema.parse(fresh.json()).dataset.revision).toBe(3);
+  });
+
+  it("answers a retried replace from its receipt: one revision, one report, one broadcast", async () => {
+    const { session, workspaceId } = await workspace("replace-retry");
+    const original = (await imported(session, workspaceId, "valid.csv")).dataset;
+    const chartId = await chartOn(session, workspaceId, original.id);
+    const { updates } = await watch(session, chartId);
+    const upload = await preview(session, workspaceId, "new.csv", Buffer.from("visits\n1\n"));
+    const payload = {
+      columns: asSuggested(upload),
+      replaceDatasetId: original.id,
+      expectedDatasetRevision: 1,
+    };
+    const calls = hookCalls.length;
+
+    const first = await confirm(session, upload.id, payload);
+    expect(first.statusCode).toBe(200);
+    // The response was lost; the client sends the same request again, keys in another order.
+    const retry = await confirm(session, upload.id, {
+      expectedDatasetRevision: 1,
+      replaceDatasetId: original.id,
+      columns: payload.columns,
+    });
+    expect(retry.statusCode).toBe(200);
+    expect(retry.json()).toEqual(first.json());
+
+    expect(await db.dataset.findUniqueOrThrow({ where: { id: original.id } })).toMatchObject({
+      revision: 2,
+      rowCount: 1,
+    });
+    expect(await db.importReport.count({ where: { datasetId: original.id } })).toBe(2);
+    expect(hookCalls).toHaveLength(calls + 1);
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    await pause(200);
+    expect(updates).toHaveLength(1);
+  });
+
+  it("keeps same-named column IDs and lists the chart mappings a replace breaks", async () => {
+    const { session, workspaceId } = await workspace("replace-mappings");
+    const original = (await imported(session, workspaceId, "valid.csv")).dataset;
+    const id = (name: string) => original.columns.find((column) => column.name === name)?.id ?? "";
+    const mapped = await chartOn(session, workspaceId, original.id);
+    await db.chart.update({
+      where: { id: mapped },
+      data: {
+        title: "Visits by region",
+        config: {
+          encoding: { x: id("region"), y: [id("visits")], series: id("active") },
+          filters: { shared: [{ columnId: id("date"), op: "isEmpty" }] },
+        },
+      },
+    });
+    // A chart with nothing mapped has nothing to redo.
+    await chartOn(session, workspaceId, original.id);
+
+    // "visits" is now text, "region" and "date" are gone, "active" is still there.
+    const { affectedCharts, dataset } = await imported(
+      session,
+      workspaceId,
+      "new.csv",
+      "visits,active\nmany,true\nfew,false\n",
+      { replaceDatasetId: original.id, expectedDatasetRevision: 1 },
+    );
+    expect(dataset.columns.find((column) => column.name === "visits")).toEqual({
+      id: id("visits"),
+      name: "visits",
+      type: "string",
+    });
+    expect(affectedCharts).toEqual([
+      {
+        id: mapped,
+        title: "Visits by region",
+        mappings: [
+          { field: "encoding.x", columnId: id("region"), reason: "missing" },
+          { field: "encoding.y", columnId: id("visits"), reason: "type" },
+          { field: "filters.shared", columnId: id("date"), reason: "missing" },
+        ],
+      },
+    ]);
   });
 });
 
@@ -593,6 +733,55 @@ describe("switching a chart's dataset", () => {
     }
     expect(await db.chart.findUniqueOrThrow({ where: { id: chartId } })).toMatchObject({
       datasetId: from.id,
+    });
+  });
+
+  it("loads a dataset with a lower revision as a full snapshot, and lists mappings to redo", async () => {
+    const { session, workspaceId } = await workspace("switch-lower");
+    const from = (await imported(session, workspaceId, "valid.csv")).dataset;
+    for (const revision of [1, 2]) {
+      await imported(session, workspaceId, "more.csv", "region,visits\nNorth,1\n", {
+        replaceDatasetId: from.id,
+        expectedDatasetRevision: revision,
+      });
+    }
+    const to = (await imported(session, workspaceId, "rows.json")).dataset;
+    const region = from.columns.find((column) => column.name === "region")?.id ?? "";
+    const chartId = await chartOn(session, workspaceId, from.id);
+    await db.chart.update({
+      where: { id: chartId },
+      data: { config: { encoding: { x: region }, colorScheme: "teal" } },
+    });
+    const { socket, updates } = await watch(session, chartId);
+    const snapshots: { chart: { dataset: { id: string } }; datasetRevision: number }[] = [];
+    socket.on("chart:snapshot", (payload: (typeof snapshots)[number]) => snapshots.push(payload));
+    const before = await db.chart.findUniqueOrThrow({ where: { id: chartId } });
+
+    const response = await call(session, "PATCH", `/api/charts/${chartId}`, { datasetId: to.id });
+    expect(response.statusCode).toBe(200);
+    expect(response.json()).toMatchObject({
+      mappings: [{ field: "encoding.x", columnId: region, reason: "missing" }],
+    });
+    // Unrelated settings stay as they were.
+    expect((await db.chart.findUniqueOrThrow({ where: { id: chartId } })).config).toEqual({
+      encoding: { x: region },
+      colorScheme: "teal",
+    });
+    await vi.waitFor(() => expect(updates).toHaveLength(1));
+    expect(updates[0]).toMatchObject({ datasetId: to.id, datasetRevision: 1 });
+
+    // A client still holding the old dataset's revision 3 rejoins: it gets a full snapshot of
+    // the new dataset at revision 1, never a replay.
+    const sinceOld = await socket.emitWithAck("chart:join", {
+      chartId,
+      sinceRevision: before.revision,
+      sinceDatasetRevision: 3,
+    });
+    expect(sinceOld).toMatchObject({ ok: true });
+    await vi.waitFor(() => expect(snapshots.length).toBeGreaterThan(0));
+    expect(snapshots.at(-1)).toMatchObject({
+      chart: { dataset: { id: to.id } },
+      datasetRevision: 1,
     });
   });
 });

@@ -349,6 +349,10 @@ model PendingUpload {
   /// Gzip-compressed JSON `[[cell, ...], ...]`: trimmed text or null, one entry per column.
   cells       Bytes
   issues      Json      @default("[]")
+  /// After confirm: the status code and body it answered, replayed to a retry of the same request.
+  receipt     Json?
+  /// After confirm: SHA-256 of the confirm request, so only the same request gets the receipt.
+  requestHash String?   @map("request_hash")
   expiresAt   DateTime  @map("expires_at") @db.Timestamptz(3)
   createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
 

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
+import { mappingIssueSchema } from "./chartMappings.js";
 import { datasetColumnSchema } from "./realtime.js";
 
 // File imports (ARCHITECTURE.md section 11.1): `POST /api/workspaces/:id/datasets/uploads` parses
@@ -264,8 +265,9 @@ export type ImportAcknowledgement = z.infer<typeof importAcknowledgementSchema>;
  * `POST /api/uploads/:uploadId/confirm`: the editor's type for each column of the upload, in
  * order, with the order of slash dates for a `date` column that has them (required there), and
  * an acknowledgement of each issue that loses values with those types. With `replaceDatasetId`
- * the upload replaces that dataset's data (Replace data); otherwise it creates a dataset named
- * `name`, or the file name without its extension.
+ * the upload replaces that dataset's data (Replace data), but only if the dataset is still at
+ * `expectedDatasetRevision`, the revision the editor reviewed; otherwise it creates a dataset
+ * named `name`, or the file name without its extension.
  */
 export const importConfirmBodySchema = z
   .strictObject({
@@ -278,6 +280,7 @@ export const importConfirmBodySchema = z
       })
       .optional(),
     replaceDatasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
+    expectedDatasetRevision: z.int().positive().optional(),
     columns: z
       .array(
         z.strictObject({
@@ -295,7 +298,15 @@ export const importConfirmBodySchema = z
   .refine((body) => body.name === undefined || body.replaceDatasetId === undefined, {
     path: ["name"],
     error: "Replacing data keeps the dataset’s name.",
-  });
+  })
+  .refine(
+    (body) =>
+      (body.replaceDatasetId === undefined) === (body.expectedDatasetRevision === undefined),
+    {
+      path: ["expectedDatasetRevision"],
+      error: "Replacing data needs the dataset revision you reviewed, and only then.",
+    },
+  );
 export type ImportConfirmBody = z.infer<typeof importConfirmBodySchema>;
 
 /** A stored import report, as the confirm and the upload return it. */
@@ -308,9 +319,19 @@ export const importReportSchema = z.object({
 });
 export type ImportReport = z.infer<typeof importReportSchema>;
 
+/** A chart whose mappings a change broke: by a removed column, or a column no longer a number. */
+export const affectedChartSchema = z.object({
+  id: z.string(),
+  title: z.string(),
+  mappings: z.array(mappingIssueSchema),
+});
+export type AffectedChart = z.infer<typeof affectedChartSchema>;
+
 /**
  * `201` (a new dataset) or `200` (Replace data) from a confirm: the dataset as imported and the
- * stored report, `succeeded` or `partial` (imported with warnings).
+ * stored report, `succeeded` or `partial` (imported with warnings). After Replace data,
+ * `affectedCharts` lists the charts using the dataset whose mappings it broke (D40). A retry of
+ * the same request gets this same answer again (D40).
  */
 export const importConfirmResponseSchema = z.object({
   dataset: z.object({
@@ -321,6 +342,7 @@ export const importConfirmResponseSchema = z.object({
     columns: z.array(datasetColumnSchema),
   }),
   report: importReportSchema,
+  affectedCharts: z.array(affectedChartSchema),
 });
 export type ImportConfirmResponse = z.infer<typeof importConfirmResponseSchema>;
 
@@ -334,6 +356,25 @@ export const importConfirmationRequiredSchema = z.object({
   issues: z.array(importIssueSchema),
 });
 export type ImportConfirmationRequired = z.infer<typeof importConfirmationRequiredSchema>;
+
+/**
+ * `409` from a Replace data confirm: the dataset is no longer at `expectedDatasetRevision`.
+ * Nothing changed and the upload is still pending; review the dataset at `datasetRevision`, then
+ * confirm again with it.
+ */
+export const datasetChangedSchema = z.object({
+  error: z.literal("dataset_changed"),
+  message: z.string(),
+  datasetRevision: z.number().int(),
+});
+export type DatasetChanged = z.infer<typeof datasetChangedSchema>;
+
+/** `409` from a confirm: the upload was already confirmed with a different request. */
+export const alreadyConfirmedSchema = z.object({
+  error: z.literal("already_confirmed"),
+  message: z.string(),
+  datasetId: z.string(),
+});
 
 /** `422` from an upload: nothing was kept but the import report, whose issues say why. */
 export const uploadRejectedResponseSchema = z.object({

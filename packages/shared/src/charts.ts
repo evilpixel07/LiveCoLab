@@ -31,7 +31,10 @@ export const chartCreateBodySchema = z.strictObject({
   datasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
 });
 
-/** `PATCH /api/charts/:id`: switch the chart to another dataset of its workspace. */
+/**
+ * `PATCH /api/charts/:id`: switch the chart to another dataset of its workspace. The answer has
+ * the chart and its `mappings` the new dataset cannot serve, which need to be redone (D40).
+ */
 export const chartUpdateBodySchema = z.strictObject({
   datasetId: z.uuid({ error: "Choose a dataset in this workspace." }),
 });

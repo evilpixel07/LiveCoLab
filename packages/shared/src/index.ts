@@ -127,6 +127,12 @@ export {
   type DatasetSummary,
 } from "./datasets.js";
 export {
+  mappingIssueSchema,
+  mappingIssues,
+  newMappingIssues,
+  type MappingIssue,
+} from "./chartMappings.js";
+export {
   CONFIRMABLE_ISSUE_CODES,
   DATASET_NAME_MAX_LENGTH,
   DATE_ORDERS,
@@ -146,6 +152,9 @@ export {
   UPLOAD_TTL_MS,
   castImportCell,
   importAcknowledgementSchema,
+  affectedChartSchema,
+  alreadyConfirmedSchema,
+  datasetChangedSchema,
   importConfirmBodySchema,
   importConfirmResponseSchema,
   importConfirmationRequiredSchema,
@@ -159,6 +168,8 @@ export {
   uploadRejectedResponseSchema,
   uploadSheetSchema,
   type DateOrder,
+  type AffectedChart,
+  type DatasetChanged,
   type ImportAcknowledgement,
   type ImportCellValue,
   type ImportConfirmBody,

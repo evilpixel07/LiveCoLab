@@ -52,6 +52,7 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
 /** A fake socket: records what the store sends and lets the test deliver server events. */
 class FakeChannel implements ChartChannel {
   joins: ((ack: ChartJoinAck) => void)[] = [];
+  joinPayloads: ChartJoinPayload[] = [];
   leaves = 0;
   submits: { op: OpSubmitPayload; ack: (ack: OpSubmitAck) => void }[] = [];
   handlers: ChartChannelHandlers | null = null;
@@ -61,7 +62,8 @@ class FakeChannel implements ChartChannel {
     return this.online;
   }
 
-  join(_payload: ChartJoinPayload, onAck: (ack: ChartJoinAck) => void) {
+  join(payload: ChartJoinPayload, onAck: (ack: ChartJoinAck) => void) {
+    this.joinPayloads.push(payload);
     this.joins.push(onAck);
   }
   leave() {
@@ -313,6 +315,43 @@ describe("ChartStore", () => {
     // This chart now uses another dataset.
     updated({ datasetId: randomUUID(), datasetRevision: 1, reason: "switch", chartId });
     expect(channel.joins).toHaveLength(3);
+  });
+
+  it("loads a full snapshot after a switch and takes the new dataset's lower revision", () => {
+    const store = readyStore();
+    channel.applied(cellApplied(2, 10));
+    channel.applied(cellApplied(3, 30));
+    const other = randomUUID();
+    const amount = randomUUID();
+    channel.handlers?.datasetUpdated({
+      datasetId: other,
+      datasetRevision: 1,
+      reason: "switch",
+      chartId,
+    });
+    // A full join: the old dataset's revision 3 means nothing for the new one.
+    expect(channel.joinPayloads.at(-1)).toEqual({ chartId });
+    const switched = snapshot({ datasetRevision: 1 });
+    channel.answerJoin({
+      ...switched,
+      chart: { ...switched.chart, dataset: { id: other, name: "Orders", readOnly: false } },
+      columns: [{ id: amount, name: "Amount", type: "number" }],
+      rows: [{ id: march, data: { [amount]: 5 } }],
+    });
+    expect(store.getView().chart?.datasetName).toBe("Orders");
+    // The next edit of the new dataset is its revision 2, applied in order.
+    channel.applied({
+      opId: randomUUID(),
+      scope: "dataset",
+      scopeId: other,
+      kind: "setCell",
+      target: { datasetId: other, rowId: march, columnId: amount },
+      value: 7,
+      revision: 2,
+      authorId: otherUser,
+    });
+    expect(store.getView().chart?.rows[0]?.data[amount]).toBe(7);
+    expect(channel.joins).toHaveLength(2);
   });
 
   it("detects a gap in the dataset revision separately from the chart revision", () => {

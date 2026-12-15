@@ -1,12 +1,16 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { promisify } from "node:util";
 import { gunzip } from "node:zlib";
 import {
   DATASET_NAME_MAX_LENGTH,
   castImportCell,
+  mappingIssues,
+  newMappingIssues,
   importConfirmBodySchema,
   previewColumnSchema,
   slashDateOrders,
+  type ChartType,
+  type DatasetChanged,
   type DatasetColumn,
   type DatasetResource,
   type ImportConfirmBody,
@@ -50,7 +54,14 @@ type UploadResource = WorkspaceResource & { uploadId: string };
 const uploadParamsSchema = z.strictObject({ uploadId: z.uuid() });
 const storedColumnsSchema = z.array(previewColumnSchema);
 const storedIssuesSchema = z.array(z.looseObject({ code: z.string() }));
-const datasetColumnsSchema = z.array(z.looseObject({ id: z.string(), name: z.string() }));
+const datasetColumnsSchema = z.array(
+  z.object({ id: z.string(), name: z.string(), type: z.string() }),
+);
+
+/** A stored chart config as an object (it always is one). */
+function configOf(config: Prisma.JsonValue): Record<string, unknown> {
+  return typeof config === "object" && config !== null && !Array.isArray(config) ? config : {};
+}
 
 /**
  * Loads the pending upload named by `:uploadId` with its stored workspace, only for the user who
@@ -135,7 +146,7 @@ function unacknowledged(issues: readonly ImportIssue[], body: ImportConfirmBody)
 /** The dataset's columns: same-named columns of a replaced dataset keep their IDs (D40). */
 function datasetColumns(
   columns: readonly PreviewColumn[],
-  previous: readonly { id: string; name: string }[],
+  previous: readonly DatasetColumn[],
 ): DatasetColumn[] {
   const unused = [...previous];
   return columns.map((column) => {
@@ -170,19 +181,80 @@ async function insertRows(
   }
 }
 
+/** How long a confirmed upload keeps its receipt for retries: 24 hours (PROPOSAL, D40). */
+export const RECEIPT_TTL_MS = 24 * 60 * 60 * 1000;
+
+/** What a confirm answered, kept so a retry of the same request gets it again. */
+const receiptSchema = z.object({
+  status: z.union([z.literal(200), z.literal(201)]),
+  body: z.unknown(),
+});
+type Receipt = { status: 200 | 201; body: ImportConfirmResponse };
+
+/** JSON with object keys sorted, so equal requests hash equally whatever their key order. */
+function canonicalJson(value: unknown): string {
+  if (Array.isArray(value)) return `[${value.map(canonicalJson).join(",")}]`;
+  if (typeof value === "object" && value !== null) {
+    const entries = Object.entries(value)
+      .filter(([, item]) => item !== undefined)
+      .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0));
+    return `{${entries.map(([key, item]) => `${JSON.stringify(key)}:${canonicalJson(item)}`).join(",")}}`;
+  }
+  return JSON.stringify(value);
+}
+
+const requestHash = (body: ImportConfirmBody) =>
+  createHash("sha256").update(canonicalJson(body)).digest("hex");
+
+/** The answer for an upload that already has a receipt: the same answer, or 409. */
+function answerFromReceipt(
+  receipt: Prisma.JsonValue,
+  storedHash: string | null,
+  hash: string,
+): { status: number; body: unknown } {
+  const parsed = receiptSchema.parse(receipt);
+  if (storedHash === hash) return { status: parsed.status, body: parsed.body };
+  const datasetId = (parsed.body as ImportConfirmResponse).dataset.id;
+  return {
+    status: 409,
+    body: {
+      error: "already_confirmed",
+      message:
+        "This upload was already imported with other choices. Upload the file again to import it differently.",
+      datasetId,
+    },
+  };
+}
+
+/** Thrown in the transaction when the upload turned out to be confirmed already. */
+class AlreadyAnswered extends Error {
+  constructor(readonly answer: { status: number; body: unknown }) {
+    super("already confirmed");
+  }
+}
+
+const datasetChanged = (revision: number): DatasetChanged => ({
+  error: "dataset_changed",
+  message: "The dataset changed after you reviewed it. Review the latest data, then confirm again.",
+  datasetRevision: revision,
+});
+
 /**
  * `POST /api/uploads/:uploadId/confirm` (ARCHITECTURE.md section 11.1, step 6; D38, D40): imports
  * a pending upload with the editor's column types. Only its uploader may confirm it, holding
  * `dataset.import` in its workspace (the guard); with `replaceDatasetId`, `dataset.replace` on
- * that dataset too, checked on its own, so a chart override never grants it (D1). Every stored
- * row is checked again with the chosen types; issues that would lose values must be acknowledged,
- * else 409 `confirmation_required` and nothing changes.
+ * that dataset too, checked on its own, so a chart override never grants it (D1), and the
+ * dataset must still be at `expectedDatasetRevision` (else 409 `dataset_changed`, upload kept).
+ * Every stored row is checked again with the chosen types; issues that would lose values must be
+ * acknowledged, else 409 `confirmation_required` and nothing changes.
  *
- * One transaction claims the upload, re-checks the permissions against stored records, writes the
+ * One transaction locks the upload, re-checks the permissions against stored records, writes the
  * dataset (new, or the replaced data under the dataset's row lock, after `beforeDatasetReplace`
- * checkpoints its charts), the snapshot of the new revision, and the import report. Replacing
- * broadcasts `dataset:updated` to every chart bound to the dataset, after commit and in revision
- * order with the dataset's operations.
+ * checkpoints its charts), the snapshot of the new revision, and the import report, and turns the
+ * upload into a receipt: its cells are dropped and the answer is kept for 24 hours, so a retry of
+ * the same request (after a lost response) gets the same answer and nothing is imported, advanced,
+ * or broadcast again. Replacing broadcasts `dataset:updated` to every chart bound to the dataset,
+ * after commit and in revision order with the dataset's operations.
  */
 export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmRoutesOptions) {
   const importData = permissionGuard(db, "dataset.import", uploadLoader(db));
@@ -201,13 +273,16 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
             .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
         }
         const body = parsed.data;
+        const hash = requestHash(body);
         const upload = await db.pendingUpload.findUnique({ where: { id: resource.uploadId } });
-        // Confirmed by another request since the guard's check.
+        // Removed by the cleanup of expired uploads since the guard's check.
         if (upload === null) return reply.code(404).send(NOT_FOUND);
-        if (upload.expiresAt <= new Date()) {
-          await db.pendingUpload.deleteMany({ where: { id: upload.id } });
-          return reply.code(410).send(EXPIRED);
+        if (upload.receipt !== null) {
+          const answer = answerFromReceipt(upload.receipt, upload.requestHash, hash);
+          return reply.code(answer.status).send(answer.body);
         }
+        // Expired uploads answer 410 until the cleanup removes them, then 404.
+        if (upload.expiresAt <= new Date()) return reply.code(410).send(EXPIRED);
         const stored = storedColumnsSchema.parse(upload.columns);
         const cells = JSON.parse((await decompress(upload.cells)).toString("utf8")) as RawCell[][];
         const chosen = chosenColumns(stored, body.columns, cells);
@@ -242,14 +317,23 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
         const replaceId = body.replaceDatasetId;
         const scopeKey = `dataset:${replaceId ?? ""}`;
         const held: { slot?: DeliverySlot; ended?: boolean } = {};
-        let result: { response: ImportConfirmResponse; rooms: string[] };
+        let result: { receipt: Receipt; rooms: string[] };
         try {
           result = await db.$transaction(async (tx) => {
-            // Claims the upload: a second confirm of it finds nothing to delete.
-            const claimed = await tx.pendingUpload.deleteMany({
-              where: { id: upload.id, createdById: userId },
-            });
-            if (claimed.count === 0) throw new Refused(404, NOT_FOUND);
+            // The upload's lock: a concurrent confirm of it waits here, then finds the receipt.
+            const [claimed] = await tx.$queryRaw<
+              { receipt: Prisma.JsonValue; request_hash: string | null; expires_at: Date }[]
+            >`
+              SELECT receipt, request_hash, expires_at FROM pending_uploads
+              WHERE id = ${upload.id}::uuid AND created_by = ${userId}::uuid
+              FOR UPDATE`;
+            if (claimed === undefined) throw new Refused(404, NOT_FOUND);
+            if (claimed.receipt !== null) {
+              throw new AlreadyAnswered(
+                answerFromReceipt(claimed.receipt, claimed.request_hash, hash),
+              );
+            }
+            if (claimed.expires_at <= new Date()) throw new Refused(410, EXPIRED);
             // Checked again inside the transaction, so a role change that commits after the
             // guard's check cannot let a former editor import.
             const workspace: WorkspaceResource = { kind: "workspace", workspaceId };
@@ -259,8 +343,9 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
 
             let datasetId: string;
             let name: string;
-            let previous: { id: string; name: string }[] = [];
-            let rooms: string[] = [];
+            let previous: DatasetColumn[] = [];
+            let charts: { id: string; title: string; type: ChartType; config: Prisma.JsonValue }[] =
+              [];
             if (replaceId === undefined) {
               name = body.name ?? nameFromFile(upload.fileName);
               datasetId = (
@@ -273,14 +358,12 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
               // The dataset's revision row lock: its operations wait until this commits. The
               // workspace comes from the upload, so another workspace's dataset is not found.
               const [locked] = await tx.$queryRaw<
-                { name: string; columns: Prisma.JsonValue; read_only: boolean }[]
+                { name: string; revision: number; columns: Prisma.JsonValue; read_only: boolean }[]
               >`
-                SELECT name, columns, read_only FROM datasets
+                SELECT name, revision, columns, read_only FROM datasets
                 WHERE id = ${replaceId}::uuid AND workspace_id = ${workspaceId}::uuid
                 FOR UPDATE`;
               if (locked === undefined) throw new Refused(400, NO_DATASET);
-              if (held.ended === true) throw new Refused(503, { error: "unavailable" });
-              held.slot = app.delivery.reserve(scopeKey);
               const target: DatasetResource = {
                 kind: "dataset",
                 workspaceId,
@@ -290,12 +373,18 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 throw new Refused(403, FORBIDDEN);
               }
               if (locked.read_only) throw new Refused(409, READ_ONLY);
+              if (locked.revision !== body.expectedDatasetRevision) {
+                throw new Refused(409, datasetChanged(locked.revision));
+              }
+              if (held.ended === true) throw new Refused(503, { error: "unavailable" });
+              held.slot = app.delivery.reserve(scopeKey);
               datasetId = replaceId;
               name = locked.name;
               previous = datasetColumnsSchema.parse(locked.columns);
-              const charts = await tx.chart.findMany({
+              charts = await tx.chart.findMany({
                 where: { datasetId },
-                select: { id: true },
+                select: { id: true, title: true, type: true, config: true },
+                orderBy: { createdAt: "asc" },
               });
               // Before anything changes, so each chart's checkpoint records what it showed.
               await beforeDatasetReplace(tx, {
@@ -303,7 +392,6 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 chartIds: charts.map((chart) => chart.id),
                 reason: "import",
               });
-              rooms = charts.map((chart) => chartRoom(chart.id));
               await tx.datasetRow.deleteMany({ where: { datasetId } });
             }
 
@@ -338,8 +426,20 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
               },
               select: { id: true },
             });
-            return {
-              response: {
+            // Mappings that worked before and that the new columns break (D40).
+            const affectedCharts = charts.flatMap((chart) => {
+              const config = configOf(chart.config);
+              const broken = newMappingIssues(
+                mappingIssues(chart.type, config, previous),
+                mappingIssues(chart.type, config, finalColumns),
+              );
+              return broken.length === 0
+                ? []
+                : [{ id: chart.id, title: chart.title, mappings: broken }];
+            });
+            const receipt: Receipt = {
+              status: replaceId === undefined ? 201 : 200,
+              body: {
                 dataset: { ...dataset, name, columns: finalColumns },
                 report: {
                   id: report.id,
@@ -348,21 +448,35 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                   fileType: upload.fileType,
                   issues,
                 },
+                affectedCharts,
               },
-              rooms,
             };
+            // The upload becomes its receipt: the parsed cells are dropped.
+            await tx.pendingUpload.update({
+              where: { id: upload.id },
+              data: {
+                cells: new Uint8Array(0),
+                receipt: receipt as unknown as Prisma.InputJsonValue,
+                requestHash: hash,
+                expiresAt: new Date(Date.now() + RECEIPT_TTL_MS),
+              },
+            });
+            return { receipt, rooms: charts.map((chart) => chartRoom(chart.id)) };
           }, CONFIRM_TRANSACTION_LIMITS);
         } catch (err) {
           // Rolled back: release the place in the delivery order without sending anything.
           held.ended = true;
           if (held.slot !== undefined) app.delivery.settle(scopeKey, held.slot, null);
+          if (err instanceof AlreadyAnswered) {
+            return reply.code(err.answer.status).send(err.answer.body);
+          }
           if (err instanceof Refused) return reply.code(err.status).send(err.body);
           throw err;
         }
 
-        const { response, rooms } = result;
+        const { receipt, rooms } = result;
         if (held.slot !== undefined) {
-          const { id, revision } = response.dataset;
+          const { id, revision } = receipt.body.dataset;
           app.delivery.settle(scopeKey, held.slot, () => {
             if (rooms.length > 0) {
               app.io.to(rooms).emit("dataset:updated", {
@@ -373,7 +487,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
             }
           });
         }
-        return reply.code(replaceId === undefined ? 201 : 200).send(response);
+        return reply.code(receipt.status).send(receipt.body);
       },
     );
   };
