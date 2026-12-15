@@ -107,11 +107,11 @@ export const chartSnapshotPayloadSchema = z.object({
   revision: z.int().nonnegative(),
   datasetRevision: z.int().nonnegative(),
   columns: z.array(datasetColumnSchema),
-  rows: z.array(snapshotRowSchema),
+  /** The dataset's rows in order, or null when it has steps: the chart needs only `output`. */
+  rows: z.array(snapshotRowSchema).nullable(),
   /**
    * The dataset's transformation steps (D43). Checked here only as a list: `pipelineSchema` in
-   * `transform.ts` parses them (it cannot be imported here without a module cycle). The chart
-   * draws the steps' output of `rows`; the data grid edits `rows` themselves.
+   * `transform.ts` parses them (it cannot be imported here without a module cycle).
    */
   pipeline: z.array(z.record(z.string(), z.unknown())),
   /** Counts saved pipeline changes; a save names the version it started from (D43). */

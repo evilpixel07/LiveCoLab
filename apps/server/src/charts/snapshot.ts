@@ -13,9 +13,11 @@ const storedColumnsSchema = z.array(datasetColumnSchema);
 
 /**
  * The chart snapshot that `GET /api/charts/:id` returns and `chart:snapshot` sends: config and
- * revision, the dataset's revision, columns, and rows in order, its transformation steps and
- * their output (from `outputCache` when computed before; D43), and the caller's level. Read in
- * one repeatable-read transaction so the parts match. Null when the chart was deleted after the
+ * revision, the dataset's revision and columns, its transformation steps, and the caller's level
+ * (D43). A dataset without steps comes with its rows in order (`output` null); one with steps
+ * comes with their `output` only (`rows` null), from `outputCache` when computed before, and an
+ * editor loads the raw rows separately (`GET /api/datasets/:id/rows`). Read in one
+ * repeatable-read transaction so the parts match. Null when the chart was deleted after the
  * caller's access was checked.
  */
 export async function readChartSnapshot(
@@ -50,29 +52,36 @@ export async function readChartSnapshot(
         },
       });
       if (chart === null) return null;
-      const rows = await tx.datasetRow.findMany({
-        where: { datasetId: chart.dataset.id },
-        orderBy: [{ position: "asc" }, { rowId: "asc" }],
-        select: { rowId: true, data: true },
-      });
-      return { chart, rows };
+      const { dataset } = chart;
+      const readRows = async () =>
+        (
+          await tx.datasetRow.findMany({
+            where: { datasetId: dataset.id },
+            orderBy: [{ position: "asc" }, { rowId: "asc" }],
+            select: { rowId: true, data: true },
+          })
+        ).map((row) => ({
+          id: row.rowId,
+          data: row.data as Record<string, string | number | boolean | null>,
+        }));
+      // In the same snapshot as the revision, so a cache entry always matches its rows.
+      const output = await transformedOutput(
+        outputCache,
+        {
+          id: dataset.id,
+          revision: dataset.revision,
+          pipeline: dataset.pipeline,
+          columns: storedColumnsSchema.parse(dataset.columns),
+        },
+        readRows,
+      );
+      return { chart, output, rows: output === null ? await readRows() : null };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
   if (snapshot === null) return null;
-  const { chart, rows } = snapshot;
-  const dataRows = rows.map((row) => ({
-    id: row.rowId,
-    data: row.data as Record<string, string | number | boolean | null>,
-  }));
+  const { chart, rows, output } = snapshot;
   const { dataset } = chart;
-  const output = transformedOutput(outputCache, {
-    id: dataset.id,
-    revision: dataset.revision,
-    pipeline: dataset.pipeline,
-    columns: storedColumnsSchema.parse(dataset.columns),
-    rows: dataRows,
-  });
   return {
     chart: {
       id: chart.id,
@@ -86,7 +95,7 @@ export async function readChartSnapshot(
     revision: chart.revision,
     datasetRevision: chart.dataset.revision,
     columns: chart.dataset.columns,
-    rows: dataRows,
+    rows,
     pipeline: dataset.pipeline,
     pipelineVersion: dataset.pipelineVersion,
     output,

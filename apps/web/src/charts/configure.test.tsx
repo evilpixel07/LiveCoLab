@@ -68,6 +68,7 @@ function chart(type: ChartType, config: Record<string, unknown> = {}): ChartStat
       { id: VISITS, name: "Visits", type: "number" },
     ],
     rows: [],
+    rawRows: "loaded",
     pipeline: [],
     output: null,
   };

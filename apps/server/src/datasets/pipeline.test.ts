@@ -168,10 +168,10 @@ describe("saving transformation steps", () => {
       });
     }
 
-    // Every member's snapshot draws the output: North's rows with the computed column.
+    // Every member's snapshot carries the output only: North's rows with the computed column.
     const view = await snapshot(viewer.session, first);
     expect(view).toMatchObject({ datasetRevision: 2, pipeline: steps, pipelineVersion: 1 });
-    expect(view.rows).toHaveLength(120);
+    expect(view.rows).toBeNull();
     if (view.output?.ok !== true) throw new Error("expected output");
     const region = column("region");
     const visits = column("visits");
@@ -183,16 +183,22 @@ describe("saving transformation steps", () => {
     }
     const detail = await call(viewer.session, "GET", `/api/datasets/${id}`);
     expect(detail.json()).toMatchObject({ dataset: { pipeline: steps, pipelineVersion: 1 } });
+    // An editor loads the raw rows separately, at the snapshot's revision.
+    const raw = await call(editor.session, "GET", `/api/datasets/${id}/rows?limit=1000&revision=2`);
+    expect(raw.json()).toMatchObject({ revision: 2, nextCursor: null });
+    expect(raw.json<{ rows: unknown[] }>().rows).toHaveLength(120);
 
     // Removing every step is a save too; charts draw the raw rows again.
     const cleared = await save(session, id, [], 1);
     expect(cleared.statusCode).toBe(200);
     expect(cleared.json()).toMatchObject({ pipeline: [], pipelineVersion: 2, datasetRevision: 3 });
-    expect(await snapshot(session, second)).toMatchObject({ pipeline: [], output: null });
+    const plain = await snapshot(session, second);
+    expect(plain).toMatchObject({ pipeline: [], output: null });
+    expect(plain.rows).toHaveLength(120);
     for (const { updates } of watchers) await vi.waitFor(() => expect(updates).toHaveLength(2));
   });
 
-  it("serves the output from the cache on a second read, by HTTP or socket", async () => {
+  it("serves the output from the cache on a second read, and fresh output for a new revision", async () => {
     const { session, workspaceId } = await workspace("pipeline-cache");
     const { id, column } = await dataset(session, workspaceId);
     const chartId = await chartOn(session, workspaceId, id);
@@ -213,9 +219,12 @@ describe("saving transformation steps", () => {
     expect(chartSnapshotPayloadSchema.parse(await joined).output).toEqual(first.output);
     expect(app.outputCache.stats.hits).toBe(before.hits + 2);
 
-    // A new revision (here, a cell edit) runs the steps again.
-    const row = first.rows[0];
+    // A new revision (here, a cell edit) runs the steps again on the edited rows.
+    if (first.output?.ok !== true) throw new Error("expected output");
+    const row = first.output.rows[0];
     if (row === undefined) throw new Error("no rows");
+    const doubled = first.output.columns.at(-1)?.id ?? "";
+    expect(row.data[doubled]).not.toBe(2000);
     const ack = await socket.emitWithAck("op:submit", {
       opId: randomUUID(),
       chartId,
@@ -229,6 +238,55 @@ describe("saving transformation steps", () => {
     const edited = await snapshot(session, chartId);
     expect(app.outputCache.stats.misses).toBe(before.misses + 2);
     expect(edited.datasetRevision).toBe(3);
+    if (edited.output?.ok !== true) throw new Error("expected output");
+    const fresh = edited.output.rows.find((r) => r.id === row.id);
+    expect(fresh?.data).toMatchObject({ [column("visits")]: 1000, [doubled]: 2000 });
+    // The next read of revision 3 is a hit with the same fresh output.
+    expect((await snapshot(session, chartId)).output).toEqual(edited.output);
+    expect(app.outputCache.stats.misses).toBe(before.misses + 2);
+  });
+
+  it("transforms a read-only dataset without changing its rows", async () => {
+    const { session, workspaceId } = await workspace("pipeline-read-only");
+    const { id, column } = await dataset(session, workspaceId);
+    const chartId = await chartOn(session, workspaceId, id);
+    // As an API source is stored.
+    await db.dataset.update({ where: { id }, data: { readOnly: true } });
+    const rowsOf = () =>
+      db.datasetRow.findMany({
+        where: { datasetId: id },
+        orderBy: [{ position: "asc" }, { rowId: "asc" }],
+        select: { rowId: true, position: true, data: true },
+      });
+    const before = await rowsOf();
+
+    const steps = northSteps(column);
+    const response = await save(session, id, steps, 0);
+    expect(response.statusCode, response.body).toBe(200);
+    const view = await snapshot(session, chartId);
+    expect(view).toMatchObject({ datasetRevision: 2, pipeline: steps });
+    expect(view.output).toMatchObject({ ok: true });
+    expect(await rowsOf()).toEqual(before);
+    expect(await db.dataset.findUniqueOrThrow({ where: { id } })).toMatchObject({
+      readOnly: true,
+      rowCount: 120,
+    });
+
+    // Its cells still cannot be edited.
+    const socket = await openSocket(url, { session });
+    sockets.push(socket);
+    expect(await socket.emitWithAck("chart:join", { chartId })).toMatchObject({ ok: true });
+    const edit = await socket.emitWithAck("op:submit", {
+      opId: randomUUID(),
+      chartId,
+      scope: "dataset",
+      baseRevision: 2,
+      kind: "setCell",
+      target: { datasetId: id, rowId: before[0]?.rowId ?? "", columnId: column("visits") },
+      value: 1,
+    });
+    expect(edit).toMatchObject({ ok: false, code: "invalid" });
+    expect(await rowsOf()).toEqual(before);
   });
 
   it("refuses viewers, other workspaces, and steps that cannot run, changing nothing", async () => {
@@ -305,7 +363,8 @@ describe("the output cache", () => {
   });
 
   it("drops the least recently used entry past its size, and a dataset's older revisions", () => {
-    const one = JSON.stringify(output(10)).length * 2;
+    // Entries are measured by their serialized UTF-8 size.
+    const one = Buffer.byteLength(JSON.stringify(output(10)), "utf8");
     const cache = new OutputCache(one * 2);
     cache.set("a", 1, "h", output(10));
     cache.set("b", 1, "h", output(10));
@@ -325,5 +384,20 @@ describe("the output cache", () => {
     cache.set("big", 1, "h", output(1000));
     expect(cache.get("big", 1, "h")).toBeUndefined();
     expect(cache.size).toBe(2);
+  });
+
+  it("measures text by its UTF-8 bytes, not its characters", () => {
+    const text = (value: string) => ({
+      ok: true as const,
+      columns: [],
+      rows: [{ id: "r", data: { c: value } }],
+    });
+    // "é" is one character and two UTF-8 bytes: 50 of them fit by characters, not by bytes.
+    const ascii = Buffer.byteLength(JSON.stringify(text("e".repeat(50))), "utf8");
+    const cache = new OutputCache(ascii + 10);
+    cache.set("a", 1, "h", text("e".repeat(50)));
+    expect(cache.get("a", 1, "h")).toBeDefined();
+    cache.set("b", 1, "h", text("é".repeat(50)));
+    expect(cache.get("b", 1, "h")).toBeUndefined();
   });
 });

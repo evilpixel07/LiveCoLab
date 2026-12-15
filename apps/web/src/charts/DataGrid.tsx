@@ -69,7 +69,11 @@ export function DataGrid({
           Add row
         </button>
       </div>
-      {chart.datasetReadOnly ? (
+      {chart.rawRows === "none" ? (
+        <p className="meta data-grid-notice" id={noticeId}>
+          These are the rows after the dataset’s steps, as the chart draws them.
+        </p>
+      ) : chart.datasetReadOnly ? (
         <p className="meta data-grid-notice" id={noticeId}>
           <LockIcon small />
           This dataset comes from a public source, so its data can’t be edited here.

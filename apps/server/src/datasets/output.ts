@@ -15,10 +15,14 @@ declare module "fastify" {
   }
 }
 
-/** Default memory for cached pipeline outputs: 100 MB (PROPOSAL, ARCHITECTURE.md §11.2, D43). */
+/**
+ * Budget for cached pipeline outputs on each server instance: 100 MB (D43, owner-decided as a
+ * starting value). Entries are measured by the UTF-8 byte size of their JSON, an estimate of what
+ * they hold, not a limit on the process's actual memory.
+ */
 export const OUTPUT_CACHE_MAX_BYTES = 100 * 1024 * 1024;
 
-/** A hash of the steps as stored, so the same steps always give the same cache key. */
+/** A hash of the steps in order, as parsed, so the same steps always give the same cache key. */
 export function pipelineHash(steps: readonly PipelineStep[]): string {
   return createHash("sha256").update(JSON.stringify(steps)).digest("base64url");
 }
@@ -31,8 +35,9 @@ interface Entry {
 }
 
 /**
- * Pipeline outputs in server memory, keyed by `(datasetId, datasetRevision, stepsHash)`, least
- * recently used dropped first once their estimated size passes `maxBytes`. Every change to a
+ * Pipeline outputs in this instance's memory, keyed by `(datasetId, datasetRevision, stepsHash)`,
+ * least recently used dropped first once their estimated size passes `maxBytes`. An output
+ * larger than the whole budget by itself is not kept. Every change to a
  * dataset's rows, columns, or steps advances its revision, so an entry never goes stale: storing
  * a newer revision drops the dataset's older ones, and the rest age out.
  */
@@ -59,8 +64,8 @@ export class OutputCache {
   }
 
   set(datasetId: string, revision: number, stepsHash: string, output: PipelineOutput): void {
-    // UTF-16 code units of the JSON: a rough but stable stand-in for the memory it holds.
-    const bytes = JSON.stringify(output).length * 2;
+    // The serialized UTF-8 size: an estimate of the entry, not of the memory it takes.
+    const bytes = Buffer.byteLength(JSON.stringify(output), "utf8");
     for (const [key, entry] of this.entries) {
       if (entry.datasetId === datasetId && entry.revision < revision) this.remove(key);
     }
@@ -85,20 +90,16 @@ export class OutputCache {
 
 /**
  * The dataset's rows after its stored steps, at `revision`: from the cache when these steps ran
- * on this revision before, otherwise computed and cached. Null when there are no steps (the raw
- * rows are the output). Steps that no longer parse, after a change to the schema, are reported
- * as an error on the first step rather than thrown.
+ * on this revision before (without reading the rows), otherwise computed and cached. Null when
+ * there are no steps (the raw rows are the output). Steps that no longer parse, after a change to
+ * the schema, are reported as an error on the first step rather than thrown.
  */
-export function transformedOutput(
+export async function transformedOutput(
   cache: OutputCache,
-  dataset: {
-    id: string;
-    revision: number;
-    pipeline: unknown;
-    columns: readonly TableColumn[];
-    rows: readonly TableRow[];
-  },
-): PipelineOutput | null {
+  dataset: { id: string; revision: number; pipeline: unknown; columns: readonly TableColumn[] },
+  /** The dataset's rows at `revision`; read only when the output is not cached. */
+  readRows: () => Promise<readonly TableRow[]>,
+): Promise<PipelineOutput | null> {
   if (Array.isArray(dataset.pipeline) && dataset.pipeline.length === 0) return null;
   const parsed = pipelineSchema.safeParse(dataset.pipeline);
   if (!parsed.success) {
@@ -114,10 +115,8 @@ export function transformedOutput(
     return cached;
   }
   cache.stats.misses += 1;
-  const result = applyPipeline(
-    { columns: [...dataset.columns], rows: [...dataset.rows] },
-    parsed.data,
-  );
+  const rows = await readRows();
+  const result = applyPipeline({ columns: [...dataset.columns], rows: [...rows] }, parsed.data);
   const output: PipelineOutput = result.ok
     ? {
         ok: true,

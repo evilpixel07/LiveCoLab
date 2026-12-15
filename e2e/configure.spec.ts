@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { APIRequestContext, BrowserContext, Page, TestInfo } from "@playwright/test";
 import { expectNoAxeViolations } from "./a11y";
 import { SIGNED_IN_STATE, sharedWorkspacePath } from "./auth-state";
@@ -176,6 +176,58 @@ test("a viewer sees the settings disabled with a view-only label", async ({ brow
     for (const label of ["X field", "Aggregation", "X axis label", "Color scheme", "Stack bars"]) {
       await expect(inspector(page).getByLabel(label), label).toBeDisabled();
     }
+    await expectNoAxeViolations(page);
+  } finally {
+    await Promise.all([admin.close(), viewer.close()]);
+  }
+});
+
+test("a viewer of a dataset with steps gets its output, refreshed after an editor's cell edit", async ({
+  browser,
+}) => {
+  const admin = await browser.newContext({ storageState: stateA });
+  const viewer = await browser.newContext({ storageState: viewerState });
+  try {
+    const chartPath = await createBarChart(admin.request);
+    const chartId = chartPath.split("/").at(-1) ?? "";
+    const snapshot = (await (await admin.request.get(`/api/charts/${chartId}`)).json()) as {
+      chart: { dataset: { id: string } };
+      columns: { id: string; name: string }[];
+    };
+    const visits = snapshot.columns.find((column) => column.name === "Visits")?.id ?? "";
+    // Months with more than 150 visits: March (170) and April (155).
+    const csrf = (await (await admin.request.get("/api/auth/csrf")).json()) as { token: string };
+    const saved = await admin.request.put(`/api/datasets/${snapshot.chart.dataset.id}/pipeline`, {
+      headers: { "x-csrf-token": csrf.token },
+      data: {
+        steps: [
+          {
+            type: "filter",
+            id: randomUUID(),
+            condition: { columnId: visits, op: "gt", value: 150 },
+          },
+        ],
+        basePipelineVersion: 0,
+      },
+    });
+    expect(saved.status()).toBe(200);
+
+    const page = await viewer.newPage();
+    await page.goto(chartPath);
+    await expect(page.getByRole("img", { name: "Bar chart of Visits by Month" })).toBeVisible();
+    await expect(page.getByText("These are the rows after the dataset’s steps")).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Visits, March" })).toBeDisabled();
+    await expect(page.getByRole("textbox", { name: "Visits, April" })).toHaveValue("155");
+    await expect(page.getByRole("textbox", { name: "Visits, January" })).toHaveCount(0);
+
+    // The editor has the raw rows, every month, and raises January past the filter.
+    const editor = await admin.newPage();
+    await editor.goto(chartPath);
+    const january = editor.getByRole("textbox", { name: "Visits, January" });
+    await expect(january).toBeEditable();
+    await january.fill("200");
+    await january.press("Enter");
+    await expect(page.getByRole("textbox", { name: "Visits, January" })).toHaveValue("200");
     await expectNoAxeViolations(page);
   } finally {
     await Promise.all([admin.close(), viewer.close()]);

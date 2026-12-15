@@ -28,6 +28,7 @@ import { CommitInput } from "./CommitInput";
 import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
 import { MISSING_TEXT } from "./configure";
+import { loadDatasetRows } from "../datasets/pipeline";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
@@ -156,6 +157,30 @@ function ChartToolbar({
   );
 }
 
+/**
+ * The data table: the raw rows, editable; a placeholder while an editor's raw rows load; or, for a
+ * viewer of a dataset with steps, the rows the chart draws, read-only (D43).
+ */
+function ChartRows({
+  chart,
+  editable,
+  onEdit,
+}: {
+  chart: ChartState;
+  editable: boolean;
+  onEdit: (edit: ChartEdit) => string | null;
+}) {
+  if (chart.rawRows === "loading")
+    return <LoadingSkeleton shape="table" label="Loading the rows" />;
+  if (chart.rawRows === "none") {
+    const data = chartData(chart);
+    if (!data.ok) return null;
+    const shown = { ...chart, columns: data.columns, rows: data.rows };
+    return <DataGrid chart={shown} editable={false} onEdit={onEdit} />;
+  }
+  return <DataGrid chart={chart} editable={editable} onEdit={onEdit} />;
+}
+
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
@@ -197,7 +222,7 @@ function ChartCanvas({
       </div>
       <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
       <ChartDrawing result={result} />
-      <DataGrid chart={chart} editable={editable} onEdit={onEdit} />
+      <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
     </div>
   );
 }
@@ -231,6 +256,7 @@ export function ChartEditorPage({
             workspaceId,
             channel: chartChannel(socket),
             storage: browserSessionStorage(),
+            loadRows: loadDatasetRows,
           }),
     [socket, userId, chartId, workspaceId],
   );

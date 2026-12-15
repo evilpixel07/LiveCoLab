@@ -55,7 +55,14 @@ export interface ChartState {
   /** Public API sources: cells and rows cannot be edited. */
   datasetReadOnly: boolean;
   columns: readonly DatasetColumn[];
+  /** The dataset's raw rows, when `rawRows` is "loaded"; empty otherwise. */
   rows: readonly ChartRow[];
+  /**
+   * Whether `rows` holds the raw rows (D43). A dataset with steps comes in a snapshot as its
+   * output only: an editor then loads the raw rows ("loading", then "loaded"), and a viewer keeps
+   * just the output ("none"), taking a new snapshot when the data changes.
+   */
+  rawRows: "loaded" | "loading" | "none";
   /** The dataset's transformation steps, shared by everyone (D43); the chart draws their output. */
   pipeline: readonly PipelineStep[];
   /**
@@ -171,7 +178,15 @@ export interface ChartStoreOptions {
   now?: () => number;
   /** Runs `task` after `ms`; returns a cancel function. Default: `setTimeout`. */
   schedule?: (task: () => void, ms: number) => () => void;
+  /**
+   * Loads every raw row of a dataset at a revision, for an editor whose snapshot brought only the
+   * steps' output. Without it, such a chart cannot be edited cell by cell.
+   */
+  loadRows?: (datasetId: string, revision: number) => Promise<RawRows>;
 }
+
+/** What `loadRows` gives: the rows, or that the dataset moved past the revision, or a failure. */
+export type RawRows = { ok: true; rows: ChartRow[] } | { ok: false; reason: "changed" | "failed" };
 
 /** A committed operation, from `op:applied`, a replay, or the ack of the user's own operation. */
 type Committed = Pick<OpAppliedPayload, "opId" | "scope" | "scopeId" | "revision"> & Change;
@@ -222,6 +237,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
 const VIEW_ONLY = "You can only view this chart.";
 const READ_ONLY_DATASET = "This dataset comes from a public source and can’t be edited.";
 const PAUSED = "Editing is paused until your waiting edits are saved.";
+const ROWS_LOADING = "The rows are still loading. Try again in a moment.";
 const NOW_VIEW_ONLY = "you can now only view this chart";
 const NO_ACCESS = "you no longer have access to this chart";
 
@@ -271,9 +287,12 @@ function snapshotPipeline(
   return { pipeline: steps.data, output };
 }
 
-/** The output after a cell or row change: recomputed, unless the steps could not be read. */
+/**
+ * The output after a cell or row change: recomputed from the raw rows, unless the steps could
+ * not be read or the raw rows are not here (a new snapshot brings the new output then).
+ */
 function staleOutput(state: ChartState): PipelineOutput | null {
-  return state.output === UNREADABLE_STEPS ? state.output : null;
+  return state.output === UNREADABLE_STEPS || state.rawRows !== "loaded" ? state.output : null;
 }
 
 function applyChange(state: ChartState, change: Change): ChartState {
@@ -375,6 +394,7 @@ export class ChartStore {
   private readonly newOpId: () => string;
   private readonly now: () => number;
   private readonly schedule: (task: () => void, ms: number) => () => void;
+  private readonly loadRows: ChartStoreOptions["loadRows"];
 
   private confirmed: ChartState | null = null;
   private revision = 0;
@@ -423,6 +443,7 @@ export class ChartStore {
         const timer = setTimeout(task, ms);
         return () => clearTimeout(timer);
       });
+    this.loadRows = options.loadRows;
     this.tokensAt = this.now();
     this.pending = readPending(this.storage, this.userId, this.chartId);
     this.view = this.buildView();
@@ -495,6 +516,9 @@ export class ChartStore {
     if (this.pending.length >= PENDING_LIMIT) return { ok: false, error: PAUSED };
     if (edit.kind !== "setField" && confirmed.datasetReadOnly) {
       return { ok: false, error: READ_ONLY_DATASET };
+    }
+    if (edit.kind !== "setField" && confirmed.rawRows !== "loaded") {
+      return { ok: false, error: ROWS_LOADING };
     }
     const base = { opId: this.newOpId(), chartId: this.chartId };
     const dataset = {
@@ -590,13 +614,16 @@ export class ChartStore {
     });
   }
 
-  /** `chart:join`, with the last confirmed revisions once there are any (`full` leaves them out). */
+  /**
+   * `chart:join`, with the last confirmed revisions once there are any (`full` leaves them out,
+   * as does a store without the raw rows: a replay's cell operations need them).
+   */
   private join(full = false): void {
     this.syncing = true;
     this.held = [];
     this.joined = false;
     const payload: ChartJoinPayload =
-      this.confirmed === null || full
+      this.confirmed === null || full || this.confirmed.rawRows !== "loaded"
         ? { chartId: this.chartId }
         : {
             chartId: this.chartId,
@@ -685,7 +712,8 @@ export class ChartStore {
       datasetName: snapshot.chart.dataset.name,
       datasetReadOnly: snapshot.chart.dataset.readOnly,
       columns: snapshot.columns,
-      rows: snapshot.rows,
+      rows: snapshot.rows ?? [],
+      rawRows: snapshot.rows !== null ? "loaded" : snapshot.level === "view" ? "none" : "loading",
       ...snapshotPipeline(snapshot.pipeline, snapshot.output),
     };
     this.revision = snapshot.revision;
@@ -693,7 +721,39 @@ export class ChartStore {
     this.level = snapshot.level;
     this.status = "ready";
     this.appliedOpIds.clear();
+    if (this.confirmed.rawRows === "loading") {
+      // The chart draws the output now; operations wait, held, until the raw rows are here.
+      this.update();
+      this.fetchRawRows(snapshot.chart.dataset.id, snapshot.datasetRevision);
+      return;
+    }
     this.finishSync();
+  }
+
+  /**
+   * Loads the raw rows at the snapshot's dataset revision for an editor, then applies what was
+   * held meanwhile. If the dataset moved on first, a new snapshot is taken; if loading fails, the
+   * chart shows the failure with Retry. A newer join makes the answer moot.
+   */
+  private fetchRawRows(datasetId: string, revision: number): void {
+    const count = this.joinCount;
+    const load = this.loadRows ?? (() => Promise.resolve<RawRows>({ ok: false, reason: "failed" }));
+    void load(datasetId, revision).then((result) => {
+      const confirmed = this.confirmed;
+      if (count !== this.joinCount || confirmed === null || confirmed.datasetId !== datasetId) {
+        return;
+      }
+      if (result.ok) {
+        this.confirmed = { ...confirmed, rows: result.rows, rawRows: "loaded" };
+        this.finishSync();
+      } else if (result.reason === "changed") {
+        this.join(true);
+      } else {
+        this.syncing = false;
+        this.status = "failed";
+        this.update();
+      }
+    });
   }
 
   /**
@@ -773,6 +833,8 @@ export class ChartStore {
     } else {
       this.level = level;
       if (level === "view") this.discardPending(NOW_VIEW_ONLY);
+      // Allowed to edit now: a new snapshot, then the raw rows, make the grid editable.
+      else if (this.confirmed?.rawRows === "none") this.resync();
     }
     this.update();
   }
@@ -811,6 +873,11 @@ export class ChartStore {
     if (committed.scopeId !== scopeId) return;
     const last = isChart ? this.revision : this.datasetRevision;
     if (committed.revision <= last) return;
+    if (!isChart && confirmed.rawRows !== "loaded") {
+      // The output cannot be updated without the raw rows: a new snapshot brings it.
+      this.resync();
+      return;
+    }
     if (committed.revision > last + 1) {
       if (this.draining) {
         // Still missing after the snapshot or replay: start over from a full snapshot.

@@ -16,6 +16,7 @@ import {
   type ChartChannel,
   type ChartChannelHandlers,
   type PendingStorage,
+  type RawRows,
 } from "./store";
 
 const workspaceId = randomUUID();
@@ -329,16 +330,12 @@ describe("ChartStore", () => {
     expect(channel.joins).toHaveLength(3);
   });
 
-  it("draws the dataset's steps: the server's output, then its own after a cell edit", () => {
-    const store = readyStore();
+  describe("a dataset with transformation steps", () => {
     const doubled = randomUUID();
     const steps = [
       { type: "filter", id: randomUUID(), condition: { columnId: visits, op: "gt", value: 100 } },
       { type: "computed", id: doubled, name: "Double", expression: "[Visits] * 2" },
     ];
-    // Saved steps advance the dataset revision: the store rejoins for the new snapshot.
-    channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 2, reason: "pipeline" });
-    expect(channel.joins).toHaveLength(2);
     const output = {
       ok: true,
       columns: [
@@ -348,29 +345,116 @@ describe("ChartStore", () => {
       ],
       rows: [{ id: march, data: { [month]: "March", [visits]: 170, [doubled]: 340 } }],
     };
-    channel.answerJoin(snapshot({ datasetRevision: 2, pipeline: steps, output }));
-    const chart = store.getView().chart;
-    if (chart === null) throw new Error("not ready");
-    // As the server computed it; the grid keeps the raw rows.
-    expect(chartData(chart)).toBe(chart.output);
-    expect(chart.rows[0]?.data).toEqual({ [month]: "March", [visits]: 170 });
+    const rawRows = [{ id: march, data: { [month]: "March", [visits]: 170 } }];
+    /** As the server sends it: the output only, without the raw rows. */
+    const stepped = (level = "edit", datasetRevision = 2) => ({
+      ...snapshot({ datasetRevision, pipeline: steps, output }),
+      rows: null,
+      level,
+    });
+    const flush = () => new Promise((resolve) => setTimeout(resolve, 0));
 
-    // A pending edit makes the server's output stale: the same steps run here instead.
-    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 60 });
-    const edited = store.getView().chart;
-    if (edited === null) throw new Error("not ready");
-    expect(edited.output).toBeNull();
-    expect(chartData(edited)).toEqual({ ok: true, columns: output.columns, rows: [] });
-    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 120 });
-    const data = chartData(store.getView().chart ?? edited);
-    expect(data.ok && data.rows[0]?.data[doubled]).toBe(240);
+    function storeWithLoader() {
+      const loads: { datasetId: string; revision: number; answer: (r: RawRows) => void }[] = [];
+      const store = new ChartStore({
+        chartId,
+        userId: me,
+        workspaceId,
+        channel,
+        storage,
+        loadRows: (id, revision) =>
+          new Promise<RawRows>((answer) => loads.push({ datasetId: id, revision, answer })),
+      });
+      store.start();
+      return { store, loads };
+    }
 
-    // Steps that cannot run name the step that stopped.
-    channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 3, reason: "pipeline" });
-    const broken = [{ type: "rename", id: randomUUID(), columnId: randomUUID(), name: "x" }];
-    channel.answerJoin(snapshot({ datasetRevision: 3, pipeline: broken }));
-    const failed = store.getView().chart;
-    expect(failed && chartData(failed)).toMatchObject({ ok: false, error: { stepIndex: 0 } });
+    it("lets an editor draw the output at once, then edit once the raw rows are loaded", async () => {
+      const { store, loads } = storeWithLoader();
+      channel.answerJoin(stepped());
+      const chart = store.getView().chart;
+      if (chart === null) throw new Error("not ready");
+      expect(chart.rawRows).toBe("loading");
+      expect(chartData(chart)).toBe(chart.output);
+      expect(loads.map(({ datasetId: d, revision }) => [d, revision])).toEqual([[datasetId, 2]]);
+      // No cell edits until the rows are here; an operation from someone else waits too.
+      expect(store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 1 })).toEqual({
+        ok: false,
+        error: "The rows are still loading. Try again in a moment.",
+      });
+      channel.applied(cellApplied(3, 150));
+
+      loads[0]?.answer({ ok: true, rows: rawRows });
+      await flush();
+      const loaded = store.getView().chart;
+      if (loaded === null) throw new Error("not ready");
+      expect(loaded.rawRows).toBe("loaded");
+      // The held operation was applied to the raw rows, and the output recomputed from them.
+      expect(loaded.rows[0]?.data[visits]).toBe(150);
+      expect(loaded.output).toBeNull();
+      const data = chartData(loaded);
+      expect(data.ok && data.rows[0]?.data[doubled]).toBe(300);
+
+      // A pending edit is drawn through the same steps.
+      store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 60 });
+      expect(chartData(store.getView().chart ?? loaded)).toEqual({
+        ok: true,
+        columns: output.columns,
+        rows: [],
+      });
+    });
+
+    it("starts again when the dataset moves on during the load, and fails with Retry otherwise", async () => {
+      const { store, loads } = storeWithLoader();
+      channel.answerJoin(stepped());
+      loads[0]?.answer({ ok: false, reason: "changed" });
+      await flush();
+      // A full rejoin: without raw rows, a replay could not be applied.
+      expect(channel.joinPayloads.at(-1)).toEqual({ chartId });
+      channel.answerJoin(stepped("edit", 3));
+      expect(loads[1]?.revision).toBe(3);
+      loads[1]?.answer({ ok: false, reason: "failed" });
+      await flush();
+      expect(store.getView().status).toBe("failed");
+    });
+
+    it("gives a viewer the output only, with a new snapshot when the data changes", () => {
+      const { store, loads } = storeWithLoader();
+      channel.answerJoin(stepped("view"));
+      const chart = store.getView().chart;
+      if (chart === null) throw new Error("not ready");
+      expect(chart.rawRows).toBe("none");
+      expect(chartData(chart)).toBe(chart.output);
+      expect(loads).toEqual([]);
+
+      // A cell edit by someone else cannot be applied to rows this viewer does not have.
+      channel.applied(cellApplied(3, 150));
+      expect(channel.joins).toHaveLength(2);
+      expect(channel.joinPayloads.at(-1)).toEqual({ chartId });
+      const fresh = {
+        ...output,
+        rows: [{ id: march, data: { [month]: "March", [visits]: 150, [doubled]: 300 } }],
+      };
+      channel.answerJoin({ ...stepped("view", 3), output: fresh });
+      const updated = store.getView().chart;
+      expect(updated && chartData(updated)).toEqual(fresh);
+
+      // Allowed to edit now: a new snapshot, then the raw rows.
+      channel.handlers?.accessChanged({ chartId, level: "edit" });
+      expect(channel.joins).toHaveLength(3);
+      channel.answerJoin(stepped("edit", 3));
+      expect(loads).toHaveLength(1);
+    });
+
+    it("names the step that cannot run", () => {
+      const store = readyStore();
+      channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 2, reason: "pipeline" });
+      const broken = [{ type: "rename", id: randomUUID(), columnId: randomUUID(), name: "x" }];
+      // Rows included, as when the steps were saved without output (a test of the local run).
+      channel.answerJoin(snapshot({ datasetRevision: 2, pipeline: broken }));
+      const failed = store.getView().chart;
+      expect(failed && chartData(failed)).toMatchObject({ ok: false, error: { stepIndex: 0 } });
+    });
   });
 
   it("loads a full snapshot after a switch and takes the new dataset's lower revision", () => {

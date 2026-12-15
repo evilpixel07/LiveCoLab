@@ -23,6 +23,7 @@ function chart(overrides: Partial<ChartState> = {}): ChartState {
       { id: "r1", data: { [MONTH]: "March", [VISITS]: 170 } },
       { id: "r2", data: { [MONTH]: null, [VISITS]: 155 } },
     ],
+    rawRows: "loaded",
     pipeline: [],
     output: null,
     ...overrides,
