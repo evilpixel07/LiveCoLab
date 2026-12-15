@@ -286,9 +286,11 @@ function columnById(columns: readonly TableColumn[], id: string): TableColumn | 
   return columns.find((column) => column.id === id);
 }
 
-const missing = (id: string) => ({
-  message: `This step uses a column that is not there (${id}). It may have been removed or renamed by an earlier step.`,
-});
+/** A step names a column its input lacks. The ID means nothing to people, so it is not shown. */
+const MISSING_COLUMN = {
+  message:
+    "This step uses a column that is no longer in the data. It may have been removed by a data replacement or by an earlier step.",
+};
 
 function nameTaken(columns: readonly TableColumn[], name: string, except?: string) {
   return columns.some((column) => column.name === name && column.id !== except);
@@ -326,7 +328,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
   switch (step.type) {
     case "filter": {
       const column = columnById(columns, step.condition.columnId);
-      if (column === undefined) return missing(step.condition.columnId);
+      if (column === undefined) return MISSING_COLUMN;
       const problem = conditionProblem(step.condition, column);
       if (problem !== null) return { message: problem };
       const condition = step.condition;
@@ -339,7 +341,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
     }
     case "sort": {
       for (const key of step.keys) {
-        if (columnById(columns, key.columnId) === undefined) return missing(key.columnId);
+        if (columnById(columns, key.columnId) === undefined) return MISSING_COLUMN;
       }
       const keys = step.keys;
       return {
@@ -367,7 +369,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
     }
     case "rename": {
       const column = columnById(columns, step.columnId);
-      if (column === undefined) return missing(step.columnId);
+      if (column === undefined) return MISSING_COLUMN;
       const name = step.name.trim();
       if (nameTaken(columns, name, column.id)) return takenMessage(name);
       return {
@@ -377,7 +379,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
     }
     case "cast": {
       const column = columnById(columns, step.columnId);
-      if (column === undefined) return missing(step.columnId);
+      if (column === undefined) return MISSING_COLUMN;
       const choice =
         step.dateOrder === undefined
           ? { type: step.to }
@@ -416,7 +418,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
       const by: TableColumn[] = [];
       for (const id of step.by) {
         const column = columnById(columns, id);
-        if (column === undefined) return missing(id);
+        if (column === undefined) return MISSING_COLUMN;
         by.push(column);
       }
       const outputs: {
@@ -429,7 +431,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
         const source =
           aggregate.columnId === undefined ? undefined : columnById(columns, aggregate.columnId);
         if (aggregate.columnId !== undefined && source === undefined) {
-          return missing(aggregate.columnId);
+          return MISSING_COLUMN;
         }
         if ((aggregate.op === "sum" || aggregate.op === "avg") && source?.type !== "number") {
           return {
@@ -495,7 +497,7 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
     }
     case "dateBucket": {
       const column = columnById(columns, step.columnId);
-      if (column === undefined) return missing(step.columnId);
+      if (column === undefined) return MISSING_COLUMN;
       if (column.type !== "date") {
         return { message: `“${column.name}” is not a date column. Cast it to a date first.` };
       }

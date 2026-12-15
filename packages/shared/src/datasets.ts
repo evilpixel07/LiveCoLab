@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { datasetColumnSchema } from "./realtime.js";
+import { pipelineSchema } from "./transform.js";
 
 /** Where a dataset came from. `sample` is the Sample data a new chart starts with. */
 export const DATASET_SOURCE_TYPES = [
@@ -59,6 +60,8 @@ export const datasetResponseSchema = z.object({
     rowCount: z.number().int(),
     readOnly: z.boolean(),
     columns: z.array(datasetColumnSchema),
+    pipeline: pipelineSchema,
+    pipelineVersion: z.int().nonnegative(),
     updatedAt: z.string(),
   }),
 });
@@ -68,4 +71,46 @@ export const datasetRowsResponseSchema = z.object({
   revision: z.number().int(),
   rows: z.array(z.object({ id: z.string(), data: z.record(z.string(), z.unknown()) })),
   nextCursor: z.string().nullable(),
+});
+
+/**
+ * `PUT /api/datasets/:id/pipeline`: the dataset's whole list of transformation steps, replacing
+ * the stored one, and the pipeline version the editor started from. A save from an older
+ * version is refused (409 `pipeline_changed`), so two editors never overwrite each other (D43).
+ */
+export const pipelineUpdateBodySchema = z.strictObject({
+  steps: pipelineSchema,
+  basePipelineVersion: z.int().nonnegative(),
+});
+export type PipelineUpdateBody = z.infer<typeof pipelineUpdateBodySchema>;
+
+/** `200` from a pipeline save: the steps as stored, the new versions, and the output columns. */
+export const pipelineUpdateResponseSchema = z.object({
+  pipeline: pipelineSchema,
+  pipelineVersion: z.int().positive(),
+  datasetRevision: z.int().positive(),
+  columns: z.array(datasetColumnSchema),
+});
+
+/** `409` from a pipeline save: someone saved other steps first; these are the current ones. */
+export const pipelineChangedSchema = z.object({
+  error: z.literal("pipeline_changed"),
+  message: z.string(),
+  pipeline: pipelineSchema,
+  pipelineVersion: z.int().nonnegative(),
+});
+
+/** Where a pipeline cannot run on the dataset's columns: the step, and for expressions where. */
+export const stepErrorSchema = z.object({
+  stepId: z.string(),
+  stepIndex: z.int().nonnegative(),
+  message: z.string(),
+  position: z.int().nonnegative().optional(),
+});
+
+/** `400` from a pipeline save whose steps cannot run on the dataset's columns. */
+export const pipelineInvalidSchema = z.object({
+  error: z.literal("invalid_pipeline"),
+  message: z.string(),
+  step: stepErrorSchema,
 });

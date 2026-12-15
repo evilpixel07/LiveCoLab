@@ -238,7 +238,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
     // order, and the caller's level (the same data `chart:snapshot` sends).
     app.get("/charts/:id", { preHandler: viewChart.preHandler }, async (request, reply) => {
       const { membership, resource } = viewChart.access(request);
-      const snapshot = await readChartSnapshot(db, resource, membership);
+      const snapshot = await readChartSnapshot(db, app.outputCache, resource, membership);
       // Deleted between the guard and this read.
       if (snapshot === null) return reply.code(404).send(NOT_FOUND);
       return snapshot;

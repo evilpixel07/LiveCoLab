@@ -1,4 +1,9 @@
-import { CHART_TYPES, chartTitleSchema, type ChartType } from "@livecolab/shared";
+import {
+  CHART_TYPES,
+  chartTitleSchema,
+  type ChartType,
+  type DatasetColumn,
+} from "@livecolab/shared";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
 import { Link } from "react-router";
 import { AlertIcon, CloseIcon, LockIcon } from "../components/icons";
@@ -27,6 +32,7 @@ import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
   PENDING_LIMIT,
+  chartData,
   type ChartEdit,
   type ChartState,
   type ChartView,
@@ -65,21 +71,46 @@ function listText(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
 }
 
-type DrawResult = RenderResult<ChartOption>;
+/** The chart's drawing, the mappings it still needs, or where the dataset's steps stopped. */
+type DrawResult = RenderResult<ChartOption> | { kind: "steps"; message: string };
 
-/** The chart's drawing, or the mappings it still needs; shared by the canvas and Configure. */
-function useDrawResult(chart: ChartState | null): DrawResult | null {
+interface Drawing {
+  result: DrawResult;
+  /** The columns the chart can map: the dataset's, after its transformation steps. */
+  columns: readonly DatasetColumn[];
+}
+
+/** The chart drawn from its dataset's transformed rows; shared by the canvas and Configure. */
+function useDrawing(chart: ChartState | null): Drawing | null {
   const theme = useMemo(() => readChartTheme(), []);
   return useMemo(() => {
     if (chart === null) return null;
+    const data = chartData(chart);
+    if (!data.ok) {
+      const { stepId, stepIndex, message } = data.error;
+      return {
+        result: {
+          kind: "steps",
+          message: stepId === "" ? message : `Step ${stepIndex + 1}: ${message}`,
+        },
+        columns: chart.columns,
+      };
+    }
     const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
-    const { type, config, columns, rows } = chart;
-    return renderChart(type, config, { columns, rows }, theme, { animation });
+    const { type, config } = chart;
+    return { result: renderChart(type, config, data, theme, { animation }), columns: data.columns };
   }, [chart, theme]);
 }
 
-/** The chart, or an empty state naming the mappings it still needs. */
+/** The chart, or an empty state naming the mappings it still needs or the step that failed. */
 function ChartDrawing({ result }: { result: DrawResult }) {
+  if (result.kind === "steps") {
+    return (
+      <EmptyState title="The data steps cannot run" headingLevel={3}>
+        {`The chart cannot be drawn until the dataset’s steps are fixed. ${result.message}`}
+      </EmptyState>
+    );
+  }
   if (result.kind === "empty") {
     return (
       <EmptyState title="Nothing to draw yet" headingLevel={3}>
@@ -242,7 +273,8 @@ export function ChartEditorPage({
     ) : null;
 
   const chart = view.status === "ready" ? view.chart : null;
-  const result = useDrawResult(chart);
+  const drawing = useDrawing(chart);
+  const result = drawing?.result ?? null;
   const onEdit = (edit: ChartEdit) => {
     if (store === null) return null;
     const outcome = store.edit(edit);
@@ -250,12 +282,13 @@ export function ChartEditorPage({
   };
   const inspector: InspectorContent = {
     configure:
-      chart === null || result === null ? (
+      chart === null || drawing === null ? (
         <LoadingSkeleton shape="table" label="Loading the chart settings" />
       ) : (
         <ConfigurePanel
           chart={chart}
-          missing={result.kind === "empty" ? result.missing : []}
+          columns={drawing.columns}
+          missing={drawing.result.kind === "empty" ? drawing.result.missing : []}
           editable={editable}
           viewOnly={!canEdit}
           onEdit={(target, value) => onEdit({ kind: "setField", target, value })}

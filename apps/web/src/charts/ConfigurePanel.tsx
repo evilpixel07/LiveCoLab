@@ -103,12 +103,15 @@ function ColumnSelect({
  */
 export function ConfigurePanel({
   chart,
+  columns,
   missing,
   editable,
   viewOnly,
   onEdit,
 }: {
   chart: ChartState;
+  /** The columns to map: the dataset's after its transformation steps. */
+  columns: readonly DatasetColumn[];
   /** The mappings the chart needs before it can be drawn. */
   missing: readonly MissingMapping[];
   editable: boolean;
@@ -119,7 +122,6 @@ export function ConfigurePanel({
   const [error, setError] = useState<string | null>(null);
   const values = configValues(chart.config);
   const fields = visibleFields(chart.type, values);
-  const { columns } = chart;
   const disabled = !editable;
 
   const set: SetField = (target, value) => {

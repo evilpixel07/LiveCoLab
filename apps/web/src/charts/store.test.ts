@@ -12,6 +12,7 @@ import { beforeEach, describe, expect, it } from "vitest";
 import { clearPendingEdits, pendingStorageKey } from "./pendingStorage";
 import {
   ChartStore,
+  chartData,
   type ChartChannel,
   type ChartChannelHandlers,
   type PendingStorage,
@@ -26,7 +27,15 @@ const march = randomUUID();
 const otherUser = randomUUID();
 const me = randomUUID();
 
-function snapshot(overrides: { revision?: number; datasetRevision?: number; title?: string } = {}) {
+function snapshot(
+  overrides: {
+    revision?: number;
+    datasetRevision?: number;
+    title?: string;
+    pipeline?: unknown[];
+    output?: unknown;
+  } = {},
+) {
   return {
     chartId,
     chart: {
@@ -45,6 +54,9 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       { id: visits, name: "Visits", type: "number" },
     ],
     rows: [{ id: march, data: { [month]: "March", [visits]: 170 } }],
+    pipeline: overrides.pipeline ?? [],
+    pipelineVersion: overrides.pipeline === undefined ? 0 : 1,
+    output: overrides.output ?? null,
     level: "edit",
   };
 }
@@ -315,6 +327,50 @@ describe("ChartStore", () => {
     // This chart now uses another dataset.
     updated({ datasetId: randomUUID(), datasetRevision: 1, reason: "switch", chartId });
     expect(channel.joins).toHaveLength(3);
+  });
+
+  it("draws the dataset's steps: the server's output, then its own after a cell edit", () => {
+    const store = readyStore();
+    const doubled = randomUUID();
+    const steps = [
+      { type: "filter", id: randomUUID(), condition: { columnId: visits, op: "gt", value: 100 } },
+      { type: "computed", id: doubled, name: "Double", expression: "[Visits] * 2" },
+    ];
+    // Saved steps advance the dataset revision: the store rejoins for the new snapshot.
+    channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 2, reason: "pipeline" });
+    expect(channel.joins).toHaveLength(2);
+    const output = {
+      ok: true,
+      columns: [
+        { id: month, name: "Month", type: "string" },
+        { id: visits, name: "Visits", type: "number" },
+        { id: doubled, name: "Double", type: "number" },
+      ],
+      rows: [{ id: march, data: { [month]: "March", [visits]: 170, [doubled]: 340 } }],
+    };
+    channel.answerJoin(snapshot({ datasetRevision: 2, pipeline: steps, output }));
+    const chart = store.getView().chart;
+    if (chart === null) throw new Error("not ready");
+    // As the server computed it; the grid keeps the raw rows.
+    expect(chartData(chart)).toBe(chart.output);
+    expect(chart.rows[0]?.data).toEqual({ [month]: "March", [visits]: 170 });
+
+    // A pending edit makes the server's output stale: the same steps run here instead.
+    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 60 });
+    const edited = store.getView().chart;
+    if (edited === null) throw new Error("not ready");
+    expect(edited.output).toBeNull();
+    expect(chartData(edited)).toEqual({ ok: true, columns: output.columns, rows: [] });
+    store.edit({ kind: "setCell", rowId: march, columnId: visits, value: 120 });
+    const data = chartData(store.getView().chart ?? edited);
+    expect(data.ok && data.rows[0]?.data[doubled]).toBe(240);
+
+    // Steps that cannot run name the step that stopped.
+    channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 3, reason: "pipeline" });
+    const broken = [{ type: "rename", id: randomUUID(), columnId: randomUUID(), name: "x" }];
+    channel.answerJoin(snapshot({ datasetRevision: 3, pipeline: broken }));
+    const failed = store.getView().chart;
+    expect(failed && chartData(failed)).toMatchObject({ ok: false, error: { stepIndex: 0 } });
   });
 
   it("loads a full snapshot after a switch and takes the new dataset's lower revision", () => {

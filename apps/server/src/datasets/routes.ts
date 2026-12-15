@@ -1,15 +1,37 @@
-import { datasetRowsQuerySchema, type DatasetResource } from "@livecolab/shared";
+import {
+  checkPipeline,
+  datasetColumnSchema,
+  datasetRowsQuerySchema,
+  pipelineUpdateBodySchema,
+  type DatasetResource,
+} from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { permissionGuard, workspaceLoader, type ResourceLoader } from "../permissions/guard.js";
+import type { DeliverySlot } from "../ops/ordered-delivery.js";
+import {
+  authorize,
+  permissionGuard,
+  workspaceLoader,
+  type ResourceLoader,
+} from "../permissions/guard.js";
+import { Refused } from "../refused.js";
+import { chartRoom } from "../socket/chart-room.js";
 
 export interface DatasetRoutesOptions {
   db: Db;
 }
 
 const datasetParamsSchema = z.strictObject({ id: z.uuid() });
+const storedColumnsSchema = z.array(datasetColumnSchema);
+
+const NOT_FOUND = { error: "not_found" } as const;
+const FORBIDDEN = { error: "forbidden" } as const;
+
+/** Bounds on a pipeline save's transaction, like other dataset writes. */
+const PIPELINE_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 30_000 } as const;
 
 /** A page cursor: the (position, row ID) of the last row returned, base64url JSON. */
 const cursorSchema = z.tuple([z.string().max(256), z.uuid()]);
@@ -48,10 +70,13 @@ function datasetLoader(db: Db): ResourceLoader<DatasetResource> {
  * - `GET /api/workspaces/:id/datasets`: the workspace's datasets, most recently updated first.
  * - `GET /api/datasets/:id`: one dataset's metadata and columns, without rows.
  * - `GET /api/datasets/:id/rows?limit&cursor&revision`: its rows in order, a page at a time.
+ *
+ * And for editors (`dataset.pipeline`), `PUT /api/datasets/:id/pipeline`: see below.
  */
 export function datasetRoutes({ db }: DatasetRoutesOptions) {
   const listDatasets = permissionGuard(db, "dataset.read", workspaceLoader(db));
   const readDataset = permissionGuard(db, "dataset.read", datasetLoader(db));
+  const savePipeline = permissionGuard(db, "dataset.pipeline", datasetLoader(db));
 
   return async function datasetPlugin(app: FastifyInstance): Promise<void> {
     app.get(
@@ -97,11 +122,115 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
           rowCount: true,
           readOnly: true,
           columns: true,
+          pipeline: true,
+          pipelineVersion: true,
           updatedAt: true,
         },
       });
       return { dataset: { ...dataset, updatedAt: dataset.updatedAt.toISOString() } };
     });
+
+    // Replaces the dataset's transformation steps for everyone (ARCHITECTURE.md §11.2, D43).
+    // Under the dataset's revision row lock, `dataset.pipeline` is checked again against the
+    // stored workspace, the save must start from the stored pipeline version, and the steps must
+    // run on the dataset's columns. The dataset's revision and pipeline version advance; after
+    // commit, in revision order with its operations, every chart on the dataset gets
+    // `dataset:updated` and rejoins for a snapshot with the new output.
+    app.put(
+      "/datasets/:id/pipeline",
+      { preHandler: savePipeline.preHandler },
+      async (request, reply) => {
+        const { session, resource } = savePipeline.access(request);
+        const parsed = pipelineUpdateBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply
+            .code(400)
+            .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
+        }
+        const { steps, basePipelineVersion } = parsed.data;
+        const { datasetId, workspaceId } = resource;
+        const scopeKey = `dataset:${datasetId}`;
+        const held: { slot?: DeliverySlot; ended?: boolean } = {};
+        let result: {
+          pipelineVersion: number;
+          datasetRevision: number;
+          columns: z.infer<typeof storedColumnsSchema>;
+          rooms: string[];
+        };
+        try {
+          result = await db.$transaction(async (tx) => {
+            const [locked] = await tx.$queryRaw<
+              {
+                revision: number;
+                columns: Prisma.JsonValue;
+                pipeline: Prisma.JsonValue;
+                pipeline_version: number;
+              }[]
+            >`
+              SELECT revision, columns, pipeline, pipeline_version FROM datasets
+              WHERE id = ${datasetId}::uuid AND workspace_id = ${workspaceId}::uuid
+              FOR UPDATE`;
+            if (locked === undefined) throw new Refused(404, NOT_FOUND);
+            if (!(await authorize(tx, session.user.id, "dataset.pipeline", resource)).ok) {
+              throw new Refused(403, FORBIDDEN);
+            }
+            if (locked.pipeline_version !== basePipelineVersion) {
+              throw new Refused(409, {
+                error: "pipeline_changed",
+                message: "Someone saved other steps first. Review them and try again.",
+                pipeline: locked.pipeline,
+                pipelineVersion: locked.pipeline_version,
+              });
+            }
+            const columns = storedColumnsSchema.parse(locked.columns);
+            const check = checkPipeline(columns, steps);
+            if (!check.ok) {
+              throw new Refused(400, {
+                error: "invalid_pipeline",
+                message: check.error.message,
+                step: check.error,
+              });
+            }
+            if (held.ended === true) throw new Refused(503, { error: "unavailable" });
+            held.slot = app.delivery.reserve(scopeKey);
+            const updated = await tx.dataset.update({
+              where: { id: datasetId },
+              data: {
+                pipeline: steps as unknown as Prisma.InputJsonValue,
+                pipelineVersion: { increment: 1 },
+                revision: { increment: 1 },
+              },
+              select: { revision: true, pipelineVersion: true },
+            });
+            const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
+            return {
+              pipelineVersion: updated.pipelineVersion,
+              datasetRevision: updated.revision,
+              columns: check.columns,
+              rooms: charts.map((chart) => chartRoom(chart.id)),
+            };
+          }, PIPELINE_TRANSACTION_LIMITS);
+        } catch (err) {
+          // Rolled back: release the place in the delivery order without sending anything.
+          held.ended = true;
+          if (held.slot !== undefined) app.delivery.settle(scopeKey, held.slot, null);
+          if (err instanceof Refused) return reply.code(err.status).send(err.body);
+          throw err;
+        }
+
+        const { rooms, datasetRevision, pipelineVersion, columns } = result;
+        if (held.slot !== undefined) {
+          app.delivery.settle(scopeKey, held.slot, () => {
+            if (rooms.length > 0) {
+              app.io
+                .to(rooms)
+                .emit("dataset:updated", { datasetId, datasetRevision, reason: "pipeline" });
+            }
+          });
+        }
+        return { pipeline: steps, pipelineVersion, datasetRevision, columns };
+      },
+    );
 
     app.get(
       "/datasets/:id/rows",

@@ -564,7 +564,8 @@ describe("pipeline", () => {
       { type: "filter", id: step, condition: { columnId: col.product, op: "isEmpty" } },
     ]);
     expect(error).toMatchObject({ stepId: step, stepIndex: 1 });
-    expect(error?.message).toContain("uses a column that is not there");
+    expect(error?.message).toContain("uses a column that is no longer in the data");
+    expect(error?.message).not.toMatch(/[0-9a-f]{8}-/);
   });
 
   it("checks steps against the columns without rows", () => {

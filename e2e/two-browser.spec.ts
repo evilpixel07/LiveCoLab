@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 import type { APIRequestContext, BrowserContext, Page, WebSocketRoute } from "@playwright/test";
 import { SIGNED_IN_STATE, sharedWorkspacePath } from "./auth-state";
 import { expect, test, type TwoContexts } from "./fixtures";
@@ -18,6 +18,13 @@ async function post(request: APIRequestContext, path: string, data: object) {
   const csrf = await request.get("/api/auth/csrf");
   const { token } = (await csrf.json()) as { token: string };
   return request.post(path, { headers: { "x-csrf-token": token }, data });
+}
+
+/** PUTs JSON with a CSRF token, as the app does. */
+async function put(request: APIRequestContext, path: string, data: object) {
+  const csrf = await request.get("/api/auth/csrf");
+  const { token } = (await csrf.json()) as { token: string };
+  return request.put(path, { headers: { "x-csrf-token": token }, data });
 }
 
 function workspaceId(): string {
@@ -202,6 +209,48 @@ test("title and cell edits appear live in the other browser without a reload", a
   expect(saved.title).toBe("Weekly visits");
   expect(saved.visits.March).toBe(200);
   expect(saved.visits.Spring).toBe(155);
+});
+
+test("saved transformation steps redraw the chart in both browsers without a reload", async ({
+  twoContexts,
+}) => {
+  await signIn(twoContexts);
+  const { a, b } = twoContexts;
+  const { chartId, title, chartPath } = await createChart(a.context.request);
+  const watchB = watchPage(b.page);
+  await Promise.all([openChart(a.page, chartPath, title), openChart(b.page, chartPath, title)]);
+  const navigationsB = watchB.navigations();
+  for (const page of [a.page, b.page]) {
+    await expect(page.getByRole("img", { name: "Bar chart of Visits by Month" })).toBeVisible();
+  }
+
+  // A saves a step renaming Visits; both charts draw the output, the grids keep the raw rows.
+  const snapshot = (await (await a.context.request.get(`/api/charts/${chartId}`)).json()) as {
+    chart: { dataset: { id: string } };
+    columns: { id: string; name: string }[];
+  };
+  const visits = snapshot.columns.find((column) => column.name === "Visits")?.id ?? "";
+  const step = { type: "rename", id: randomUUID(), columnId: visits, name: "Weekly hits" };
+  const saved = await put(
+    a.context.request,
+    `/api/datasets/${snapshot.chart.dataset.id}/pipeline`,
+    { steps: [step], basePipelineVersion: 0 },
+  );
+  expect(saved.status()).toBe(200);
+  for (const page of [a.page, b.page]) {
+    await expect(
+      page.getByRole("img", { name: "Bar chart of Weekly hits by Month" }),
+    ).toBeVisible();
+    await expect(page.getByRole("textbox", { name: "Visits, March" })).toBeVisible();
+  }
+
+  // A cell edit still reaches the other browser, and the chart keeps drawing the steps' output.
+  await commit(b.page, "Visits, March", "200");
+  await expect(a.page.getByRole("textbox", { name: "Visits, March" })).toHaveValue("200");
+  await expect(
+    a.page.getByRole("img", { name: "Bar chart of Weekly hits by Month" }),
+  ).toBeVisible();
+  expect(watchB.navigations()).toBe(navigationsB);
 });
 
 test("concurrent edits to different fields and cells are all kept", async ({ twoContexts }) => {

@@ -1,9 +1,11 @@
 import {
   OP_RATE_LIMIT,
+  applyPipeline,
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
   datasetUpdatedPayloadSchema,
   opSubmitPayloadSchema,
+  pipelineSchema,
   switchChartType,
   type AccessChangedPayload,
   type CellValue,
@@ -17,6 +19,8 @@ import {
   type OpRejectionCode,
   type OpSubmitAck,
   type OpSubmitPayload,
+  type PipelineOutput,
+  type PipelineStep,
   type ReplayedOp,
   type SetFieldPath,
 } from "@livecolab/shared";
@@ -52,6 +56,44 @@ export interface ChartState {
   datasetReadOnly: boolean;
   columns: readonly DatasetColumn[];
   rows: readonly ChartRow[];
+  /** The dataset's transformation steps, shared by everyone (D43); the chart draws their output. */
+  pipeline: readonly PipelineStep[];
+  /**
+   * The steps' output as the server computed it for the snapshot, until a cell or row change
+   * here makes it stale (null: `chartData` runs the steps on `rows` instead).
+   */
+  output: PipelineOutput | null;
+}
+
+/** Saved steps this app version cannot read: the chart is not drawn from a guess. */
+const UNREADABLE_STEPS: PipelineOutput = {
+  ok: false,
+  error: { stepId: "", stepIndex: 0, message: "The saved steps cannot be read. Reload the page." },
+};
+
+/**
+ * What the chart draws (ARCHITECTURE.md §11.2): the rows after the dataset's steps, from the
+ * snapshot while it is current, otherwise from the same shared functions the server runs; or
+ * where the steps stopped. The data grid shows and edits `rows` themselves.
+ */
+export function chartData(chart: ChartState): PipelineOutput {
+  if (chart.output !== null) return chart.output;
+  if (chart.pipeline.length === 0) {
+    return { ok: true, columns: [...chart.columns], rows: [...chart.rows] };
+  }
+  const result = applyPipeline(
+    { columns: [...chart.columns], rows: [...chart.rows] },
+    chart.pipeline,
+  );
+  if (!result.ok) return { ok: false, error: result.error };
+  return {
+    ok: true,
+    columns: result.table.columns,
+    rows: result.table.rows.map((row) => ({
+      id: row.id,
+      data: row.data as Record<string, CellValue>,
+    })),
+  };
 }
 
 export type ChartStatus = "loading" | "ready" | "not_found" | "failed";
@@ -219,12 +261,32 @@ function insertRow(state: ChartState, change: Extract<Change, { kind: "insertRow
   return { ...state, rows: [...state.rows.slice(0, at), row, ...state.rows.slice(at)] };
 }
 
+/** The snapshot's steps, parsed, and its output; unreadable steps show as an error. */
+function snapshotPipeline(
+  pipeline: unknown,
+  output: PipelineOutput | null,
+): Pick<ChartState, "pipeline" | "output"> {
+  const steps = pipelineSchema.safeParse(pipeline);
+  if (!steps.success) return { pipeline: [], output: UNREADABLE_STEPS };
+  return { pipeline: steps.data, output };
+}
+
+/** The output after a cell or row change: recomputed, unless the steps could not be read. */
+function staleOutput(state: ChartState): PipelineOutput | null {
+  return state.output === UNREADABLE_STEPS ? state.output : null;
+}
+
 function applyChange(state: ChartState, change: Change): ChartState {
   if (change.kind === "insertRow" || change.kind === "deleteRow") {
     if (change.target.datasetId !== state.datasetId) return state;
-    if (change.kind === "insertRow") return insertRow(state, change);
+    if (change.kind === "insertRow")
+      return { ...insertRow(state, change), output: staleOutput(state) };
     const { rowId } = change.target;
-    return { ...state, rows: state.rows.filter((row) => row.id !== rowId) };
+    return {
+      ...state,
+      rows: state.rows.filter((row) => row.id !== rowId),
+      output: staleOutput(state),
+    };
   }
   if (change.kind === "setCell") {
     const { datasetId, rowId, columnId } = change.target;
@@ -234,6 +296,7 @@ function applyChange(state: ChartState, change: Change): ChartState {
       rows: state.rows.map((row) =>
         row.id === rowId ? { ...row, data: { ...row.data, [columnId]: change.value } } : row,
       ),
+      output: staleOutput(state),
     };
   }
   switch (change.target) {
@@ -623,6 +686,7 @@ export class ChartStore {
       datasetReadOnly: snapshot.chart.dataset.readOnly,
       columns: snapshot.columns,
       rows: snapshot.rows,
+      ...snapshotPipeline(snapshot.pipeline, snapshot.output),
     };
     this.revision = snapshot.revision;
     this.datasetRevision = snapshot.datasetRevision;

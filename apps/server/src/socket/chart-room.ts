@@ -13,6 +13,7 @@ import type { ActiveSession } from "../auth/session.js";
 import { loadChartResource } from "../charts/access.js";
 import { SOCKET_EVENT_ACCESS } from "./events.js";
 import { readChartSnapshot } from "../charts/snapshot.js";
+import type { OutputCache } from "../datasets/output.js";
 import type { Db } from "../db.js";
 import { authorize } from "../permissions/guard.js";
 import { readChartReplay } from "./replay.js";
@@ -20,6 +21,8 @@ import type { RealtimeSocket } from "./server.js";
 
 export interface ChartRoomDeps {
   db: Db;
+  /** Pipeline outputs the snapshots reuse (`app.outputCache`). */
+  outputCache: OutputCache;
   /** How many operations per scope a rejoin may replay (`OP_RETENTION`, PRD decision D3). */
   opRetention: number;
   log: FastifyBaseLogger;
@@ -108,7 +111,7 @@ export async function leaveChart(socket: RealtimeSocket, chartId: string): Promi
  * `op:submit` is in `ops/pipeline.ts`.
  */
 export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoomDeps): void {
-  const { db, log, opRetention, currentSession, endSession } = deps;
+  const { db, outputCache, log, opRetention, currentSession, endSession } = deps;
 
   socket.on("chart:join", (payload, ack) => {
     const reply = replier<ChartJoinAck>(ack);
@@ -135,7 +138,9 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       socket.data.charts[chartId] = access.level;
       const replay = since === null ? null : await readChartReplay(db, chartId, since, opRetention);
       const snapshot =
-        replay === null ? await readChartSnapshot(db, access.resource, access.membership) : null;
+        replay === null
+          ? await readChartSnapshot(db, outputCache, access.resource, access.membership)
+          : null;
       const found = replay !== null || snapshot !== null;
       const current = found ? await chartViewAccess(db, chartId, userId) : null;
       // Not in the room any more: live revocation evicted the socket while this join ran.

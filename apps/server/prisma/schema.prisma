@@ -151,6 +151,8 @@ model Dataset {
   lastRestoreRevision Int?              @map("last_restore_revision")
   /// Ordered transform steps (filter, sort, derived columns), applied when reading; `[]` for none.
   pipeline            Json              @default("[]")
+  /// Counts saved pipeline changes, so a save from an older version is refused (D43).
+  pipelineVersion     Int               @default(0) @map("pipeline_version")
   /// Rows in `dataset_rows`, kept in step by every change in the same transaction.
   rowCount            Int               @default(0) @map("row_count")
   createdAt           DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)

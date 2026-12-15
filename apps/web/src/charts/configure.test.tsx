@@ -68,6 +68,8 @@ function chart(type: ChartType, config: Record<string, unknown> = {}): ChartStat
       { id: VISITS, name: "Visits", type: "number" },
     ],
     rows: [],
+    pipeline: [],
+    output: null,
   };
 }
 
@@ -78,6 +80,7 @@ function panel(
   return renderToStaticMarkup(
     <ConfigurePanel
       chart={state}
+      columns={state.columns}
       missing={options.missing ?? []}
       editable={options.editable ?? true}
       viewOnly={options.viewOnly ?? false}

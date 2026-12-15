@@ -57,6 +57,9 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       { id: march, data: { [month]: "March", [visits]: 170 } },
       { id: april, data: { [month]: "April", [visits]: 155 } },
     ],
+    pipeline: [],
+    pipelineVersion: 0,
+    output: null,
     level: "edit",
   };
 }

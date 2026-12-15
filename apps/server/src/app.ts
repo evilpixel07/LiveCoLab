@@ -19,6 +19,7 @@ import {
 import type { Config } from "./config.js";
 import { chartAccessRoutes } from "./charts/accessRoutes.js";
 import { chartRoutes } from "./charts/routes.js";
+import { OutputCache } from "./datasets/output.js";
 import { datasetRoutes } from "./datasets/routes.js";
 import { pingDb, type Db } from "./db.js";
 import { importRoutes } from "./import/routes.js";
@@ -168,6 +169,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
   });
 
+  app.decorate("outputCache", new OutputCache());
   // Before the routes, so they can reach `app.realtime` to cut off sockets after a change.
   attachSocketServer(app, {
     db: options.db,

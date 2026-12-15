@@ -170,6 +170,7 @@ export function attachSocketServer(
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
     registerChartRoomHandlers(socket, {
       db,
+      outputCache: app.outputCache,
       log: app.log,
       opRetention,
       currentSession,

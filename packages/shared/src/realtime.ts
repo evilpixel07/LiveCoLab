@@ -44,14 +44,15 @@ export interface AccessChangedPayload {
 }
 
 /**
- * `dataset:updated`: a dataset's data changed without operations (an import replaced it), or a
- * chart now uses another dataset (`reason: "switch"`, with `chartId`). Sent after commit to the
+ * `dataset:updated`: a dataset's data changed without operations (an import replaced it, or its
+ * transformation steps changed: `reason: "pipeline"`), or a chart now uses another dataset
+ * (`reason: "switch"`, with `chartId`). Sent after commit to the
  * rooms of the charts concerned; clients rejoin to get the new snapshot.
  */
 export const datasetUpdatedPayloadSchema = z.object({
   datasetId: z.string(),
   datasetRevision: z.int().positive(),
-  reason: z.enum(["import", "switch"]),
+  reason: z.enum(["import", "switch", "pipeline"]),
   chartId: z.string().optional(),
 });
 export type DatasetUpdatedPayload = z.infer<typeof datasetUpdatedPayloadSchema>;
@@ -65,6 +66,33 @@ export type DatasetColumn = z.infer<typeof datasetColumnSchema>;
  * (the same data `GET /api/charts/:id` returns, plus `chartId`). The web client parses it with
  * this schema before using it.
  */
+const snapshotRowSchema = z.object({
+  id: z.string(),
+  data: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+});
+
+/**
+ * The dataset's rows after its transformation steps, as the server computed (and cached) them for
+ * a snapshot, or where the steps stopped: the step and, for an expression, the character.
+ */
+export const pipelineOutputSchema = z.discriminatedUnion("ok", [
+  z.object({
+    ok: z.literal(true),
+    columns: z.array(datasetColumnSchema),
+    rows: z.array(snapshotRowSchema),
+  }),
+  z.object({
+    ok: z.literal(false),
+    error: z.object({
+      stepId: z.string(),
+      stepIndex: z.int().nonnegative(),
+      message: z.string(),
+      position: z.int().nonnegative().optional(),
+    }),
+  }),
+]);
+export type PipelineOutput = z.infer<typeof pipelineOutputSchema>;
+
 export const chartSnapshotPayloadSchema = z.object({
   chartId: z.string(),
   chart: z.object({
@@ -79,12 +107,17 @@ export const chartSnapshotPayloadSchema = z.object({
   revision: z.int().nonnegative(),
   datasetRevision: z.int().nonnegative(),
   columns: z.array(datasetColumnSchema),
-  rows: z.array(
-    z.object({
-      id: z.string(),
-      data: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
-    }),
-  ),
+  rows: z.array(snapshotRowSchema),
+  /**
+   * The dataset's transformation steps (D43). Checked here only as a list: `pipelineSchema` in
+   * `transform.ts` parses them (it cannot be imported here without a module cycle). The chart
+   * draws the steps' output of `rows`; the data grid edits `rows` themselves.
+   */
+  pipeline: z.array(z.record(z.string(), z.unknown())),
+  /** Counts saved pipeline changes; a save names the version it started from (D43). */
+  pipelineVersion: z.int().nonnegative(),
+  /** What the chart draws when `pipeline` has steps; null when it has none (draw `rows`). */
+  output: pipelineOutputSchema.nullable(),
   level: z.enum(["view", "edit", "manage"]),
 });
 export type ChartSnapshotPayload = z.infer<typeof chartSnapshotPayloadSchema>;
