@@ -17,7 +17,7 @@ export const COLOR_SCHEMES = ["default", "indigo", "teal", "orange", "raspberry"
 export const colorSchemeSchema = z.enum(COLOR_SCHEMES);
 
 /** A dataset column, by its stable server-assigned ID. */
-const columnIdSchema = z.uuid();
+export const columnIdSchema = z.uuid();
 
 /** Most value columns one chart plots (PROPOSAL). */
 export const MAX_Y_COLUMNS = 10;
@@ -54,10 +54,11 @@ const filterScalarSchema = z.union([z.string().max(CELL_TEXT_MAX_LENGTH), z.numb
 const filterBoundSchema = z.union([z.string().max(CELL_TEXT_MAX_LENGTH), z.number()]);
 
 /**
- * A shared filter: one condition on one column, with the operators of the pipeline's `filter`
- * step (ARCHITECTURE.md section 11.2). Shared filters apply after the pipeline, all together.
+ * A filter condition on one column: the operators of the pipeline's `filter` step and of shared
+ * filters (ARCHITECTURE.md section 11.2). Shared filters apply after the pipeline, all together;
+ * `matchesFilter` in `transform.ts` decides whether a cell matches.
  */
-const sharedFilterSchema = z.union([
+export const filterConditionSchema = z.union([
   z.strictObject({
     columnId: columnIdSchema,
     op: z.enum(["eq", "neq"]),
@@ -85,7 +86,8 @@ const sharedFilterSchema = z.union([
   }),
   z.strictObject({ columnId: columnIdSchema, op: z.literal("isEmpty") }),
 ]);
-const sharedFiltersSchema = z.array(sharedFilterSchema).max(MAX_SHARED_FILTERS);
+export type FilterCondition = z.infer<typeof filterConditionSchema>;
+const sharedFiltersSchema = z.array(filterConditionSchema).max(MAX_SHARED_FILTERS);
 
 /** Comparison layouts: one chart with both datasets, or two charts side by side on one scale. */
 export const COMPARISON_LAYOUTS = ["overlay", "side-by-side"] as const;
