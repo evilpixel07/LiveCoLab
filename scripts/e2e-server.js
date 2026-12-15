@@ -41,7 +41,7 @@ const env = {
   DATABASE_URL: testDatabaseUrl,
   NODE_ENV: "test",
   // The suite registers more accounts than the 5-per-hour production limit allows.
-  TEST_REGISTER_LIMIT_PER_HOUR: "20",
+  TEST_REGISTER_LIMIT_PER_HOUR: "40",
   HOST: "127.0.0.1",
   PORT: port,
   // Invite links must open on this test server, which Playwright reaches at this origin.

@@ -1,0 +1,270 @@
+/* The Datasets screen and the import wizard. */
+.datasets-page,
+.import-wizard,
+.import-choose,
+.import-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.datasets-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.datasets-actions,
+.import-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+.import-actions {
+  justify-content: flex-end;
+}
+
+/* Uploaded files and public API sources read differently at a glance (DESIGN.md: Datasets). */
+.source-label {
+  display: inline-flex;
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-subtle);
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-body-line);
+  font-weight: var(--font-weight-semibold);
+  white-space: nowrap;
+}
+
+.source-upload {
+  background: var(--color-surface-selected);
+  color: var(--color-primary);
+}
+
+.source-open_meteo,
+.source-frankfurter {
+  background: var(--color-success-bg);
+  color: var(--color-success);
+}
+
+.import-wizard-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.import-sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.import-sources legend {
+  margin-bottom: var(--space-2);
+  padding: 0;
+}
+
+.import-source {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  min-width: 240px;
+  min-height: var(--touch-target);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+  cursor: pointer;
+}
+
+.import-source:has(input:checked) {
+  border-color: var(--color-primary);
+  background: var(--color-surface-selected);
+}
+
+.import-source-disabled {
+  cursor: not-allowed;
+}
+
+.import-source > span {
+  display: flex;
+  flex-direction: column;
+}
+
+.import-source-title {
+  font-weight: var(--font-weight-semibold);
+}
+
+.import-file-fields,
+.import-preview-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-4);
+}
+
+.import-preview-head > p {
+  flex-basis: 100%;
+}
+
+.import-file-input {
+  min-height: var(--touch-target);
+  font: inherit;
+}
+
+.import-kept-sheet {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.import-issues {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.import-issue {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.import-issue .icon {
+  flex-shrink: 0;
+  margin-top: 2px;
+}
+
+.import-issue-warning {
+  background: var(--color-warning-bg);
+}
+
+.import-issue-warning .icon {
+  color: var(--color-warning);
+}
+
+.import-issue-error {
+  background: var(--color-danger-bg);
+}
+
+.import-issue-error .icon {
+  color: var(--color-danger);
+}
+
+.import-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-card);
+}
+
+.import-panel-success {
+  background: var(--color-success-bg);
+}
+
+.import-panel-success > .panel-title {
+  color: var(--color-success);
+}
+
+.import-panel-warning {
+  background: var(--color-warning-bg);
+}
+
+.import-panel-warning > .panel-title {
+  color: var(--color-warning);
+}
+
+.import-panel-danger {
+  background: var(--color-danger-bg);
+}
+
+.import-panel-danger > .panel-title {
+  color: var(--color-danger);
+}
+
+/* Issues inside a tinted panel sit on the page surface so they stay readable. */
+.import-panel .import-issue {
+  background: var(--color-surface);
+}
+
+.import-result-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.import-affected {
+  margin: var(--space-1) 0 0;
+  padding-left: var(--space-6);
+}
+
+.preview-table-wrap {
+  max-height: 480px;
+  overflow: auto;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+}
+
+.preview-table {
+  width: 100%;
+}
+
+.preview-table thead th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+}
+
+.preview-column {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 140px;
+}
+
+.preview-row-number {
+  color: var(--color-text-muted);
+  font-weight: var(--font-weight-regular);
+}
+
+.preview-row-flagged > * {
+  border-bottom: 0;
+}
+
+.preview-cell-lost {
+  background: var(--color-warning-bg);
+  color: var(--color-warning);
+  text-decoration: line-through;
+}
+
+.preview-row-note td {
+  padding-top: 0;
+  color: var(--color-warning);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.preview-row-note .icon {
+  margin-right: var(--space-1);
+  vertical-align: -2px;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .import-wizard .button,
+  .datasets-page .button,
+  .import-wizard .field-input {
+    min-height: var(--touch-target);
+  }
+}

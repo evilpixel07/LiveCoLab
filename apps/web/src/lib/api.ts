@@ -81,21 +81,26 @@ export async function getJson(path: string): Promise<ApiResponse> {
 
 type Mutation = "POST" | "PUT" | "PATCH" | "DELETE";
 
-async function sendWithToken(method: Mutation, path: string, body?: object): Promise<ApiResponse> {
+async function sendWithToken(
+  method: Mutation,
+  path: string,
+  body?: object | FormData,
+): Promise<ApiResponse> {
   const token = await getCsrfToken();
+  // The browser sets a form's multipart content type, with its boundary, itself.
   const response = await fetch(path, {
     method,
     headers:
-      body === undefined
+      body === undefined || body instanceof FormData
         ? { "x-csrf-token": token }
         : { "content-type": "application/json", "x-csrf-token": token },
-    body: body === undefined ? undefined : JSON.stringify(body),
+    body: body === undefined || body instanceof FormData ? body : JSON.stringify(body),
   });
   return { status: response.status, body: await readBody(response) };
 }
 
 /** Sends a mutation, retrying a CSRF rejection once with a fresh token (see `postJson`). */
-async function mutate(method: Mutation, path: string, body?: object) {
+async function mutate(method: Mutation, path: string, body?: object | FormData) {
   let response = await sendWithToken(method, path, body);
   if (isCsrfRejection(response)) {
     clearCsrfToken();
@@ -115,6 +120,11 @@ async function mutate(method: Mutation, path: string, body?: object) {
  */
 export async function postJson(path: string, body: object = {}): Promise<ApiResponse> {
   return mutate("POST", path, body);
+}
+
+/** POSTs a multipart form, such as a file upload, with the CSRF token (see `postJson`). */
+export async function postForm(path: string, form: FormData): Promise<ApiResponse> {
+  return mutate("POST", path, form);
 }
 
 /** DELETEs without a body, with the CSRF token. Rejects only when the server cannot be reached. */

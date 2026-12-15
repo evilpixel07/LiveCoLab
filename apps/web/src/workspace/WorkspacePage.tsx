@@ -4,6 +4,7 @@ import { generatePath, Link, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { ChartsOverview } from "../charts/ChartsOverview";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
+import { DatasetsPage } from "../datasets/DatasetsPage";
 import { InvitesPanel } from "../invites/InvitesPanel";
 import { getJson } from "../lib/api";
 import { AppShell } from "../shell/AppShell";
@@ -138,11 +139,7 @@ export function WorkspacePage() {
     content = state.kind === "loaded" ? <ChartsOverview workspace={state.workspace} /> : null;
   } else if (section === "datasets") {
     title = "Datasets";
-    content = (
-      <EmptyState title="No datasets yet">
-        Import a CSV file or connect a public API to add data.
-      </EmptyState>
-    );
+    content = state.kind === "loaded" ? <DatasetsPage workspace={state.workspace} /> : null;
   } else if (section === "settings") {
     title = "Settings";
     content =
