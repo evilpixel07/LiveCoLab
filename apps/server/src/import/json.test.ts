@@ -105,6 +105,52 @@ describe("JSON shapes", () => {
     expect(codes(result.issues)).toEqual(["header_renamed"]);
   });
 
+  it("keeps every digit of a number, and never rounds one a stored number cannot hold", async () => {
+    const { session, workspaceId } = await workspace("json-precision");
+    // Nine ordinary rows, then one whose numbers a stored number would change.
+    const records = Array.from(
+      { length: 9 },
+      (_, i) => `{"id": ${i}, "price": 19.99, "ratio": 1.50}`,
+    );
+    records.push('{"id": 12345678901234567890, "price": 0.30000000000000001, "ratio": 1e-400}');
+    const result = await preview(
+      session,
+      workspaceId,
+      "numbers.json",
+      Buffer.from(`[${records.join(",")}]`),
+    );
+    // As written in the file, not as JavaScript would round or reformat them.
+    expect(result.rows[0]).toEqual(["0", "19.99", "1.50"]);
+    expect(result.rows[9]).toEqual(["12345678901234567890", "0.30000000000000001", "1e-400"]);
+    expect(result.columns.map((column) => column.type)).toEqual(["number", "number", "number"]);
+    // Each lost value is listed for confirmation instead of being rounded.
+    expect(result.issues).toEqual(
+      ["id", "price", "ratio"].map((column, index) =>
+        expect.objectContaining({
+          code: "number_precision",
+          column,
+          values: [["12345678901234567890", "0.30000000000000001", "1e-400"][index]],
+          rows: [10],
+          requiresConfirmation: true,
+        }),
+      ),
+    );
+  });
+
+  it("names a renamed column in its JSON-text warning", async () => {
+    const { session, workspaceId } = await workspace("json-renamed");
+    const result = await preview(
+      session,
+      workspaceId,
+      "renamed.json",
+      Buffer.from('{"columns": ["a", "a"], "rows": [[1, [2]]]}'),
+    );
+    expect(result.issues.map((issue) => [issue.code, issue.column])).toEqual([
+      ["header_renamed", "a_2"],
+      ["nested_json", "a_2"],
+    ]);
+  });
+
   it("keeps __proto__ and constructor keys as plain data", async () => {
     const { session, workspaceId } = await workspace("json-proto");
     const result = await preview(

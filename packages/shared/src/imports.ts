@@ -9,6 +9,9 @@ export const UPLOAD_MAX_BYTES = 10 * 1024 * 1024;
 /** Most columns in an imported file (PROPOSAL, AC-DATA-04-1). */
 export const MAX_DATASET_COLUMNS = 50;
 
+/** Most cells (data rows × columns) in an imported file (owner-requested, PROPOSAL value; D39). */
+export const MAX_IMPORT_CELLS = 1_000_000;
+
 /** Rows of the preview returned by an upload (AC-DATA-01-1). */
 export const UPLOAD_PREVIEW_ROWS = 100;
 
@@ -55,6 +58,29 @@ const NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
 const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
 const SLASH_DATE_PATTERN = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
 
+/** A decimal's value as digits and a power of ten, so two spellings of one value compare equal. */
+function decimalKey(text: string): string {
+  const match = /^([+-]?)(\d*)(?:\.(\d*))?(?:[eE]([+-]?\d+))?$/.exec(text);
+  if (match === null) return text;
+  const fraction = match[3] ?? "";
+  const digits = `${match[2] ?? ""}${fraction}`.replace(/^0+/, "");
+  if (digits === "") return "0";
+  const significant = digits.replace(/0+$/, "");
+  const exponent = Number(match[4] ?? 0) - fraction.length + (digits.length - significant.length);
+  return `${match[1] === "-" ? "-" : ""}${significant}e${exponent}`;
+}
+
+/**
+ * Whether `text` is a number whose exact value a stored number cannot keep: more significant
+ * digits than a 64-bit float holds (`12345678901234567890`, `0.30000000000000001`), or so small it
+ * would become 0. Such values never cast to `number` (owner decision, D39): they are not rounded.
+ */
+export function numberLosesPrecision(text: string): boolean {
+  if (!NUMBER_PATTERN.test(text)) return false;
+  const value = Number(text);
+  return Number.isFinite(value) && decimalKey(text) !== decimalKey(String(value));
+}
+
 function isCalendarDate(year: number, month: number, day: number): boolean {
   if (month < 1 || month > 12 || day < 1) return false;
   const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
@@ -77,10 +103,10 @@ export function slashDateOrders(text: string): DateOrder[] {
 
 /**
  * Casts a cell's trimmed text to its column's type, or returns undefined when it does not fit.
- * Numbers are plain decimals or scientific notation; booleans are `true` or `false` in any case;
- * dates are `YYYY-MM-DD` (date only), or slash dates read in the column's `dateOrder` (none
- * without one), always returned as `YYYY-MM-DD`. The upload's validation, the confirm, and the
- * import preview all cast with this one function.
+ * Numbers are plain decimals or scientific notation that a stored number keeps exactly (D39);
+ * booleans are `true` or `false` in any case; dates are `YYYY-MM-DD` (date only), or slash
+ * dates read in the column's `dateOrder` (none without one), always returned as `YYYY-MM-DD`.
+ * The upload's validation, the confirm, and the import preview all cast with this one function.
  */
 export function castImportCell(
   text: string,
@@ -92,7 +118,7 @@ export function castImportCell(
     case "number": {
       if (!NUMBER_PATTERN.test(text)) return undefined;
       const value = Number(text);
-      return Number.isFinite(value) ? value : undefined;
+      return Number.isFinite(value) && !numberLosesPrecision(text) ? value : undefined;
     }
     case "boolean": {
       const lower = text.toLowerCase();
@@ -131,16 +157,21 @@ export const IMPORT_ISSUE_CODES = [
   "too_many_rows",
   "too_many_columns",
   "cell_too_long",
+  "too_many_cells",
+  "truncated",
   "macros",
   "sheet_not_found",
-  // Warnings: imported, as partial. `type_mismatch` and `extra_values` need confirmation.
+  // Warnings: imported, as partial. `type_mismatch`, `number_precision`, and `extra_values`
+  // need confirmation.
   "header_renamed",
   "type_mismatch",
+  "number_precision",
   "extra_values",
   "nested_json",
   // Notes.
   "short_rows",
   "date_order",
+  "formula_values",
 ] as const;
 export type ImportIssueCode = (typeof IMPORT_ISSUE_CODES)[number];
 

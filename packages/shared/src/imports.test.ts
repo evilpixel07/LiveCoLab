@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { castImportCell, slashDateOrders } from "./imports.js";
+import { castImportCell, numberLosesPrecision, slashDateOrders } from "./imports.js";
 
 // The one cast the upload's validation, the confirm, and the import preview share (D38).
 
@@ -24,6 +24,26 @@ describe("castImportCell", () => {
     expect(castImportCell("03/04/2024", { type: "date", dateOrder: "dmy" })).toBe("2024-04-03");
     expect(castImportCell("3/4/2024", { type: "date", dateOrder: "mdy" })).toBe("2024-03-04");
     expect(castImportCell("31/12/2024", { type: "date", dateOrder: "mdy" })).toBeUndefined();
+  });
+});
+
+describe("numberLosesPrecision", () => {
+  it("is true only for numbers a stored number would change", () => {
+    for (const exact of ["0", "-0", "1.50", "0.1", "19.99", "1e21", "2.5E-3", "007"]) {
+      expect(numberLosesPrecision(exact), exact).toBe(false);
+    }
+    for (const lossy of [
+      "12345678901234567890",
+      "0.30000000000000001",
+      "9007199254740993",
+      "1e-400",
+    ]) {
+      expect(numberLosesPrecision(lossy), lossy).toBe(true);
+      expect(castImportCell(lossy, { type: "number" }), lossy).toBeUndefined();
+    }
+    expect(numberLosesPrecision("abc")).toBe(false);
+    expect(numberLosesPrecision("1e400")).toBe(false);
+    expect(castImportCell("1.50", { type: "number" })).toBe(1.5);
   });
 });
 

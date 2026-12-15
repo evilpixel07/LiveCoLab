@@ -305,6 +305,16 @@ describe("rejected files", () => {
     );
     expect(codes(wide.report.issues)).toEqual(["too_many_columns"]);
 
+    // 1,000,000 cells (20,000 rows × 50 columns), then one row more.
+    const grid = (count: number) =>
+      Buffer.from(`${header(50)}\n${lines(count, () => `${"1,".repeat(49)}1`)}\n`);
+    expect((await preview(session, workspaceId, "cells.csv", grid(20_000))).rowCount).toBe(20_000);
+    const cells = await rejection(session, workspaceId, "cells.csv", grid(20_001));
+    expect(codes(cells.report.issues)).toEqual(["too_many_cells"]);
+    expect(cells.message).toBe(
+      "The file has 1,000,050 cells (20,001 rows × 50 columns); the limit is 1,000,000.",
+    );
+
     // A 1,000-character cell (the long-cell fixture has 1,001).
     const cell = await preview(
       session,

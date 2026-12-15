@@ -5,7 +5,9 @@ import {
   IMPORT_ISSUE_VALUE_MAX_LENGTH,
   MAX_DATASET_COLUMNS,
   MAX_DATASET_ROWS,
+  MAX_IMPORT_CELLS,
   castImportCell,
+  numberLosesPrecision,
   slashDateOrders,
   type DateOrder,
   type ImportColumnType,
@@ -24,8 +26,11 @@ import {
 export interface ParsedTable {
   header: string[];
   rows: string[][];
-  /** Issues the parser found on the way (such as JSON values kept as text), kept with the rest. */
-  issues?: ImportIssue[];
+  /**
+   * Issues the parser found on the way (such as JSON values kept as text), kept with the rest.
+   * Given the final column names, after empty and repeated headers are renamed.
+   */
+  issues?: (names: readonly string[]) => ImportIssue[];
 }
 
 /** A cell as kept for the confirm: its trimmed text, or null when empty. */
@@ -155,7 +160,8 @@ const ORDER_NAMES: Record<DateOrder, string> = {
 /**
  * Checks every row against each column's type. Values that do not fit are listed in one
  * `type_mismatch` warning per column that needs confirmation, because importing with that type
- * would leave them empty. A date column without a chosen order counts a slash date as fitting
+ * would leave them empty. In a number column, numbers a stored number cannot keep exactly get
+ * their own `number_precision` warning: they are never rounded (D39). A date column without a chosen order counts a slash date as fitting
  * when it is valid in either order. Columns with slash dates get a `date_order` note. The confirm
  * checks again with the types and orders the editor chose.
  */
@@ -168,6 +174,8 @@ export function validateColumns(
     if (column.type === "string") return;
     const rows: number[] = [];
     const values: string[] = [];
+    const preciseRows: number[] = [];
+    const preciseValues: string[] = [];
     cells.forEach((row, rowIndex) => {
       const cell = row[index] ?? null;
       if (cell === null) return;
@@ -176,9 +184,29 @@ export function validateColumns(
           ? couldBeDate(cell)
           : castImportCell(cell, column) !== undefined;
       if (fits) return;
-      rows.push(rowIndex + 1);
-      if (values.length < IMPORT_ISSUE_MAX_ROWS) values.push(cell);
+      const [listRows, listValues] =
+        column.type === "number" && numberLosesPrecision(cell)
+          ? [preciseRows, preciseValues]
+          : [rows, values];
+      listRows.push(rowIndex + 1);
+      if (listValues.length < IMPORT_ISSUE_MAX_ROWS) listValues.push(cell);
     });
+    if (preciseRows.length > 0) {
+      const one = preciseRows.length === 1;
+      issues.push(
+        rowIssue(
+          {
+            code: "number_precision",
+            severity: "warning",
+            column: column.name,
+            message: `${one ? "1 value" : `${count(preciseRows.length)} values`} in "${column.name}" ${one ? "has" : "have"} more digits than a number can hold exactly. Numbers are never rounded, so importing "${column.name}" as numbers leaves ${one ? "it" : "them"} empty; choose text to keep every digit, or confirm.`,
+            values: examples(preciseValues),
+            requiresConfirmation: true,
+          },
+          preciseRows,
+        ),
+      );
+    }
     if (rows.length > 0) {
       const one = rows.length === 1;
       issues.push(
@@ -251,7 +279,7 @@ function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
     errors.push(
       errorIssue(
         "too_many_rows",
-        `The file has more than ${count(MAX_DATASET_ROWS)} data rows, the limit.`,
+        `The file has ${count(rows.length)} data rows; the limit is ${count(MAX_DATASET_ROWS)}.`,
       ),
     );
   }
@@ -260,6 +288,15 @@ function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
       errorIssue(
         "too_many_columns",
         `The file has ${header.length} columns; the limit is ${MAX_DATASET_COLUMNS}.`,
+      ),
+    );
+  }
+  const cells = rows.length * header.length;
+  if (cells > MAX_IMPORT_CELLS) {
+    errors.push(
+      errorIssue(
+        "too_many_cells",
+        `The file has ${count(cells)} cells (${count(rows.length)} rows × ${header.length} columns); the limit is ${count(MAX_IMPORT_CELLS)}.`,
       ),
     );
   }
@@ -303,8 +340,8 @@ function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
 }
 
 /**
- * Runs the fatal checks (no data rows, more than `MAX_DATASET_ROWS` rows or
- * `MAX_DATASET_COLUMNS` columns, a header or cell longer than `CELL_TEXT_MAX_LENGTH`), then
+ * Runs the fatal checks (no data rows, more than `MAX_DATASET_ROWS` rows, `MAX_DATASET_COLUMNS`
+ * columns, or `MAX_IMPORT_CELLS` cells, a header or cell longer than `CELL_TEXT_MAX_LENGTH`), then
  * names the columns and fits each row to the header: a short row is padded with empty cells (a
  * note), and a row with extra non-empty values keeps only the header's columns, in a warning
  * that needs confirmation. Then suggests each column's type and validates it on every row.
@@ -314,7 +351,7 @@ export function checkTable(table: ParsedTable): Checked<CheckedTable> {
   if (errors.length > 0) return { ok: false, issues: errors };
 
   const { names, issues } = nameColumns(table.header);
-  issues.push(...(table.issues ?? []));
+  issues.push(...(table.issues?.(names) ?? []));
   const width = names.length;
   const shortRows: number[] = [];
   const extraRows: number[] = [];

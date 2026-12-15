@@ -1,3 +1,4 @@
+import type { ImportIssue } from "@livecolab/shared";
 import { z } from "zod";
 import { readUtf8Text } from "./sniff.js";
 import { errorIssue, rowIssue, type Checked, type ParsedTable } from "./table.js";
@@ -14,35 +15,70 @@ const columnsRowsSchema = z.strictObject({
   rows: z.array(z.array(z.unknown())),
 });
 
+/**
+ * A JSON number as written in the file. `JSON.parse` would turn `12345678901234567890` into
+ * 12345678901234567000; the import keeps every digit instead (owner decision, D39), and the
+ * column type decides later whether it can be stored as a number.
+ */
+class JsonNumber {
+  constructor(readonly source: string) {}
+}
+
+/** Parses JSON, keeping each number's source text (`JSON.parse` source text access). */
+function parseKeepingNumbers(text: string): unknown {
+  return JSON.parse(text, (_key, value: unknown, context?: { source?: string }) =>
+    typeof value === "number" && context?.source !== undefined
+      ? new JsonNumber(context.source)
+      : value,
+  );
+}
+
+// `JSON.rawJSON` (Node 21 and later) is not in TypeScript's library yet.
+const { rawJSON } = JSON as JSON & { rawJSON(text: string): unknown };
+
+/** Writes a value back as JSON text, numbers exactly as the file had them. */
+function toJsonText(value: unknown): string {
+  return JSON.stringify(value, (_key, item: unknown) =>
+    item instanceof JsonNumber ? rawJSON(item.source) : item,
+  );
+}
+
 function isPlainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === "object" && value !== null && !Array.isArray(value);
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    !Array.isArray(value) &&
+    !(value instanceof JsonNumber)
+  );
 }
 
 /**
- * A scalar as cell text: text as is, numbers and booleans written out, null empty. Objects and
- * arrays become JSON text, and `nested` is set so the caller can warn.
+ * A scalar as cell text: text as is, numbers exactly as written, booleans written out, null
+ * empty. Objects and arrays become JSON text, and `nested` is set so the caller can warn.
  */
 function cellText(value: unknown): { text: string; nested: boolean } {
   if (value === null || value === undefined) return { text: "", nested: false };
   if (typeof value === "string") return { text: value, nested: false };
-  if (typeof value === "number" || typeof value === "boolean") {
-    return { text: String(value), nested: false };
-  }
-  return { text: JSON.stringify(value), nested: true };
+  if (value instanceof JsonNumber) return { text: value.source, nested: false };
+  if (typeof value === "boolean") return { text: String(value), nested: false };
+  return { text: toJsonText(value), nested: true };
 }
 
-/** Collects the rows that had values kept as JSON text, per column name. */
+/** Collects the rows that had values kept as JSON text, per column position. */
 class NestedValues {
-  private readonly byColumn = new Map<string, number[]>();
+  private readonly byColumn = new Map<number, number[]>();
 
-  add(column: string, row: number): void {
+  add(column: number, row: number): void {
     const rows = this.byColumn.get(column) ?? [];
     if (rows.at(-1) !== row) rows.push(row);
     this.byColumn.set(column, rows);
   }
 
-  issues() {
-    return [...this.byColumn].map(([column, rows]) => {
+  /** One warning per column; values past the header's columns are dropped, so not listed here. */
+  issues(names: readonly string[]): ImportIssue[] {
+    return [...this.byColumn].flatMap(([index, rows]) => {
+      const column = names[index];
+      if (column === undefined) return [];
       const one = rows.length === 1;
       return rowIssue(
         {
@@ -77,7 +113,7 @@ function readRecords(records: Record<string, unknown>[]): ParsedTable {
     const put = (path: string[], value: unknown) => {
       const target = column(path);
       const { text, nested: isNested } = cellText(value);
-      if (isNested) nested.add(target.name, rowIndex + 1);
+      if (isNested) nested.add(target.index, rowIndex + 1);
       row.set(target.index, text);
     };
     for (const [key, value] of Object.entries(record)) {
@@ -93,7 +129,7 @@ function readRecords(records: Record<string, unknown>[]): ParsedTable {
   return {
     header,
     rows: cells.map((row) => header.map((_, index) => row.get(index) ?? "")),
-    issues: nested.issues(),
+    issues: (names) => nested.issues(names),
   };
 }
 
@@ -105,11 +141,11 @@ function readColumnsRows({ columns, rows }: z.infer<typeof columnsRowsSchema>): 
     rows: rows.map((row, rowIndex) =>
       row.map((value, index) => {
         const { text, nested: isNested } = cellText(value);
-        if (isNested) nested.add(columns[index] ?? `column ${index + 1}`, rowIndex + 1);
+        if (isNested) nested.add(index, rowIndex + 1);
         return text;
       }),
     ),
-    issues: nested.issues(),
+    issues: (names) => nested.issues(names),
   };
 }
 
@@ -123,7 +159,7 @@ export function readJson(bytes: Buffer): Checked<ParsedTable> {
   if (!text.ok) return text;
   let data: unknown;
   try {
-    data = JSON.parse(text.value);
+    data = parseKeepingNumbers(text.value);
   } catch {
     return {
       ok: false,

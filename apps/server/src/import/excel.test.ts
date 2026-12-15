@@ -5,6 +5,7 @@ import { buildApp } from "../app.js";
 import { createDb } from "../db.js";
 import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN } from "../test/http.js";
 import { codes, fixture, uploadHelpers } from "../test/uploads.js";
+import { SHEET_READ_ROWS } from "./excel.js";
 import { ZIP_MAX_EXPANDED_BYTES } from "./sniff.js";
 
 // Excel upload (V-DATA-03-1 upload part, V-SEC-08-1 files): .xlsx and .xls preview their first
@@ -75,8 +76,17 @@ describe("Excel workbooks", () => {
       sheet: "Sales",
       rowCount: 3,
       status: "succeeded",
-      issues: [],
     });
+    // The preview says where the formula values come from.
+    expect(result.issues).toEqual([
+      {
+        code: "formula_values",
+        severity: "note",
+        column: "sum",
+        message:
+          '3 values in "sum" come from formulas. The import uses the values the workbook last saved and does not recalculate them, so if the workbook was changed without recalculating, they may be out of date.',
+      },
+    ]);
     expect(result.columns).toEqual([
       { name: "date", type: "date" },
       { name: "region", type: "string" },
@@ -145,6 +155,59 @@ describe("Excel workbooks", () => {
       ["2024-01-15T12:00:00", "#N/A"],
       ["2024-01-16", "true"],
     ]);
+  });
+});
+
+/** An .xlsx with one worksheet "Data" built from the given rows. */
+function book(rows: unknown[][], change?: (sheet: XLSX.WorkSheet) => void): Buffer {
+  const worksheet = XLSX.utils.aoa_to_sheet(rows);
+  change?.(worksheet);
+  const workbook = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(workbook, worksheet, "Data");
+  return XLSX.write(workbook, { type: "buffer", bookType: "xlsx" }) as Buffer;
+}
+
+describe("formulas and sheet size", () => {
+  it("notes formula cells, counting the ones without a saved value, under the final column names", async () => {
+    const { session, workspaceId } = await workspace("xlsx-formulas");
+    const bytes = book(
+      [
+        ["n", "n", "label"],
+        [1, 2, "a"],
+        [3, 6, "b"],
+        [5, 10, "c"],
+      ],
+      (sheet) => {
+        // The second "n" (renamed n_2) is formulas: one saved, two saved by nothing.
+        sheet.B2 = { t: "n", v: 2, f: "A2*2" };
+        sheet.B3 = { t: "n", f: "A3*2" } as XLSX.CellObject;
+        sheet.B4 = { t: "n", f: "A4*2" } as XLSX.CellObject;
+      },
+    );
+    const result = await preview(session, workspaceId, "formulas.xlsx", bytes);
+    expect(result.rows.map((row) => row[1])).toEqual(["2", null, null]);
+    expect(result.issues.find((issue) => issue.code === "formula_values")).toEqual({
+      code: "formula_values",
+      severity: "note",
+      column: "n_2",
+      message:
+        '3 values in "n_2" come from formulas. The import uses the values the workbook last saved and does not recalculate them, so if the workbook was changed without recalculating, they may be out of date. 2 have no saved value and are empty.',
+      rows: [2, 3],
+      rowCount: 2,
+    });
+  });
+
+  it("reads a sheet up to the row it can read in full, and rejects a longer one as truncated", async () => {
+    const { session, workspaceId } = await workspace("xlsx-truncated");
+    const rows = (count: number) => [["n"], ...Array.from({ length: count - 1 }, (_, i) => [i])];
+    // Every row read: over the data-row limit, with the exact count.
+    const full = await rejection(session, workspaceId, "full.xlsx", book(rows(SHEET_READ_ROWS)));
+    expect(codes(full.report.issues)).toEqual(["too_many_rows"]);
+    expect(full.message).toBe("The file has 50,100 data rows; the limit is 50,000.");
+    // One row more cannot be read in full: rejected, never cut short.
+    const cut = await rejection(session, workspaceId, "cut.xlsx", book(rows(SHEET_READ_ROWS + 1)));
+    expect(codes(cut.report.issues)).toEqual(["truncated"]);
+    expect(cut.message).toContain("cannot be read in full");
   });
 });
 
