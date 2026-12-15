@@ -107,8 +107,9 @@ async function readFilePart(
 /**
  * `POST /api/workspaces/:id/datasets/uploads` (`dataset.import`, editors and admins): one file
  * in the multipart field `file`, at most `UPLOAD_MAX_BYTES`, enforced while it streams in. The
- * file is parsed and checked, and only the parsed cells are kept, as a pending upload that a
- * confirm can import until it expires. A file that fails a check is answered 422 with a rejected
+ * file is parsed and checked, each column gets a suggested type checked against every row, and
+ * only the parsed cells are kept, uncast, as a pending upload that a confirm can import until it
+ * expires. A file that fails a check is answered 422 with a rejected
  * import report, which is stored; the file itself never is (PRD A8). Uploads are limited per user.
  */
 export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRoutesOptions) {
@@ -186,7 +187,7 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
           return reply.code(422).send(body);
         }
 
-        const { columns, cells, rows, issues } = parsed.value;
+        const { columns, cells, issues } = parsed.value;
         const now = new Date();
         const expiresAt = new Date(now.getTime() + UPLOAD_TTL_MS);
         // Expired uploads are removed as new ones arrive; a confirm also checks the expiry.
@@ -197,7 +198,7 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
             createdById: userId,
             fileName,
             fileType,
-            columns: columns.map(({ name, type }) => ({ name, type })),
+            columns,
             rowCount: cells.length,
             cells: await compress(JSON.stringify(cells)),
             issues,
@@ -216,7 +217,7 @@ export function importRoutes({ db, uploadLimit = UPLOAD_RATE_LIMIT }: ImportRout
             expiresAt: expiresAt.toISOString(),
             rowCount: cells.length,
             columns,
-            rows: rows.slice(0, UPLOAD_PREVIEW_ROWS),
+            rows: cells.slice(0, UPLOAD_PREVIEW_ROWS),
             issues,
           },
         };

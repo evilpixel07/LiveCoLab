@@ -137,9 +137,10 @@ describe("valid CSV files", () => {
       { name: "active", type: "boolean" },
     ]);
     expect(result.rows).toHaveLength(100);
-    expect(result.rows[0]).toEqual(["2024-01-01", "North", 100, 0, true]);
-    expect(result.rows[3]).toEqual(["2024-01-04", "East, coastal", 121, 0.3, true]);
-    expect(result.rows[99]).toEqual(["2024-04-09", "West", 793, 0.9, true]);
+    // The preview shows the file's values; nothing is cast before the confirm.
+    expect(result.rows[0]).toEqual(["2024-01-01", "North", "100", "0", "true"]);
+    expect(result.rows[3]).toEqual(["2024-01-04", "East, coastal", "121", "0.3", "true"]);
+    expect(result.rows[99]).toEqual(["2024-04-09", "West", "793", "0.9", "true"]);
 
     const stored = await db.pendingUpload.findUniqueOrThrow({ where: { id: result.id } });
     expect(stored).toMatchObject({ workspaceId, createdById: userId, rowCount: 120 });
@@ -153,23 +154,24 @@ describe("valid CSV files", () => {
     expect(cells[119]).toEqual(["2024-04-29", "West", "933", "0.9", "false"]);
   });
 
-  it("detects semicolons, reads day-first dates and says so, and skips blank lines", async () => {
+  it("detects semicolons, suggests the date order the values settle, and skips blank lines", async () => {
     const { session, workspaceId } = await workspace("semicolon");
     const result = await preview(session, workspaceId, "semicolon.csv");
     expect(result.columns).toEqual([
       { name: "name", type: "string" },
       { name: "score", type: "number" },
-      { name: "joined", type: "date" },
+      // 31/12/2023 and 15/06/2024 are only valid day first.
+      { name: "joined", type: "date", dateOrder: "dmy" },
     ]);
     expect(result.rows).toEqual([
-      ["Ada", 91.5, "2024-04-03"],
-      ["Grace", 88, "2023-12-31"],
-      ["Linus", 79.25, "2024-06-15"],
+      ["Ada", "91.5", "03/04/2024"],
+      ["Grace", "88", "31/12/2023"],
+      ["Linus", "79.25", "15/06/2024"],
     ]);
-    // A note states the assumption; it does not make the import partial.
+    // A note says how the dates were read; it does not make the import partial.
     expect(result.status).toBe("succeeded");
     expect(result.issues).toEqual([
-      expect.objectContaining({ code: "date_day_first", severity: "note", column: "joined" }),
+      expect.objectContaining({ code: "date_order", severity: "note", column: "joined" }),
     ]);
   });
 
@@ -181,9 +183,9 @@ describe("valid CSV files", () => {
       { name: "population", type: "number" },
     ]);
     expect(result.rows).toEqual([
-      ["Zürich", 421878],
-      ["München", 1512491],
-      ["São Paulo", 11451245],
+      ["Zürich", "421878"],
+      ["München", "1512491"],
+      ["São Paulo", "11451245"],
     ]);
     expect(result.issues).toEqual([]);
   });
@@ -202,7 +204,7 @@ describe("headers that are object property names", () => {
       { name: "__proto__", type: "number" },
       { name: "constructor", type: "string" },
     ]);
-    expect(result.rows).toEqual([[1, "x"]]);
+    expect(result.rows).toEqual([["1", "x"]]);
   });
 });
 
@@ -222,12 +224,12 @@ describe("files imported as partial", () => {
       expect.objectContaining({ code: "header_renamed", severity: "warning", column: "name_2" }),
     ]);
     expect(result.rows).toEqual([
-      ["A", "x", "B", 1],
-      ["C", "y", "D", 2],
+      ["A", "x", "B", "1"],
+      ["C", "y", "D", "2"],
     ]);
   });
 
-  it("empties cells that do not match the column type and evens out rows, listing the rows", async () => {
+  it("asks to confirm values a type would empty and extra values, and pads short rows", async () => {
     const { session, workspaceId } = await workspace("types");
     const result = await preview(session, workspaceId, "bad-types.csv");
     expect(result.columns).toEqual([
@@ -237,18 +239,91 @@ describe("files imported as partial", () => {
     ]);
     expect(result.status).toBe("partial");
     expect(result.issues).toEqual([
-      expect.objectContaining({ code: "row_length", severity: "warning", rows: [11, 12] }),
+      expect.objectContaining({
+        code: "extra_values",
+        severity: "warning",
+        rows: [12],
+        values: ["extra"],
+        requiresConfirmation: true,
+      }),
+      expect.objectContaining({ code: "short_rows", severity: "note", rows: [11] }),
       expect.objectContaining({
         code: "type_mismatch",
         severity: "warning",
         column: "amount",
         rows: [3],
         rowCount: 1,
+        values: ["n/a"],
+        requiresConfirmation: true,
       }),
     ]);
-    expect(result.rows[2]).toEqual(["c", null, true]);
-    expect(result.rows[10]).toEqual(["k", 11, null]);
-    expect(result.rows[11]).toEqual(["l", 12, true]);
+    // Nothing is emptied or dropped yet: the confirm does that once acknowledged.
+    expect(result.rows[2]).toEqual(["c", "n/a", "true"]);
+    expect(result.rows[10]).toEqual(["k", "11", null]);
+    expect(result.rows[11]).toEqual(["l", "12", "true"]);
+    const stored = await db.pendingUpload.findUniqueOrThrow({ where: { id: result.id } });
+    expect(stored.issues).toEqual(result.issues);
+    expect(stored.columns).toEqual(result.columns);
+  });
+
+  it("ignores empty extra values, such as a trailing delimiter", async () => {
+    const { session, workspaceId } = await workspace("trailing");
+    const result = await preview(session, workspaceId, "t.csv", Buffer.from("a,b\n1,2,\n3,4, ,\n"));
+    expect(result.issues).toEqual([]);
+    expect(result.status).toBe("succeeded");
+  });
+});
+
+describe("slash dates", () => {
+  it("leaves the order to the editor when every value fits both, and reads YYYY-MM-DD as is", async () => {
+    const { session, workspaceId } = await workspace("dates");
+    const ambiguous = await preview(
+      session,
+      workspaceId,
+      "d.csv",
+      Buffer.from("when,iso\n03/04/2024,2024-04-03\n05/06/2024,2024-06-05\n"),
+    );
+    expect(ambiguous.columns).toEqual([
+      { name: "when", type: "date", dateOrder: null },
+      { name: "iso", type: "date" },
+    ]);
+    expect(ambiguous.issues).toEqual([
+      expect.objectContaining({ code: "date_order", severity: "note", column: "when" }),
+    ]);
+    expect(ambiguous.issues[0]?.message).toContain("Choose which");
+
+    const us = await preview(
+      session,
+      workspaceId,
+      "us.csv",
+      Buffer.from("when\n12/31/2024\n01/15/2025\n02/03/2025\n"),
+    );
+    expect(us.columns).toEqual([{ name: "when", type: "date", dateOrder: "mdy" }]);
+  });
+
+  it("lists values that fit no order for confirmation, and keeps date-times as text", async () => {
+    const { session, workspaceId } = await workspace("bad-dates");
+    const lines = Array.from({ length: 10 }, (_, i) => `${i + 13}/01/2024,2024-01-01T10:00:00Z`);
+    const result = await preview(
+      session,
+      workspaceId,
+      "d.csv",
+      Buffer.from(`when,at\n${lines.join("\n")}\n31/02/2024,x\n`),
+    );
+    expect(result.columns).toEqual([
+      { name: "when", type: "date", dateOrder: "dmy" },
+      { name: "at", type: "string" },
+    ]);
+    expect(result.issues).toContainEqual(
+      expect.objectContaining({
+        code: "type_mismatch",
+        column: "when",
+        rows: [11],
+        values: ["31/02/2024"],
+        requiresConfirmation: true,
+      }),
+    );
+    expect(result.status).toBe("partial");
   });
 });
 
@@ -442,15 +517,17 @@ describe("permissions and limits", () => {
 });
 
 describe("type inference", () => {
-  it("needs 90% of the sampled values to fit and keeps leading zeros as text", () => {
+  it("suggests a type 90% of the sampled values fit and keeps leading zeros as text", () => {
     const column = (values: (string | null)[]) => inferColumnType(values);
     expect(column(["1", "2.5", "-3", "4e2", null, "6", "7", "8", "9", "10"])).toBe("number");
     expect(column(["1", "2", "3", "4", "5", "6", "7", "8", "x", "y"])).toBe("string");
     expect(column(["1", "2", "3", "4", "5", "6", "7", "8", "9", "x"])).toBe("number");
     expect(column(["007", "012", "123"])).toBe("string");
     expect(column(["TRUE", "false", "True"])).toBe("boolean");
-    expect(column(["2024-02-29", "2024-03-01T10:15:00Z", "31/12/2024"])).toBe("date");
+    expect(column(["2024-02-29", "12/31/2024", "31/12/2024"])).toBe("date");
     expect(column(["2023-02-29", "31/02/2024", "2024-13-01"])).toBe("string");
+    // Date-only values: a date and time stays text.
+    expect(column(["2024-03-01T10:15:00Z", "2024-03-02T10:15:00Z"])).toBe("string");
     expect(column([null, null])).toBe("string");
   });
 

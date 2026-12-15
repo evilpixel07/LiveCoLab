@@ -26,8 +26,88 @@ export const IMPORT_COLUMN_TYPES = ["number", "boolean", "date", "string"] as co
 export type ImportColumnType = (typeof IMPORT_COLUMN_TYPES)[number];
 
 /**
+ * How a slash date such as 03/04/2024 is read: day/month/year or month/day/year. `YYYY-MM-DD` needs
+ * no order. The editor chooses it per column (owner decision, D38).
+ */
+export const DATE_ORDERS = ["dmy", "mdy"] as const;
+export type DateOrder = (typeof DATE_ORDERS)[number];
+
+/** A column's type for casting; `dateOrder` applies to slash dates in a `date` column. */
+export interface ImportColumnChoice {
+  type: ImportColumnType;
+  dateOrder?: DateOrder | null | undefined;
+}
+
+/** A cast cell: text, a number, a boolean, or a date as `YYYY-MM-DD` text. */
+export type ImportCellValue = string | number | boolean;
+
+// A plain decimal or scientific number: no thousands separators, currency, NaN, or Infinity.
+const NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
+const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
+const SLASH_DATE_PATTERN = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+
+function isCalendarDate(year: number, month: number, day: number): boolean {
+  if (month < 1 || month > 12 || day < 1) return false;
+  const leap = year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0);
+  const days = month === 2 ? (leap ? 29 : 28) : [4, 6, 9, 11].includes(month) ? 30 : 31;
+  return day <= days;
+}
+
+const isoDate = (year: number, month: number, day: number) =>
+  `${String(year).padStart(4, "0")}-${String(month).padStart(2, "0")}-${String(day).padStart(2, "0")}`;
+
+/** The orders in which `text` is a real slash date (`D/M/YYYY` or `M/D/YYYY`); empty if none. */
+export function slashDateOrders(text: string): DateOrder[] {
+  const match = SLASH_DATE_PATTERN.exec(text);
+  if (match === null) return [];
+  const [first, second, year] = match.slice(1).map(Number) as [number, number, number];
+  return DATE_ORDERS.filter((order) =>
+    order === "dmy" ? isCalendarDate(year, second, first) : isCalendarDate(year, first, second),
+  );
+}
+
+/**
+ * Casts a cell's trimmed text to its column's type, or returns undefined when it does not fit.
+ * Numbers are plain decimals or scientific notation; booleans are `true` or `false` in any case;
+ * dates are `YYYY-MM-DD` (date only), or slash dates read in the column's `dateOrder` (none
+ * without one), always returned as `YYYY-MM-DD`. The upload's validation, the confirm, and the
+ * import preview all cast with this one function.
+ */
+export function castImportCell(
+  text: string,
+  { type, dateOrder }: ImportColumnChoice,
+): ImportCellValue | undefined {
+  switch (type) {
+    case "string":
+      return text;
+    case "number": {
+      if (!NUMBER_PATTERN.test(text)) return undefined;
+      const value = Number(text);
+      return Number.isFinite(value) ? value : undefined;
+    }
+    case "boolean": {
+      const lower = text.toLowerCase();
+      return lower === "true" ? true : lower === "false" ? false : undefined;
+    }
+    case "date": {
+      const iso = ISO_DATE_PATTERN.exec(text);
+      if (iso !== null) {
+        const [year, month, day] = iso.slice(1).map(Number) as [number, number, number];
+        return isCalendarDate(year, month, day) ? text : undefined;
+      }
+      const slash = SLASH_DATE_PATTERN.exec(text);
+      if (slash === null || dateOrder === null || dateOrder === undefined) return undefined;
+      if (!slashDateOrders(text).includes(dateOrder)) return undefined;
+      const [first, second, year] = slash.slice(1).map(Number) as [number, number, number];
+      return dateOrder === "dmy" ? isoDate(year, second, first) : isoDate(year, first, second);
+    }
+  }
+}
+
+/**
  * What an issue does to the import: an `error` rejects it, a `warning` makes it partial, and a
- * `note` states an assumption the parser made.
+ * `note` only informs. A warning with `requiresConfirmation` would lose non-empty values (a value
+ * left empty, an extra value dropped); the confirm must acknowledge it first (D38).
  */
 export const IMPORT_ISSUE_SEVERITIES = ["error", "warning", "note"] as const;
 
@@ -42,22 +122,28 @@ export const IMPORT_ISSUE_CODES = [
   "too_many_rows",
   "too_many_columns",
   "cell_too_long",
-  // Warnings: imported, as partial.
+  // Warnings: imported, as partial. The last two need confirmation.
   "header_renamed",
-  "row_length",
   "type_mismatch",
+  "extra_values",
   // Notes.
-  "date_day_first",
+  "short_rows",
+  "date_order",
 ] as const;
 export type ImportIssueCode = (typeof IMPORT_ISSUE_CODES)[number];
 
 /** Rows listed in one issue; `rowCount` holds the full number when there are more. */
 export const IMPORT_ISSUE_MAX_ROWS = 100;
 
+/** Distinct example values an issue quotes, each cut to `IMPORT_ISSUE_VALUE_MAX_LENGTH`. */
+export const IMPORT_ISSUE_MAX_VALUES = 5;
+export const IMPORT_ISSUE_VALUE_MAX_LENGTH = 100;
+
 /**
  * One finding about an uploaded file. `rows` are data row numbers, counted from 1 at the first row
  * after the header, the first `IMPORT_ISSUE_MAX_ROWS` of `rowCount` affected rows. `column` is
- * the column's name after any renaming.
+ * the column's name after any renaming. `values` quotes some of the values the issue is about,
+ * such as the ones that would be left empty.
  */
 export const importIssueSchema = z.object({
   code: z.enum(IMPORT_ISSUE_CODES),
@@ -66,16 +152,32 @@ export const importIssueSchema = z.object({
   column: z.string().optional(),
   rows: z.array(z.number().int().positive()).optional(),
   rowCount: z.number().int().positive().optional(),
+  values: z.array(z.string()).optional(),
+  requiresConfirmation: z.literal(true).optional(),
 });
 export type ImportIssue = z.infer<typeof importIssueSchema>;
 
-/** A cell of the preview: text, a number, a boolean, an ISO 8601 date string, or empty. */
-export const previewCellSchema = z.union([z.string(), z.number(), z.boolean(), z.null()]);
+/** A cell of the preview as the file has it, trimmed, or null when empty. Nothing is cast yet. */
+export const previewCellSchema = z.string().nullable();
 export type PreviewCell = z.infer<typeof previewCellSchema>;
 
 /**
- * `201` from an upload: the parsed file, kept until `expiresAt` for its confirm. `status` is what
- * confirming as previewed would report: `partial` when any warning was found.
+ * A column of the preview with its suggested type. `dateOrder` is present when a `date` column
+ * has slash dates: the order the values settle, or null when they fit both and the editor must
+ * choose.
+ */
+export const previewColumnSchema = z.object({
+  name: z.string(),
+  type: z.enum(IMPORT_COLUMN_TYPES),
+  dateOrder: z.enum(DATE_ORDERS).nullable().optional(),
+});
+export type PreviewColumn = z.infer<typeof previewColumnSchema>;
+
+/**
+ * `201` from an upload: the parsed file, kept until `expiresAt` for its confirm. Column types are
+ * suggestions, already checked against every row: values that would not fit are listed in issues
+ * that need confirmation. `status` is what confirming as suggested would report: `partial` when
+ * any warning was found.
  */
 export const uploadPreviewResponseSchema = z.object({
   upload: z.object({
@@ -85,8 +187,8 @@ export const uploadPreviewResponseSchema = z.object({
     status: z.enum(["succeeded", "partial"]),
     expiresAt: z.string(),
     rowCount: z.number().int(),
-    columns: z.array(z.object({ name: z.string(), type: z.enum(IMPORT_COLUMN_TYPES) })),
-    /** The first `UPLOAD_PREVIEW_ROWS` rows, one cell per column, as they would be imported. */
+    columns: z.array(previewColumnSchema),
+    /** The first `UPLOAD_PREVIEW_ROWS` rows, one cell per column, as the file has them. */
     rows: z.array(z.array(previewCellSchema)),
     issues: z.array(importIssueSchema),
   }),

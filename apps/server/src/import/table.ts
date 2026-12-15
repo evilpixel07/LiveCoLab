@@ -1,16 +1,24 @@
 import {
   CELL_TEXT_MAX_LENGTH,
   IMPORT_ISSUE_MAX_ROWS,
+  IMPORT_ISSUE_MAX_VALUES,
+  IMPORT_ISSUE_VALUE_MAX_LENGTH,
   MAX_DATASET_COLUMNS,
   MAX_DATASET_ROWS,
+  castImportCell,
+  slashDateOrders,
+  type DateOrder,
   type ImportColumnType,
   type ImportIssue,
-  type PreviewCell,
+  type PreviewColumn,
 } from "@livecolab/shared";
 
-// Checks a table read from a file (ARCHITECTURE.md section 11.1, steps 3 and 4): the limits,
-// the header names, and each column's type, and casts every cell to that type. File parsers
-// turn their files into a `ParsedTable`; everything after that is the same for every format.
+// Checks a table read from a file (ARCHITECTURE.md section 11.1, steps 3 and 4, as changed by
+// the owner in D38): the limits, the header names, and the row lengths; then suggests each
+// column's type and checks the suggestion against every row. Nothing is cast or emptied here:
+// values that a type would leave empty, and extra values a row would lose, are listed in issues
+// the confirm must acknowledge. File parsers turn their files into a `ParsedTable`; everything
+// after that is the same for every format.
 
 /** A file's table as read: the header row and the data rows, every cell as text. */
 export interface ParsedTable {
@@ -18,23 +26,16 @@ export interface ParsedTable {
   rows: string[][];
 }
 
-/** A cell before casting: its trimmed text, or null when empty. */
+/** A cell as kept for the confirm: its trimmed text, or null when empty. */
 export type RawCell = string | null;
 
-export interface TableColumn {
-  name: string;
-  type: ImportColumnType;
-}
-
 /**
- * A table that passed every fatal check: one raw cell per column in each row (kept for the
- * confirm, which may cast with other types), the same rows cast to the inferred types, and the
- * warnings and notes.
+ * A table that passed every fatal check: the columns with their suggested types, exactly one
+ * raw cell per column in each row, and the warnings and notes.
  */
 export interface CheckedTable {
-  columns: TableColumn[];
+  columns: PreviewColumn[];
   cells: RawCell[][];
-  rows: PreviewCell[][];
   issues: ImportIssue[];
 }
 
@@ -43,10 +44,14 @@ export type Checked<T> = { ok: true; value: T } | { ok: false; issues: ImportIss
 /** Non-empty values per column that type inference looks at (ARCHITECTURE.md section 11.1). */
 const INFER_SAMPLE_SIZE = 1000;
 
-/** Share of sampled values that must fit a type for the column to get it (PROPOSAL). */
+/** Share of sampled values that must fit a type for it to be suggested (owner-approved, D38). */
 const INFER_MIN_SHARE = 0.9;
 
+// "007" or "-01": codes with leading zeros, which inference leaves as text.
+const LEADING_ZERO_PATTERN = /^[+-]?0\d/;
+
 const numberFormat = new Intl.NumberFormat("en-US");
+const count = (value: number) => numberFormat.format(value);
 
 /** Builds an issue with `rows` and `rowCount` from the 1-based data rows it affects. */
 export function rowIssue(
@@ -62,90 +67,71 @@ export function errorIssue(code: ImportIssue["code"], message: string): ImportIs
   return { code, severity: "error", message };
 }
 
-// A plain decimal or scientific number; no thousands separators, no currency, no NaN or Infinity.
-const NUMBER_PATTERN = /^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?$/;
-// "007" or "-01": codes with leading zeros, which inference leaves as text.
-const LEADING_ZERO_PATTERN = /^[+-]?0\d/;
-const ISO_DATE_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/;
-const ISO_DATE_TIME_PATTERN =
-  /^(\d{4})-(\d{2})-(\d{2})[T ](\d{2}):(\d{2})(?::(\d{2})(\.\d{1,9})?)?(Z|[+-]\d{2}:\d{2})?$/i;
-const DAY_FIRST_PATTERN = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
-
-function parseNumber(text: string): number | undefined {
-  if (!NUMBER_PATTERN.test(text)) return undefined;
-  const value = Number(text);
-  return Number.isFinite(value) ? value : undefined;
-}
-
-function parseBoolean(text: string): boolean | undefined {
-  const lower = text.toLowerCase();
-  return lower === "true" ? true : lower === "false" ? false : undefined;
-}
-
-function daysInMonth(year: number, month: number): number {
-  if (month === 2) return year % 4 === 0 && (year % 100 !== 0 || year % 400 === 0) ? 29 : 28;
-  return [4, 6, 9, 11].includes(month) ? 30 : 31;
-}
-
-function isDate(year: number, month: number, day: number): boolean {
-  return month >= 1 && month <= 12 && day >= 1 && day <= daysInMonth(year, month);
-}
-
-const pad = (value: number) => String(value).padStart(2, "0");
-
-/**
- * Reads `YYYY-MM-DD`, an ISO 8601 date and time (`T` or a space, optional seconds, fraction, and
- * `Z` or offset), or `DD/MM/YYYY` (day first: `dayFirst` is then true, so the assumption can be
- * stated). Returns the value as an ISO 8601 string, or undefined when it is not a real date.
- */
-function parseDate(text: string): { value: string; dayFirst: boolean } | undefined {
-  const date = ISO_DATE_PATTERN.exec(text);
-  if (date !== null) {
-    const [year, month, day] = date.slice(1).map(Number) as [number, number, number];
-    return isDate(year, month, day) ? { value: text, dayFirst: false } : undefined;
+/** Up to `IMPORT_ISSUE_MAX_VALUES` distinct values, each cut to a readable length. */
+function examples(values: Iterable<string>): string[] {
+  const found = new Set<string>();
+  for (const value of values) {
+    found.add(
+      value.length > IMPORT_ISSUE_VALUE_MAX_LENGTH
+        ? `${value.slice(0, IMPORT_ISSUE_VALUE_MAX_LENGTH - 1)}…`
+        : value,
+    );
+    if (found.size === IMPORT_ISSUE_MAX_VALUES) break;
   }
-  const dateTime = ISO_DATE_TIME_PATTERN.exec(text);
-  if (dateTime !== null) {
-    const [year, month, day, hour, minute, second] = dateTime
-      .slice(1, 7)
-      .map((part) => Number(part ?? 0)) as [number, number, number, number, number, number];
-    if (!isDate(year, month, day) || hour > 23 || minute > 59 || second > 59) return undefined;
-    const fraction = dateTime[7] ?? "";
-    const zone = (dateTime[8] ?? "").toUpperCase();
-    return {
-      value: `${text.slice(0, 10)}T${pad(hour)}:${pad(minute)}:${pad(second)}${fraction}${zone}`,
-      dayFirst: false,
-    };
-  }
-  const dayFirst = DAY_FIRST_PATTERN.exec(text);
-  if (dayFirst !== null) {
-    const [day, month, year] = dayFirst.slice(1).map(Number) as [number, number, number];
-    return isDate(year, month, day)
-      ? { value: `${year}-${pad(month)}-${pad(day)}`, dayFirst: true }
-      : undefined;
-  }
-  return undefined;
+  return [...found];
+}
+
+/** Whether a value could be a date: `YYYY-MM-DD`, or a slash date in at least one order. */
+function couldBeDate(text: string): boolean {
+  return castImportCell(text, { type: "date" }) !== undefined || slashDateOrders(text).length > 0;
 }
 
 /**
- * The column's type from its first `INFER_SAMPLE_SIZE` non-empty values: number, boolean, or
- * date when at least `INFER_MIN_SHARE` of them are one of these, otherwise string. Numbers with
- * leading zeros ("007") count as text, so codes keep their zeros.
+ * The type suggested for a column, from its first `INFER_SAMPLE_SIZE` non-empty values: number,
+ * boolean, or date when at least `INFER_MIN_SHARE` of them are one of these, otherwise string.
+ * Numbers with leading zeros ("007") count as text, so codes keep their zeros.
  */
 export function inferColumnType(cells: readonly RawCell[]): ImportColumnType {
   const counts = { number: 0, boolean: 0, date: 0 };
   let sampled = 0;
   for (const cell of cells) {
     if (cell === null) continue;
-    if (parseNumber(cell) !== undefined && !LEADING_ZERO_PATTERN.test(cell)) counts.number += 1;
-    else if (parseBoolean(cell) !== undefined) counts.boolean += 1;
-    else if (parseDate(cell) !== undefined) counts.date += 1;
+    if (
+      castImportCell(cell, { type: "number" }) !== undefined &&
+      !LEADING_ZERO_PATTERN.test(cell)
+    ) {
+      counts.number += 1;
+    } else if (castImportCell(cell, { type: "boolean" }) !== undefined) {
+      counts.boolean += 1;
+    } else if (couldBeDate(cell)) {
+      counts.date += 1;
+    }
     sampled += 1;
     if (sampled === INFER_SAMPLE_SIZE) break;
   }
   if (sampled === 0) return "string";
-  const [best, count] = Object.entries(counts).reduce((a, b) => (b[1] > a[1] ? b : a));
-  return count / sampled >= INFER_MIN_SHARE ? (best as ImportColumnType) : "string";
+  const [best, found] = Object.entries(counts).reduce((a, b) => (b[1] > a[1] ? b : a));
+  return found / sampled >= INFER_MIN_SHARE ? (best as ImportColumnType) : "string";
+}
+
+/**
+ * For a date column, the slash-date order its values settle, from every row: the order more of
+ * its slash dates are valid in; null when both fit equally (the editor chooses); undefined when
+ * the column has no slash dates.
+ */
+export function suggestDateOrder(cells: readonly RawCell[]): DateOrder | null | undefined {
+  const valid = { dmy: 0, mdy: 0 };
+  let slashDates = 0;
+  for (const cell of cells) {
+    if (cell === null || !cell.includes("/")) continue;
+    const orders = slashDateOrders(cell);
+    if (orders.length === 0) continue;
+    slashDates += 1;
+    for (const order of orders) valid[order] += 1;
+  }
+  if (slashDates === 0) return undefined;
+  if (valid.dmy === valid.mdy) return null;
+  return valid.dmy > valid.mdy ? "dmy" : "mdy";
 }
 
 const TYPE_NOUNS: Record<Exclude<ImportColumnType, "string">, string> = {
@@ -154,60 +140,67 @@ const TYPE_NOUNS: Record<Exclude<ImportColumnType, "string">, string> = {
   date: "dates",
 };
 
+const ORDER_NAMES: Record<DateOrder, string> = {
+  dmy: "day/month/year",
+  mdy: "month/day/year",
+};
+
 /**
- * Casts every cell to its column's type. A cell that does not fit becomes null and is listed in
- * a `type_mismatch` warning; day-first dates add a `date_day_first` note. Confirming an upload
- * casts the same way, with the types the editor chose.
+ * Checks every row against each column's type. Values that do not fit are listed in one
+ * `type_mismatch` warning per column that needs confirmation, because importing with that type
+ * would leave them empty. A date column without a chosen order counts a slash date as fitting
+ * when it is valid in either order. Columns with slash dates get a `date_order` note. The confirm
+ * checks again with the types and orders the editor chose.
  */
-export function castCells(
-  columns: readonly TableColumn[],
+export function validateColumns(
+  columns: readonly PreviewColumn[],
   cells: readonly RawCell[][],
-): { rows: PreviewCell[][]; issues: ImportIssue[] } {
-  const mismatches = columns.map((): number[] => []);
-  const dayFirst = columns.map(() => false);
-  const rows = cells.map((row, rowIndex) =>
-    row.map((cell, columnIndex): PreviewCell => {
-      const type = columns[columnIndex]?.type ?? "string";
-      if (cell === null || type === "string") return cell;
-      if (type === "date") {
-        const date = parseDate(cell);
-        if (date?.dayFirst === true) dayFirst[columnIndex] = true;
-        if (date !== undefined) return date.value;
-      } else {
-        const value = type === "number" ? parseNumber(cell) : parseBoolean(cell);
-        if (value !== undefined) return value;
-      }
-      mismatches[columnIndex]?.push(rowIndex + 1);
-      return null;
-    }),
-  );
+): ImportIssue[] {
   const issues: ImportIssue[] = [];
   columns.forEach((column, index) => {
-    const rowNumbers = mismatches[index] ?? [];
-    if (rowNumbers.length > 0 && column.type !== "string") {
-      const count = rowNumbers.length;
+    if (column.type === "string") return;
+    const rows: number[] = [];
+    const values: string[] = [];
+    cells.forEach((row, rowIndex) => {
+      const cell = row[index] ?? null;
+      if (cell === null) return;
+      const fits =
+        column.type === "date" && column.dateOrder === null
+          ? couldBeDate(cell)
+          : castImportCell(cell, column) !== undefined;
+      if (fits) return;
+      rows.push(rowIndex + 1);
+      if (values.length < IMPORT_ISSUE_MAX_ROWS) values.push(cell);
+    });
+    if (rows.length > 0) {
+      const one = rows.length === 1;
       issues.push(
         rowIssue(
           {
             code: "type_mismatch",
             severity: "warning",
             column: column.name,
-            message: `${numberFormat.format(count)} ${count === 1 ? "value" : "values"} in "${column.name}" ${count === 1 ? "is" : "are"} not ${TYPE_NOUNS[column.type]} and ${count === 1 ? "was" : "were"} left empty.`,
+            message: `${one ? "1 value" : `${count(rows.length)} values`} in "${column.name}" ${one ? "is" : "are"} not ${TYPE_NOUNS[column.type]}. Importing it as ${TYPE_NOUNS[column.type]} leaves ${one ? "it" : "them"} empty, so confirm first or choose another type.`,
+            values: examples(values),
+            requiresConfirmation: true,
           },
-          rowNumbers,
+          rows,
         ),
       );
     }
-    if (dayFirst[index] === true) {
+    if (column.type === "date" && column.dateOrder !== undefined) {
       issues.push({
-        code: "date_day_first",
+        code: "date_order",
         severity: "note",
         column: column.name,
-        message: `Dates in "${column.name}" written like 31/12/2024 were read as day/month/year.`,
+        message:
+          column.dateOrder === null
+            ? `Dates in "${column.name}" such as 03/04/2024 could be day/month/year or month/day/year. Choose which.`
+            : `Slash dates in "${column.name}" were read as ${ORDER_NAMES[column.dateOrder]}, the order they fit. You can change it.`,
       });
     }
   });
-  return { rows, issues };
+  return issues;
 }
 
 /** Names empty headers `column_<n>` and repeated ones `<name>_2`, `<name>_3`, with warnings. */
@@ -240,13 +233,8 @@ function nameColumns(header: readonly string[]): { names: string[]; issues: Impo
   return { names, issues };
 }
 
-/**
- * Runs the fatal checks (no data rows, more than `MAX_DATASET_ROWS` rows or
- * `MAX_DATASET_COLUMNS` columns, a header or cell longer than `CELL_TEXT_MAX_LENGTH`), then
- * names the columns, evens out row lengths, infers types, and casts. Every fatal problem found is
- * reported, not just the first.
- */
-export function checkTable({ header, rows }: ParsedTable): Checked<CheckedTable> {
+/** The fatal checks; every one that fails is reported, not just the first. */
+function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
   const errors: ImportIssue[] = [];
   if (rows.length === 0) {
     errors.push(errorIssue("no_rows", "The file has a header row but no data rows."));
@@ -255,7 +243,7 @@ export function checkTable({ header, rows }: ParsedTable): Checked<CheckedTable>
     errors.push(
       errorIssue(
         "too_many_rows",
-        `The file has ${numberFormat.format(rows.length)} data rows; the limit is ${numberFormat.format(MAX_DATASET_ROWS)}.`,
+        `The file has ${count(rows.length)} data rows; the limit is ${count(MAX_DATASET_ROWS)}.`,
       ),
     );
   }
@@ -274,7 +262,7 @@ export function checkTable({ header, rows }: ParsedTable): Checked<CheckedTable>
     errors.push(
       errorIssue(
         "cell_too_long",
-        `The header of column ${longHeaders.join(", ")} is longer than ${numberFormat.format(CELL_TEXT_MAX_LENGTH)} characters.`,
+        `The header of column ${longHeaders.join(", ")} is longer than ${count(CELL_TEXT_MAX_LENGTH)} characters.`,
       ),
     );
   }
@@ -290,50 +278,87 @@ export function checkTable({ header, rows }: ParsedTable): Checked<CheckedTable>
   });
   for (const [columnIndex, affected] of [...longCells].sort((a, b) => a[0] - b[0])) {
     const label = header[columnIndex]?.trim() || `column ${columnIndex + 1}`;
+    const one = affected.length === 1;
     errors.push(
       rowIssue(
         {
           code: "cell_too_long",
           severity: "error",
           column: label,
-          message: `${affected.length === 1 ? "A value" : `${numberFormat.format(affected.length)} values`} in "${label}" ${affected.length === 1 ? "is" : "are"} longer than ${numberFormat.format(CELL_TEXT_MAX_LENGTH)} characters.`,
+          message: `${one ? "A value" : `${count(affected.length)} values`} in "${label}" ${one ? "is" : "are"} longer than ${count(CELL_TEXT_MAX_LENGTH)} characters.`,
         },
         affected,
       ),
     );
   }
+  return errors;
+}
+
+/**
+ * Runs the fatal checks (no data rows, more than `MAX_DATASET_ROWS` rows or
+ * `MAX_DATASET_COLUMNS` columns, a header or cell longer than `CELL_TEXT_MAX_LENGTH`), then
+ * names the columns and fits each row to the header: a short row is padded with empty cells (a
+ * note), and a row with extra non-empty values keeps only the header's columns, in a warning
+ * that needs confirmation. Then suggests each column's type and validates it on every row.
+ */
+export function checkTable(table: ParsedTable): Checked<CheckedTable> {
+  const errors = fatalIssues(table);
   if (errors.length > 0) return { ok: false, issues: errors };
 
-  const { names, issues } = nameColumns(header);
+  const { names, issues } = nameColumns(table.header);
   const width = names.length;
-  const unevenRows: number[] = [];
-  const cells = rows.map((row, rowIndex) => {
-    if (row.length !== width) unevenRows.push(rowIndex + 1);
+  const shortRows: number[] = [];
+  const extraRows: number[] = [];
+  const extraValues: string[] = [];
+  const cells = table.rows.map((row, rowIndex) => {
+    if (row.length < width) shortRows.push(rowIndex + 1);
+    const extra = row.slice(width).flatMap((cell) => (cell.trim() === "" ? [] : [cell.trim()]));
+    if (extra.length > 0) {
+      extraRows.push(rowIndex + 1);
+      if (extraValues.length < IMPORT_ISSUE_MAX_ROWS) extraValues.push(...extra);
+    }
     return Array.from({ length: width }, (_, index): RawCell => {
       const text = row[index]?.trim() ?? "";
       return text === "" ? null : text;
     });
   });
-  if (unevenRows.length > 0) {
-    const count = unevenRows.length;
+  if (extraRows.length > 0) {
+    const one = extraRows.length === 1;
     issues.push(
       rowIssue(
         {
-          code: "row_length",
+          code: "extra_values",
           severity: "warning",
-          message: `${numberFormat.format(count)} ${count === 1 ? "row has" : "rows have"} a different number of values than the header; missing values were left empty and extra values were dropped.`,
+          message: `${one ? "1 row has" : `${count(extraRows.length)} rows have`} more values than the header has columns. Importing drops the extra values, so confirm first or fix the file.`,
+          values: examples(extraValues),
+          requiresConfirmation: true,
         },
-        unevenRows,
+        extraRows,
       ),
     );
   }
-  const columns = names.map((name, index) => ({
-    name,
-    type: inferColumnType(cells.map((row) => row[index] ?? null)),
-  }));
-  const cast = castCells(columns, cells);
+  if (shortRows.length > 0) {
+    const one = shortRows.length === 1;
+    issues.push(
+      rowIssue(
+        {
+          code: "short_rows",
+          severity: "note",
+          message: `${one ? "1 row has" : `${count(shortRows.length)} rows have`} fewer values than the header; the missing values are empty.`,
+        },
+        shortRows,
+      ),
+    );
+  }
+  const columns = names.map((name, index): PreviewColumn => {
+    const column = cells.map((row) => row[index] ?? null);
+    const type = inferColumnType(column);
+    if (type !== "date") return { name, type };
+    const dateOrder = suggestDateOrder(column);
+    return dateOrder === undefined ? { name, type } : { name, type, dateOrder };
+  });
   return {
     ok: true,
-    value: { columns, cells, rows: cast.rows, issues: [...issues, ...cast.issues] },
+    value: { columns, cells, issues: [...issues, ...validateColumns(columns, cells)] },
   };
 }

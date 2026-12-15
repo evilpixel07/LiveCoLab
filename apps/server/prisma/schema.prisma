@@ -343,7 +343,7 @@ model PendingUpload {
   createdBy   User      @relation(fields: [createdById], references: [id], onDelete: Cascade)
   fileName    String    @map("file_name")
   fileType    String    @map("file_type")
-  /// `[{name, type}]` in file order, with the inferred types.
+  /// `[{name, type, dateOrder?}]` in file order, with the suggested types (D38).
   columns     Json
   rowCount    Int       @map("row_count")
   /// Gzip-compressed JSON `[[cell, ...], ...]`: trimmed text or null, one entry per column.
