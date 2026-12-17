@@ -510,12 +510,16 @@ test("a 50,000-row dataset previews after the steps run on every row, reloading 
     expect(new Set(await previewColumn(page, "Region"))).toEqual(new Set(["North"]));
     await page.unrouteAll({ behavior: "wait" });
 
-    // The long-task observer works here: a deliberate 120 ms block is recorded.
+    // The long-task observer works here: a deliberate 120 ms block is recorded. It runs from a
+    // timer, as the page's own work does; Chromium does not count script run through
+    // `page.evaluate` as a page task.
     await page.evaluate(() => {
-      const until = performance.now() + 120;
-      while (performance.now() < until) {
-        // Busy on purpose.
-      }
+      setTimeout(() => {
+        const until = performance.now() + 120;
+        while (performance.now() < until) {
+          // Busy on purpose.
+        }
+      }, 0);
     });
     await expect
       .poll(async () => (await longTasks(page)).longestTaskMs)
