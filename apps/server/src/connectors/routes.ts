@@ -18,7 +18,8 @@ import { authorize, permissionGuard, workspaceLoader } from "../permissions/guar
 import { Refused } from "../refused.js";
 import { DEFAULT_FETCH_LIMITS, type FetchLimits } from "./fetch.js";
 import { loadProviderTable } from "./load.js";
-import { PROVIDERS, type ProviderRegistry, type ProviderTable } from "./providers.js";
+import type { ProviderRegistry, ProviderTable } from "./providers.js";
+import { PROVIDERS } from "./registry.js";
 
 const FORBIDDEN = { error: "forbidden" } as const;
 const INSERT_BATCH = 1000;

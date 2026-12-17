@@ -32,8 +32,8 @@ export interface ProviderDefinition<P, R> {
   url: (params: P) => URL;
   /** The response shape; anything else is `invalid_response`. */
   response: z.ZodType<R>;
-  /** The response as a table. */
-  normalize: (response: R, params: P) => ProviderTable;
+  /** The response as a table, or null when it does not answer the request (such as a missing series). */
+  normalize: (response: R, params: P) => ProviderTable | null;
   /** The dataset's name when the editor gives none. */
   defaultName: (params: P) => string;
   /** `long` or `wide` for providers that offer both shapes; otherwise null. */
@@ -52,7 +52,7 @@ export interface Provider {
   parseParams: (input: unknown) => z.ZodSafeParseResult<unknown>;
   url: (params: unknown) => URL;
   parseResponse: (body: unknown) => z.ZodSafeParseResult<unknown>;
-  normalize: (response: unknown, params: unknown) => ProviderTable;
+  normalize: (response: unknown, params: unknown) => ProviderTable | null;
   defaultName: (params: unknown) => string;
   shape: (params: unknown) => "long" | "wide" | null;
 }
@@ -73,9 +73,3 @@ export function defineProvider<P, R>(definition: ProviderDefinition<P, R>): Prov
 
 /** The providers the server can call, by name. */
 export type ProviderRegistry = Partial<Record<ApiProviderName, Provider>>;
-
-/**
- * The production registry. Open-Meteo (T038) and Frankfurter (T039) add their entries here;
- * until then a source for either is refused as not available yet.
- */
-export const PROVIDERS: ProviderRegistry = {};

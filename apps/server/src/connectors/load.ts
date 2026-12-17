@@ -87,7 +87,7 @@ export async function loadProviderTable(
       const response = provider.parseResponse(cached.body);
       if (response.success) {
         const table = provider.normalize(response.data, params);
-        if (tableProblem(table) === null) {
+        if (table !== null && tableProblem(table) === null) {
           return { ok: true, table, fromCache: true, fetchedAt: cached.fetchedAt };
         }
       }
@@ -99,7 +99,7 @@ export async function loadProviderTable(
   const response = provider.parseResponse(fetched.body);
   if (!response.success) return invalid;
   const table = provider.normalize(response.data, params);
-  if (tableProblem(table) !== null) return invalid;
+  if (table === null || tableProblem(table) !== null) return invalid;
 
   const fetchedAt = now();
   const entry = {
