@@ -284,3 +284,223 @@
   flex-shrink: 0;
   white-space: nowrap;
 }
+
+/* A dataset's rows after its transformation steps, with the steps as chips (T036). */
+.dataset-view,
+.dataset-steps,
+.step-form,
+.chart-steps {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.dataset-view {
+  gap: var(--space-6);
+}
+
+.dataset-view-title,
+.dataset-steps-head,
+.chart-steps-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.dataset-steps-head,
+.chart-steps-head {
+  justify-content: space-between;
+}
+
+.dataset-view-title .panel-title,
+.dataset-steps-head .panel-title,
+.chart-steps-head .field-label {
+  margin: 0;
+}
+
+.dataset-view .form-error {
+  flex-wrap: wrap;
+  align-items: center;
+}
+
+.dataset-view .form-error p {
+  flex: 1 1 240px;
+  margin: 0;
+}
+
+.step-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.step-chip {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+  padding: var(--space-1) var(--space-1) var(--space-1) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-selected);
+  color: var(--color-text);
+}
+
+.step-chips .step-chip:not(:has(.step-chip-remove)) {
+  padding-right: var(--space-3);
+}
+
+.step-chip-failed {
+  border-color: var(--color-danger);
+  background: var(--color-danger-bg);
+}
+
+.step-chip-kind {
+  color: var(--color-text-muted);
+  font-size: var(--text-meta-size);
+  font-weight: var(--font-weight-semibold);
+}
+
+.step-chip-note {
+  color: var(--color-warning);
+  font-size: var(--text-meta-size);
+}
+
+.step-chip-error {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-danger);
+  font-size: var(--text-meta-size);
+}
+
+.step-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: transparent;
+  color: var(--color-text);
+  cursor: pointer;
+}
+
+.step-chip-remove:hover {
+  background: var(--color-surface);
+}
+
+.step-chip-remove[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+}
+
+.step-add {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  max-width: 960px;
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.step-add .panel-title {
+  margin: 0;
+}
+
+.step-add > .field {
+  max-width: 280px;
+}
+
+.step-form-fields,
+.step-form-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: var(--space-3);
+}
+
+/* A sort column's or calculation's remove button lines up with its fields. */
+.step-form-group {
+  align-items: flex-end;
+}
+
+.step-form-fields > .field,
+.step-form-group > .field {
+  flex: 1 1 200px;
+}
+
+.step-form-group {
+  flex-basis: 100%;
+}
+
+.step-form-choices {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2) var(--space-4);
+  flex-basis: 100%;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.step-form-choices legend {
+  flex-basis: 100%;
+  margin-bottom: var(--space-1);
+  padding: 0;
+}
+
+.step-form-check {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+}
+
+.step-form-check input {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--color-primary);
+}
+
+.step-form-actions {
+  display: flex;
+  gap: var(--space-2);
+}
+
+.dataset-preview {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.dataset-preview p {
+  margin: 0;
+}
+
+.dataset-cell-number {
+  text-align: right;
+}
+
+@media (max-width: 1023px), (pointer: coarse) {
+  .step-chip-remove,
+  .step-form-check {
+    min-width: var(--touch-target);
+    min-height: var(--touch-target);
+  }
+
+  .step-add .button,
+  .step-add .field-input,
+  .dataset-view .button {
+    min-height: var(--touch-target);
+  }
+}

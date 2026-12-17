@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { useNavigate } from "react-router";
+import { Link, useNavigate, useSearchParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { chartPath, chartsPath, parseCreatedChart } from "../charts/api";
 import { AlertIcon } from "../components/icons";
@@ -7,6 +7,7 @@ import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
 import { getJson, postJson } from "../lib/api";
 import type { Workspace } from "../workspace/api";
 import { datasetsPath, parseDatasets, SOURCE_LABELS, type DatasetSummary } from "./api";
+import { DatasetView } from "./DatasetView";
 import { ImportWizard, type ReplaceTarget } from "./ImportWizard";
 
 const dateFormat = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -19,7 +20,8 @@ type View = { kind: "list" } | { kind: "import"; replace?: ReplaceTarget };
 /**
  * The Datasets screen (DESIGN.md: Datasets): every dataset of the workspace with its source,
  * row count, and update time. Editors and admins import a file into a new dataset, replace a
- * dataset's data, and create a chart from a dataset.
+ * dataset's data, and create a chart from a dataset. `?dataset=<id>` opens a dataset's rows with
+ * its transformation steps (`DatasetView`); the rail keeps Datasets selected there.
  */
 export function DatasetsPage({ workspace }: { workspace: Workspace }) {
   const { setUser } = useAuth();
@@ -29,6 +31,8 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
   const [view, setView] = useState<View>({ kind: "list" });
   const [creating, setCreating] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [searchParams] = useSearchParams();
+  const openDataset = searchParams.get("dataset");
   const canEdit = workspace.role !== "viewer";
   const url = datasetsPath(workspace.id);
 
@@ -54,6 +58,7 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
   }, [url, attempt, setUser]);
 
   const reload = () => setAttempt((n) => n + 1);
+  const listPath = `/w/${encodeURIComponent(workspace.id)}/datasets`;
 
   async function createChart(datasetId: string) {
     if (creating !== null) return;
@@ -75,6 +80,19 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
       setError("Could not reach the server. Check your connection and try again.");
     }
     setCreating(null);
+  }
+
+  if (openDataset !== null && view.kind === "list") {
+    return (
+      <div className="datasets-page">
+        <DatasetView
+          key={openDataset}
+          datasetId={openDataset}
+          canEdit={canEdit}
+          backTo={listPath}
+        />
+      </div>
+    );
   }
 
   if (view.kind === "import") {
@@ -154,7 +172,9 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
             {list.datasets.map((dataset) => (
               <tr key={dataset.id}>
                 <th scope="row" className="datasets-name">
-                  {dataset.name}
+                  <Link to={`?${new URLSearchParams({ dataset: dataset.id }).toString()}`}>
+                    {dataset.name}
+                  </Link>
                 </th>
                 <td>
                   <span className={`source-label source-${dataset.sourceType}`}>

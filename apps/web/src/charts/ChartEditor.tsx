@@ -29,6 +29,7 @@ import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
 import { MISSING_TEXT } from "./configure";
 import { loadDatasetRows } from "../datasets/pipeline";
+import { StepChips } from "../datasets/StepChips";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
@@ -181,6 +182,27 @@ function ChartRows({
   return <DataGrid chart={chart} editable={editable} onEdit={onEdit} />;
 }
 
+/**
+ * The dataset's transformation steps, read-only, so everyone on the chart sees what the chart
+ * draws; they change on the Datasets screen, which the link opens.
+ */
+function DatasetSteps({ chart }: { chart: ChartState }) {
+  const headingId = useId();
+  if (chart.pipeline.length === 0) return null;
+  const path = `/w/${encodeURIComponent(chart.workspaceId)}/datasets?${new URLSearchParams({ dataset: chart.datasetId }).toString()}`;
+  return (
+    <section className="chart-steps" aria-labelledby={headingId}>
+      <div className="chart-steps-head">
+        <h3 id={headingId} className="field-label">
+          Dataset steps
+        </h3>
+        <Link to={path}>Open the dataset</Link>
+      </div>
+      <StepChips columns={chart.columns} steps={chart.pipeline} label="Dataset steps" />
+    </section>
+  );
+}
+
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
@@ -222,6 +244,7 @@ function ChartCanvas({
       </div>
       <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
       <ChartDrawing result={result} />
+      <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
     </div>
   );
