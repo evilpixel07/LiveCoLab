@@ -6,6 +6,7 @@ import { StepChips } from "./StepChips";
 import {
   buildFilterCondition,
   describeSteps,
+  explainRemoval,
   parseFilterValue,
   sameSteps,
   withoutFilters,
@@ -185,4 +186,35 @@ it("sameSteps ignores key order but not values or step order", () => {
       steps.map((step) => (step.type === "rename" ? { ...step, name: "X" } : step)),
     ),
   ).toBe(false);
+});
+
+describe("explainRemoval", () => {
+  const MOVES =
+    "Steps can’t be edited or reordered: to change one, remove it and add it again, which puts it at the end.";
+
+  it("allows removing a step nothing later depends on", () => {
+    expect(explainRemoval(columns, steps, 0)).toBeNull();
+    expect(explainRemoval(columns, steps, 4)).toBeNull();
+    expect(explainRemoval(columns, steps, 7)).toBeNull();
+  });
+
+  it("names the later step that depends on the one being removed", () => {
+    expect(explainRemoval(columns, steps, 1)).toBe(
+      `Step 2 (Rename column: Revenue to Sales) can’t be removed while step 3 (Computed column: Gross = Sales * 1.2) depends on it. Remove step 3 first. ${MOVES}`,
+    );
+    expect(explainRemoval(columns, steps, 2)).toBe(
+      `Step 3 (Computed column: Gross = Sales * 1.2) can’t be removed while step 4 (Sort: Gross descending, then Region ascending) depends on it. Remove step 4 first. ${MOVES}`,
+    );
+    expect(explainRemoval(columns, steps, 5)).toMatch(
+      /^Step 6 \(Group by: Day: Sum of Sales, Count\) can’t be removed while step 7 \(Change column type: /,
+    );
+  });
+
+  it("asks to remove a step that already cannot run first", () => {
+    const withoutRegion = columns.slice(1);
+    expect(explainRemoval(withoutRegion, steps.slice(0, 3), 1)).toMatch(
+      /^Step 1 \(Filter: a removed column is “North”\) cannot run: This step uses a column that is no longer in the data\..* Remove it first; the steps can’t be saved until every step runs\.$/,
+    );
+    expect(explainRemoval(withoutRegion, steps.slice(0, 3), 0)).toBeNull();
+  });
 });

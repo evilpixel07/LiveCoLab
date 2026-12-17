@@ -259,3 +259,43 @@ function canonical(value: unknown): unknown {
 export function sameSteps(a: readonly PipelineStep[], b: readonly PipelineStep[]): boolean {
   return JSON.stringify(canonical(a)) === JSON.stringify(canonical(b));
 }
+
+const MOVES_TO_END =
+  "Steps can’t be edited or reordered: to change one, remove it and add it again, which puts it at the end.";
+
+/**
+ * Why the step at `index` cannot be removed yet, in words, or null when it can. A later step
+ * that depends on it (a column it makes or renames) would stop working; the text names both
+ * steps and says to remove the later one first. A step that already cannot run blocks every save
+ * until it is removed, so removing another step is refused with that reason.
+ */
+export function explainRemoval(
+  columns: readonly TableColumn[],
+  steps: readonly PipelineStep[],
+  index: number,
+): string | null {
+  const described = describeSteps(columns, steps);
+  const label = (i: number) => {
+    const entry = described[i];
+    return entry === undefined
+      ? `step ${i + 1}`
+      : `step ${i + 1} (${STEP_TYPE_LABELS[entry.step.type]}: ${entry.text})`;
+  };
+  const before = checkPipeline(columns, steps);
+  if (!before.ok && before.error.stepIndex !== index) {
+    const failing = before.error.stepIndex;
+    return `${capitalize(label(failing))} cannot run: ${before.error.message} Remove it first; the steps can’t be saved until every step runs.`;
+  }
+  const after = checkPipeline(
+    columns,
+    steps.filter((_, i) => i !== index),
+  );
+  if (after.ok) return null;
+  const dependent =
+    after.error.stepIndex >= index ? after.error.stepIndex + 1 : after.error.stepIndex;
+  return `${capitalize(label(index))} can’t be removed while ${label(dependent)} depends on it. Remove step ${dependent + 1} first. ${MOVES_TO_END}`;
+}
+
+function capitalize(text: string): string {
+  return text.charAt(0).toUpperCase() + text.slice(1);
+}

@@ -504,3 +504,32 @@
     min-height: var(--touch-target);
   }
 }
+
+/* A stale save: the latest saved steps, shown for review before choosing (D44). */
+.step-conflict {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-warning);
+  border-radius: var(--radius-card);
+  background: var(--color-warning-bg);
+}
+
+.step-conflict p {
+  margin: 0;
+}
+
+.step-conflict-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.step-conflict-head .icon {
+  color: var(--color-warning);
+}
+
+.step-conflict-head .field-label {
+  margin: 0;
+}

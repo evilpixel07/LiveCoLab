@@ -64,17 +64,17 @@ const SALES = [
   "South,20,2024-03-01",
 ].join("\n");
 
-/** Imports the sales CSV as a new dataset and creates a chart on it; returns both. */
-async function salesChart(request: APIRequestContext, name: string) {
+/** Imports the sales CSV (or `csv`) as a new dataset and creates a chart on it; returns both. */
+async function salesChart(request: APIRequestContext, name: string, csv = SALES) {
   const upload = await request.post(`/api/workspaces/${workspaceId()}/datasets/uploads`, {
     headers: { "x-csrf-token": await csrf(request) },
-    multipart: { file: { name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(SALES) } },
+    multipart: { file: { name: `${name}.csv`, mimeType: "text/csv", buffer: Buffer.from(csv) } },
   });
   expect(upload.status()).toBe(201);
   const { upload: preview } = (await upload.json()) as {
     upload: { id: string; columns: { type: string }[] };
   };
-  expect(preview.columns.map(({ type }) => type)).toEqual(["string", "number", "date"]);
+  expect(preview.columns.map(({ type }) => type).slice(0, 2)).toEqual(["string", "number"]);
   const confirmed = await post(request, `/api/uploads/${preview.id}/confirm`, {
     columns: preview.columns.map(({ type }) => ({ type })),
   });
@@ -261,9 +261,9 @@ test("filter, sort, computed, date bucket, and group-by steps appear live for a 
   }
 });
 
-test("a viewer sees the steps without controls; stale and lost saves keep the draft", async ({
+test("a viewer sees the steps without controls; conflicts show the saved steps and keep the draft", async ({
   browser,
-}) => {
+}, testInfo) => {
   const [editorState, viewerState] = await Promise.all([
     newMember(browser, "editor"),
     newMember(browser, "viewer"),
@@ -296,24 +296,63 @@ test("a viewer sees the steps without controls; stale and lost saves keep the dr
     await expect(b.getByRole("button", { name: "Reset steps" })).toHaveCount(0);
     await expectNoAxeViolations(b);
 
-    // Someone else saves first; A's next step is kept on screen, unsaved, until A chooses.
+    // Someone else saves first. A's next step stays on screen, unsaved, and the steps saved
+    // for everyone now are shown before A chooses.
     const other = await editor.newPage();
     await other.goto(datasetView);
+    const otherSteps = other.getByRole("list", { name: "Data steps" }).getByRole("listitem");
     await other.getByRole("button", { name: /^Remove step 1:/ }).click();
     await expect(other.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
 
+    const mine = a.getByRole("list", { name: "Data steps" }).getByRole("listitem");
+    const conflict = a.getByRole("region", { name: "Someone saved other steps first" });
     await chooseStep(a, "Rename column");
+    await stepPanel(a).getByLabel("Column", { exact: true }).selectOption({ label: "Revenue" });
     await stepPanel(a).getByLabel("New name").fill("Amount");
     await stepPanel(a).getByRole("button", { name: "Add step" }).click();
-    await expect(a.getByText("Someone saved other steps first.")).toBeVisible();
-    await expect(a.getByRole("list", { name: "Data steps" }).getByRole("listitem")).toHaveCount(2);
-    await a.getByRole("button", { name: "Save mine instead" }).click();
+    await expect(conflict.getByRole("alert")).toHaveText(
+      "Your 2 steps above are not saved. These are the steps saved for everyone now:",
+    );
+    await expect(conflict.getByText("No steps are saved now")).toBeVisible();
+    await expect(conflict).toContainText(
+      "Replacing saves your 2 steps for everyone in place of no saved steps.",
+    );
+    await expect(mine).toHaveText([/Revenue > 60/, /2\. Rename column\s*Revenue to Amount/]);
+    await expectNoAxeViolations(a);
+
+    // While A reviews, the other editor saves again. Replacing was against the version A
+    // reviewed, so it is another conflict, now showing the newer saved step.
+    await stepPanel(other).getByLabel("Column", { exact: true }).selectOption({ label: "Region" });
+    await stepPanel(other).getByLabel("Value", { exact: true }).fill("North");
+    await addStep(other);
+    await conflict.getByRole("button", { name: "Replace the shared steps with mine" }).click();
+    await expect(
+      conflict.getByRole("list", { name: "Latest saved steps" }).getByRole("listitem"),
+    ).toHaveText([/Region is “North”/]);
+    await expect(conflict).toContainText("in place of this saved step.");
+    await expect(mine).toHaveCount(2);
+    await attachScreenshot(a, testInfo, "second conflict");
+    await conflict.getByRole("button", { name: "Replace the shared steps with mine" }).click();
     await expect(a.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
+    await expect(conflict).toHaveCount(0);
     await other.reload();
-    await expect(other.getByRole("list", { name: "Data steps" }).getByRole("listitem")).toHaveText([
-      /Revenue > 60/,
-      /2\. Rename column\s*Region to Amount/,
-    ]);
+    await expect(otherSteps).toHaveText([/Revenue > 60/, /2\. Rename column\s*Revenue to Amount/]);
+
+    // Keeping the saved steps drops A's unsaved step and sends nothing.
+    await chooseStep(other, "Date bucket");
+    await addStep(other);
+    let puts = 0;
+    a.on("request", (request) => {
+      if (request.method() === "PUT") puts += 1;
+    });
+    await chooseStep(a, "Filter");
+    await stepPanel(a).getByLabel("Value", { exact: true }).fill("x");
+    await stepPanel(a).getByRole("button", { name: "Add step" }).click();
+    await expect(conflict).toBeVisible();
+    await expect(mine).toHaveCount(3);
+    await conflict.getByRole("button", { name: "Keep the saved steps" }).click();
+    await expect(mine).toHaveText([/Revenue > 60/, /Revenue to Amount/, /Day by week/]);
+    expect(puts).toBe(1);
 
     // A lost answer: the save reaches the server but its response never arrives. Try again
     // gets 409 with exactly these steps, which counts as saved rather than a conflict.
@@ -325,17 +364,208 @@ test("a viewer sees the steps without controls; stale and lost saves keep the dr
       },
       { times: 1 },
     );
-    await chooseStep(a, "Sort");
+    await chooseStep(a, "Computed column");
+    await stepPanel(a).getByLabel("Column name").fill("Double");
+    await stepPanel(a).getByLabel("Expression").fill("Amount * 2");
     await stepPanel(a).getByRole("button", { name: "Add step" }).click();
     await expect(a.getByText("Could not save the steps.")).toBeVisible();
     await a.getByRole("button", { name: "Try again" }).click();
     await expect(a.getByRole("status").filter({ hasText: "Saved" })).toBeVisible();
-    await expect(a.getByText("Someone saved other steps first.")).toHaveCount(0);
+    await expect(conflict).toHaveCount(0);
     await other.reload();
-    await expect(other.getByRole("list", { name: "Data steps" }).getByRole("listitem")).toHaveCount(
-      3,
+    await expect(otherSteps).toHaveText([
+      /Revenue > 60/,
+      /Revenue to Amount/,
+      /Day by week/,
+      /4\. Computed column\s*Double = Amount \* 2/,
+    ]);
+
+    // The computed column names the renamed column, so the rename cannot be removed before it.
+    await a.getByRole("button", { name: /^Remove step 2:/ }).click();
+    await expect(a.getByRole("alert").filter({ hasText: "can’t be removed" })).toHaveText(
+      "Step 2 (Rename column: Revenue to Amount) can’t be removed while step 4 (Computed column: Double = Amount * 2) depends on it. Remove step 4 first. Steps can’t be edited or reordered: to change one, remove it and add it again, which puts it at the end.",
     );
+    await expect(mine).toHaveCount(4);
   } finally {
     await Promise.all([editor.close(), viewer.close()]);
+  }
+});
+
+const REGIONS = ["North", "South", "East", "West", "Central"];
+const CHANNELS = ["Web", "Store", "Partner"];
+
+/**
+ * A representative large dataset: 50,000 rows (the import limit) of six columns, about 2.4 MB
+ * of CSV. Every fifth row is North, so a North filter keeps 10,000.
+ */
+function largeSales(): { csv: string; northRevenue: number[]; northProducts: number } {
+  const lines = ["Region,Revenue,Product,Channel,Units,Day"];
+  const northRevenue: number[] = [];
+  const northProducts = new Set<string>();
+  const start = Date.UTC(2024, 0, 1);
+  for (let i = 0; i < 50_000; i += 1) {
+    const region = REGIONS[i % REGIONS.length] ?? "";
+    const revenue = ((i * 37) % 10_000) / 100 + 1;
+    const product = `P${String(((i * 7) % 20) + 1).padStart(2, "0")}`;
+    const day = new Date(start + (i % 366) * 86_400_000).toISOString().slice(0, 10);
+    lines.push(
+      `${region},${revenue},${product},${CHANNELS[i % 3] ?? ""},${((i * 13) % 50) + 1},${day}`,
+    );
+    if (region === "North") {
+      northRevenue.push(revenue);
+      northProducts.add(product);
+    }
+  }
+  return { csv: lines.join("\n"), northRevenue, northProducts: northProducts.size };
+}
+
+interface Timing {
+  ms: number;
+  longestTaskMs: number;
+  blockingMs: number;
+}
+
+/** Main-thread long tasks (over 50 ms) since the last call, gathered by an init script. */
+async function longTasks(page: Page): Promise<{ longestTaskMs: number; blockingMs: number }> {
+  const tasks = await page.evaluate(() => {
+    const store = window as unknown as { __longTasks: number[] };
+    return store.__longTasks.splice(0);
+  });
+  return {
+    longestTaskMs: Math.round(Math.max(0, ...tasks)),
+    blockingMs: Math.round(tasks.reduce((sum, duration) => sum + Math.max(0, duration - 50), 0)),
+  };
+}
+
+async function timed(page: Page, action: () => Promise<void>): Promise<Timing> {
+  await longTasks(page);
+  const started = performance.now();
+  await action();
+  const ms = Math.round(performance.now() - started);
+  return { ms, ...(await longTasks(page)) };
+}
+
+test("a 50,000-row dataset previews after the steps run on every row, reloading if it changes mid-load", async ({
+  browser,
+}, testInfo) => {
+  test.setTimeout(240_000);
+  const editorState = await newMember(browser, "editor");
+  const editor = await browser.newContext({ storageState: editorState });
+  try {
+    const { csv, northRevenue, northProducts } = largeSales();
+    const name = `Large sales ${randomBytes(3).toString("hex")}`;
+    const importStarted = performance.now();
+    const { datasetId } = await salesChart(editor.request, name, csv);
+    const importMs = Math.round(performance.now() - importStarted);
+    const meta = (await (await editor.request.get(`/api/datasets/${datasetId}`)).json()) as {
+      dataset: { rowCount: number; columns: { id: string; name: string }[] };
+    };
+    expect(meta.dataset.rowCount).toBe(50_000);
+    const region = meta.dataset.columns.find((column) => column.name === "Region")?.id ?? "";
+    const datasetView = `${sharedWorkspacePath()}/datasets?dataset=${datasetId}`;
+
+    const page = await editor.newPage();
+    await page.addInitScript(() => {
+      const store = window as unknown as { __longTasks: number[] };
+      store.__longTasks = [];
+      new PerformanceObserver((list) => {
+        for (const entry of list.getEntries()) store.__longTasks.push(entry.duration);
+      }).observe({ type: "longtask", buffered: true });
+    });
+    const caption = page.getByText(/^Showing the first 100 of [\d,]+ rows$/);
+
+    // While the third page of rows is in flight, another editor saves a filter, which advances
+    // the dataset's revision. The partial load is dropped and everything is read again.
+    const metaReads: string[] = [];
+    page.on("request", (request) => {
+      if (new URL(request.url()).pathname === `/api/datasets/${datasetId}`) metaReads.push("meta");
+    });
+    let pages = 0;
+    await page.route(`**/api/datasets/${datasetId}/rows?*`, async (route) => {
+      pages += 1;
+      if (pages === 3) {
+        const saved = await editor.request.put(`/api/datasets/${datasetId}/pipeline`, {
+          headers: { "x-csrf-token": await csrf(editor.request) },
+          data: {
+            steps: [
+              {
+                type: "filter",
+                id: "20000000-0000-4000-8000-000000000001",
+                condition: { columnId: region, op: "eq", value: "North" },
+              },
+            ],
+            basePipelineVersion: 0,
+          },
+        });
+        expect(saved.status()).toBe(200);
+      }
+      await route.continue();
+    });
+    await page.goto(datasetView);
+    await expect(caption).toHaveText("Showing the first 100 of 10,000 rows", { timeout: 60_000 });
+    await expect(page.getByRole("list", { name: "Data steps" })).toHaveText(/Region is “North”/);
+    expect(metaReads).toHaveLength(2);
+    // Two pages of the first read, the refused third, then all 50 again at the new revision.
+    expect(pages).toBe(53);
+    expect(new Set(await previewColumn(page, "Region"))).toEqual(new Set(["North"]));
+    await page.unrouteAll({ behavior: "wait" });
+
+    // The long-task observer works here: a deliberate 120 ms block is recorded.
+    await page.evaluate(() => {
+      const until = performance.now() + 120;
+      while (performance.now() < until) {
+        // Busy on purpose.
+      }
+    });
+    await expect
+      .poll(async () => (await longTasks(page)).longestTaskMs)
+      .toBeGreaterThanOrEqual(100);
+
+    // A clean load: 50 pages at one revision, then the steps over all 50,000 rows.
+    const load = await timed(page, async () => {
+      await page.reload();
+      await expect(caption).toHaveText("Showing the first 100 of 10,000 rows", { timeout: 60_000 });
+    });
+
+    // Sorting all 10,000 North rows by revenue, descending.
+    const sort = await timed(page, async () => {
+      await chooseStep(page, "Sort");
+      await stepPanel(page).getByLabel("Sort by").selectOption({ label: "Revenue" });
+      await stepPanel(page).getByLabel("Order 1").selectOption({ label: "Descending" });
+      await addStep(page);
+      const top = [...northRevenue]
+        .sort((x, y) => y - x)
+        .slice(0, 3)
+        .map(String);
+      await expect
+        .poll(async () => (await previewColumn(page, "Revenue")).slice(0, 3))
+        .toEqual(top);
+    });
+
+    // A computed column on every row, then a group-by of the 10,000 rows by product.
+    const computed = await timed(page, async () => {
+      await chooseStep(page, "Computed column");
+      await stepPanel(page).getByLabel("Column name").fill("Gross");
+      await stepPanel(page).getByLabel("Expression").fill("round(Revenue * Units * 1.2, 2)");
+      await addStep(page);
+      await expect(page.getByRole("columnheader", { name: "Gross" })).toBeVisible();
+    });
+    const group = await timed(page, async () => {
+      await chooseStep(page, "Group by");
+      await stepPanel(page).getByRole("checkbox", { name: "Product" }).check();
+      await stepPanel(page).getByLabel("Calculation 1").selectOption({ label: "Sum" });
+      await stepPanel(page).getByLabel("Of column 1").selectOption({ label: "Gross" });
+      await addStep(page);
+      await expect(page.getByText(`${northProducts} rows`, { exact: true })).toBeVisible();
+    });
+
+    const results = { importMs, load, sort, computed, group };
+    console.log(`50,000-row preview timings: ${JSON.stringify(results)}`);
+    testInfo.annotations.push({ type: "timings", description: JSON.stringify(results) });
+    // Generous ceilings, to catch a regression rather than to benchmark this machine.
+    expect(load.ms).toBeLessThan(15_000);
+    for (const step of [sort, computed, group]) expect(step.ms).toBeLessThan(5_000);
+  } finally {
+    await editor.close();
   }
 });

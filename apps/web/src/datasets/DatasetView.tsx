@@ -27,7 +27,7 @@ import { datasetPath, SOURCE_LABELS } from "./api";
 import { loadDatasetRows, savePipeline } from "./pipeline";
 import { StepChips } from "./StepChips";
 import { AddStepPanel, type StepProblem } from "./StepForms";
-import { PREVIEW_ROW_LIMIT, sameSteps, withoutFilters } from "./steps";
+import { explainRemoval, PREVIEW_ROW_LIMIT, sameSteps, withoutFilters } from "./steps";
 
 interface LoadedDataset {
   name: string;
@@ -43,15 +43,22 @@ type LoadState =
   | { kind: "not-found" }
   | { kind: "loaded"; dataset: LoadedDataset };
 
+/** The steps saved for everyone when a save was refused as stale, and their version. */
+interface LatestSteps {
+  pipeline: PipelineStep[];
+  pipelineVersion: number;
+}
+
 /**
  * Where the steps on screen stand. `saving` while a save is out; `saved` after it; after a
- * refusal the steps stay on screen, unsaved, with the reason and a way forward (D43).
+ * refusal the steps stay on screen, unsaved, with the reason and a way forward (D43). After a
+ * stale save (`changed`) the latest saved steps are shown for review before anything is chosen.
  */
 type SaveState =
   | { kind: "idle" }
   | { kind: "saving" }
   | { kind: "saved" }
-  | { kind: "changed"; latestVersion: number }
+  | { kind: "changed"; latest: LatestSteps }
   | { kind: "invalid"; step: StepError }
   | { kind: "failed" };
 
@@ -160,7 +167,7 @@ export function DatasetView({
             setVersion(answer.latest.pipelineVersion);
             setSave({ kind: "saved" });
           } else {
-            setSave({ kind: "changed", latestVersion: answer.latest.pipelineVersion });
+            setSave({ kind: "changed", latest: answer.latest });
           }
           return;
         case "invalid":
@@ -212,13 +219,13 @@ export function DatasetView({
   }
 
   function remove(step: PipelineStep) {
-    const index = steps.indexOf(step);
-    const problem = commit(steps.filter((other) => other !== step));
-    if (problem !== null) {
-      setRemoveError(
-        `Step ${index + 1} cannot be removed yet: a later step needs it. ${problem.message}`,
-      );
+    if (dataset === null || saving) return;
+    const blocked = explainRemoval(dataset.columns, steps, steps.indexOf(step));
+    if (blocked !== null) {
+      setRemoveError(blocked);
+      return;
     }
+    commit(steps.filter((other) => other !== step));
   }
 
   const failedStep = !result.ok ? result.error : save.kind === "invalid" ? save.step : null;
@@ -287,12 +294,21 @@ export function DatasetView({
             <p>{removeError}</p>
           </div>
         )}
-        <SaveProblem
-          save={save}
-          onRetry={() => void store(steps, version)}
-          onSaveOver={(latest) => void store(steps, latest)}
-          onUseLatest={reload}
-        />
+        {save.kind === "changed" ? (
+          <StepConflict
+            columns={dataset.columns}
+            mine={steps}
+            latest={save.latest}
+            onKeepLatest={() => {
+              setSteps(save.latest.pipeline);
+              setVersion(save.latest.pipelineVersion);
+              setSave({ kind: "idle" });
+            }}
+            onReplace={() => void store(steps, save.latest.pipelineVersion)}
+          />
+        ) : (
+          <SaveProblem save={save} onRetry={() => void store(steps, version)} onReload={reload} />
+        )}
         {canEdit ? (
           <AddStepPanel
             columns={outputColumns}
@@ -329,38 +345,71 @@ export function DatasetView({
   );
 }
 
+const stepCount = (count: number) => (count === 1 ? "1 step" : `${count} steps`);
+const savedSteps = (count: number) =>
+  count === 0 ? "no saved steps" : count === 1 ? "this saved step" : `these ${count} saved steps`;
+
+/**
+ * A stale save (409 `pipeline_changed`): the editor's steps stay on screen, unsaved, and the
+ * steps saved for everyone now are shown for review before choosing. Replacing saves the
+ * editor's steps against the version shown here, so a save made after this review is another
+ * conflict rather than being overwritten unseen.
+ */
+function StepConflict({
+  columns,
+  mine,
+  latest,
+  onKeepLatest,
+  onReplace,
+}: {
+  columns: readonly TableColumn[];
+  mine: readonly PipelineStep[];
+  latest: LatestSteps;
+  onKeepLatest: () => void;
+  onReplace: () => void;
+}) {
+  const headingId = useId();
+  return (
+    <section className="step-conflict" aria-labelledby={headingId}>
+      <div className="step-conflict-head">
+        <AlertIcon />
+        <h4 id={headingId} className="field-label">
+          Someone saved other steps first
+        </h4>
+      </div>
+      <p role="alert">
+        {`Your ${stepCount(mine.length)} above ${mine.length === 1 ? "is" : "are"} not saved. These are the steps saved for everyone now:`}
+      </p>
+      {latest.pipeline.length === 0 ? (
+        <p className="meta">No steps are saved now: charts draw the rows as they are.</p>
+      ) : (
+        <StepChips columns={columns} steps={latest.pipeline} label="Latest saved steps" />
+      )}
+      <p className="meta">
+        {`Replacing saves your ${stepCount(mine.length)} for everyone in place of ${savedSteps(latest.pipeline.length)}. Keeping them drops your unsaved steps.`}
+      </p>
+      <div className="datasets-actions">
+        <button type="button" className="button" onClick={onKeepLatest}>
+          Keep the saved steps
+        </button>
+        <button type="button" className="button button-primary" onClick={onReplace}>
+          Replace the shared steps with mine
+        </button>
+      </div>
+    </section>
+  );
+}
+
 /** Why the steps on screen are not saved, and what to do next. */
 function SaveProblem({
   save,
   onRetry,
-  onSaveOver,
-  onUseLatest,
+  onReload,
 }: {
   save: SaveState;
   onRetry: () => void;
-  onSaveOver: (latestVersion: number) => void;
-  onUseLatest: () => void;
+  onReload: () => void;
 }) {
-  if (save.kind === "changed") {
-    return (
-      <div className="form-error" role="alert">
-        <AlertIcon />
-        <p>Someone saved other steps first. Your steps are shown here but not saved.</p>
-        <div className="datasets-actions">
-          <button type="button" className="button" onClick={onUseLatest}>
-            Show their steps
-          </button>
-          <button
-            type="button"
-            className="button button-primary"
-            onClick={() => onSaveOver(save.latestVersion)}
-          >
-            Save mine instead
-          </button>
-        </div>
-      </div>
-    );
-  }
   if (save.kind === "invalid") {
     return (
       <div className="form-error" role="alert">
@@ -368,7 +417,7 @@ function SaveProblem({
         <p>
           {`Not saved. Step ${save.step.stepIndex + 1}: ${save.step.message} The dataset may have changed since it was opened.`}
         </p>
-        <button type="button" className="button" onClick={onUseLatest}>
+        <button type="button" className="button" onClick={onReload}>
           Reload the dataset
         </button>
       </div>
