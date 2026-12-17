@@ -1,7 +1,10 @@
+import { randomBytes } from "node:crypto";
 import { describe, expect, it } from "vitest";
 import { DEVELOPMENT_APP_ORIGIN, loadConfig } from "./config.js";
 
-const base = { DATABASE_URL: "postgresql://localhost/x" };
+// A throwaway key made per run; no key is ever written into the tests.
+const KEY = randomBytes(32).toString("base64");
+const base = { DATABASE_URL: "postgresql://localhost/x", DATA_ENCRYPTION_KEY: KEY };
 
 describe("APP_ORIGIN", () => {
   it("normalizes a configured origin", () => {
@@ -47,6 +50,42 @@ describe("TRUST_PROXY_HOPS", () => {
     expect(loadConfig({ ...base, TRUST_PROXY_HOPS: "1" }).trustProxyHops).toBe(1);
     for (const TRUST_PROXY_HOPS of ["-1", "1.5", "true"]) {
       expect(() => loadConfig({ ...base, TRUST_PROXY_HOPS }), TRUST_PROXY_HOPS).toThrow();
+    }
+  });
+});
+
+describe("DATA_ENCRYPTION_KEY", () => {
+  const production = { ...base, NODE_ENV: "production", APP_ORIGIN: "https://app.example" };
+
+  it("is required in production and optional elsewhere", () => {
+    expect(() => loadConfig({ ...production, DATA_ENCRYPTION_KEY: "" })).toThrow(
+      "DATA_ENCRYPTION_KEY is required in production",
+    );
+    const development = loadConfig({ DATABASE_URL: base.DATABASE_URL, NODE_ENV: "development" });
+    expect(development.dataEncryptionKey).toBeUndefined();
+  });
+
+  it("accepts 32 bytes in base64 or base64url and never shows the key", () => {
+    const urlSafe = randomBytes(32).toString("base64url");
+    for (const DATA_ENCRYPTION_KEY of [KEY, urlSafe]) {
+      const config = loadConfig({ ...production, DATA_ENCRYPTION_KEY });
+      expect(config.dataEncryptionKey).toBeDefined();
+      expect(JSON.stringify(config)).not.toContain(DATA_ENCRYPTION_KEY);
+    }
+  });
+
+  it("refuses other lengths and non-base64 text without repeating the value", () => {
+    const short = randomBytes(24).toString("base64");
+    const long = randomBytes(33).toString("base64");
+    for (const DATA_ENCRYPTION_KEY of [short, long, "not a key!", "a".repeat(44)]) {
+      let message = "";
+      try {
+        loadConfig({ ...production, DATA_ENCRYPTION_KEY });
+      } catch (err) {
+        message = (err as Error).message;
+      }
+      expect(message).toBe("DATA_ENCRYPTION_KEY must be 32 random bytes, base64 encoded.");
+      expect(message).not.toContain(DATA_ENCRYPTION_KEY);
     }
   });
 });

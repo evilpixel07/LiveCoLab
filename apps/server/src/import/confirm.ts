@@ -32,6 +32,7 @@ import { authorize, permissionGuard, type ResourceLoader } from "../permissions/
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
 import { validateColumns, type RawCell } from "./table.js";
+import { positionKey } from "../datasets/rows.js";
 
 const decompress = promisify(gunzip);
 
@@ -154,11 +155,6 @@ function datasetColumns(
     const id = index < 0 ? randomUUID() : (unused.splice(index, 1)[0]?.id ?? randomUUID());
     return { id, name: column.name, type: column.type };
   });
-}
-
-/** Sortable, spaced position keys, as for every other dataset (000000001000, 000000002000, …). */
-function positionKey(index: number): string {
-  return String((index + 1) * 1000).padStart(12, "0");
 }
 
 async function insertRows(

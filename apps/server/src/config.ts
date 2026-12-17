@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { EncryptionKey } from "./security/crypto.js";
 
 // A variable copied from .env.example with no value counts as unset.
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
@@ -14,6 +15,7 @@ const envSchema = z.object({
   APP_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
   OP_RETENTION: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
   TRUST_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).default(0)),
+  DATA_ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   TEST_REGISTER_LIMIT_PER_HOUR: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).optional(),
@@ -57,6 +59,12 @@ export interface Config {
    * create more accounts than one hour's limit. Honored only when NODE_ENV is test.
    */
   testRegisterLimitPerHour?: number;
+  /**
+   * The AES-256-GCM key for stored API credentials (`DATA_ENCRYPTION_KEY`, SEC-06): 32 bytes,
+   * base64. Required in production (render.yaml generates it); optional elsewhere, since neither
+   * current provider stores a credential. Checked at startup so a bad key fails the deploy.
+   */
+  dataEncryptionKey?: EncryptionKey;
 }
 
 const ORIGIN_EXAMPLE = "APP_ORIGIN must be an origin such as https://livecolab.example.";
@@ -91,6 +99,19 @@ function parseAppOrigin(value: string | undefined, nodeEnv: Config["nodeEnv"]): 
   return url.origin;
 }
 
+function parseEncryptionKey(
+  value: string | undefined,
+  nodeEnv: Config["nodeEnv"],
+): EncryptionKey | undefined {
+  if (value === undefined) {
+    if (nodeEnv === "production") {
+      throw new Error("DATA_ENCRYPTION_KEY is required in production (see .env.example).");
+    }
+    return undefined;
+  }
+  return EncryptionKey.fromBase64(value);
+}
+
 /** Reads and validates server settings from environment variables. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = envSchema.parse(env);
@@ -105,5 +126,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     testRegisterLimitPerHour:
       parsed.NODE_ENV === "test" ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
+    dataEncryptionKey: parseEncryptionKey(parsed.DATA_ENCRYPTION_KEY, parsed.NODE_ENV),
   };
 }

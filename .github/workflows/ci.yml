@@ -39,6 +39,8 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab_test
       OP_RETENTION: "1000"
+      # Throwaway: 32 zero bytes, base64. Not a secret; CI stores no credentials.
+      DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
     steps:
       - uses: actions/checkout@v7

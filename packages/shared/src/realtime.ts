@@ -57,8 +57,13 @@ export const datasetUpdatedPayloadSchema = z.object({
 });
 export type DatasetUpdatedPayload = z.infer<typeof datasetUpdatedPayloadSchema>;
 
-/** A dataset column: stable ID, display name, and value type. */
-export const datasetColumnSchema = z.object({ id: z.string(), name: z.string(), type: z.string() });
+/** A dataset column. `unit` is set for API columns whose provider reports one, such as °C. */
+export const datasetColumnSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  type: z.string(),
+  unit: z.string().optional(),
+});
 export type DatasetColumn = z.infer<typeof datasetColumnSchema>;
 
 /**

@@ -227,7 +227,7 @@ type StoredColumn = z.infer<typeof storedColumnsSchema>[number];
  * `boolean` columns, real calendar dates as `YYYY-MM-DD` in `date` columns, text in `string`
  * columns, and empty (null) anywhere.
  */
-function fitsColumn(type: string, value: CellValue): boolean {
+export function fitsColumn(type: string, value: CellValue): boolean {
   if (value === null) return true;
   switch (type) {
     case "number":

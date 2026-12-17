@@ -25,6 +25,7 @@ import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
 import { chartLoader, chartOverrides, loadChartResource } from "./access.js";
 import { readChartSnapshot } from "./snapshot.js";
+import { positionKey } from "../datasets/rows.js";
 
 export interface ChartRoutesOptions {
   db: Db;
@@ -47,14 +48,6 @@ const summarySelect = {
   updatedAt: true,
   dataset: { select: { id: true, name: true } },
 } as const;
-
-/**
- * Sortable position keys with room between neighbors, so later row inserts need no renumbering
- * (PROPOSAL, PRD decisions): 000000001000, 000000002000, …
- */
-function positionKey(index: number): string {
-  return String((index + 1) * 1000).padStart(12, "0");
-}
 
 /** Rows with new stable row IDs and spaced position keys. */
 function sampleRows(data: readonly Record<string, string | number>[]) {

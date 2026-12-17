@@ -161,6 +161,8 @@ model Dataset {
   charts              Chart[]
   snapshots           DatasetSnapshot[]
   importReports       ImportReport[]
+  /// The public API this dataset is fetched from; null for every other source.
+  apiSource           ApiSource?
 
   /// Lets charts reference (id, workspace_id), so a chart's dataset is always in its workspace.
   @@unique([id, workspaceId])
@@ -361,4 +363,49 @@ model PendingUpload {
   @@index([workspaceId])
   @@index([expiresAt])
   @@map("pending_uploads")
+}
+
+/// A public API a dataset can be fetched from (ARCHITECTURE.md section 11.3). Users choose one of
+/// these and validated parameters; they never send a URL (SEC-10).
+enum ApiProvider {
+  open_meteo
+  frankfurter
+
+  @@map("api_provider")
+}
+
+/// Where an API dataset comes from: its provider and validated parameters, and how its last
+/// refresh went. `encrypted_credential` is for a future provider that needs a key (AES-256-GCM
+/// with DATA_ENCRYPTION_KEY, SEC-06); it is null for both current providers, never sent to
+/// clients, and never logged.
+model ApiSource {
+  datasetId           String      @id @map("dataset_id") @db.Uuid
+  dataset             Dataset     @relation(fields: [datasetId], references: [id], onDelete: Cascade)
+  provider            ApiProvider
+  /// The provider's parameters as validated by its Zod schema.
+  params              Json
+  /// `long` or `wide` for providers that offer both shapes (Frankfurter); otherwise null.
+  shape               String?
+  lastSuccessAt       DateTime?   @map("last_success_at") @db.Timestamptz(3)
+  lastAttemptAt       DateTime?   @map("last_attempt_at") @db.Timestamptz(3)
+  lastError           String?     @map("last_error")
+  encryptedCredential Bytes?      @map("encrypted_credential")
+  createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@map("api_sources")
+}
+
+/// Validated provider responses, shared by every workspace, keyed by provider and a hash of the
+/// parameters, kept until `expires_at` (per-provider lifetime, PROPOSAL).
+model ApiCache {
+  provider   ApiProvider
+  paramsHash String      @map("params_hash")
+  body       Json
+  fetchedAt  DateTime    @map("fetched_at") @db.Timestamptz(3)
+  expiresAt  DateTime    @map("expires_at") @db.Timestamptz(3)
+  createdAt  DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@id([provider, paramsHash])
+  @@index([expiresAt])
+  @@map("api_cache")
 }

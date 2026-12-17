@@ -29,6 +29,9 @@ import { attachSocketServer } from "./socket/server.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
 import { noCheckpointYet, type BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import { importConfirmRoutes } from "./import/confirm.js";
+import { apiSourceRoutes } from "./connectors/routes.js";
+import type { FetchLimits } from "./connectors/fetch.js";
+import type { ProviderRegistry } from "./connectors/providers.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
@@ -51,6 +54,12 @@ export interface AppOptions {
   inviteCreateLimit?: { burst: number; perSecond: number };
   /** Overrides file uploads per user. Default: `UPLOAD_RATE_LIMIT` (10 an hour). */
   uploadLimit?: { burst: number; perSecond: number };
+  /** The API providers to call. Default: `PROVIDERS`. Tests use providers on a mock server. */
+  apiProviders?: ProviderRegistry;
+  /** Overrides the provider request limits (10 s, 5 MB, 3 redirects), for tests. */
+  apiFetchLimits?: FetchLimits;
+  /** Overrides API sources created per user. Default: 20 an hour. */
+  apiSourceCreateLimit?: { burst: number; perSecond: number };
   /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
@@ -213,6 +222,17 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(importConfirmRoutes({ db: options.db, beforeDatasetReplace }), {
     prefix: "/api",
   });
+  await app.register(
+    apiSourceRoutes({
+      db: options.db,
+      ...(options.apiProviders === undefined ? {} : { providers: options.apiProviders }),
+      ...(options.apiFetchLimits === undefined ? {} : { fetchLimits: options.apiFetchLimits }),
+      ...(options.apiSourceCreateLimit === undefined
+        ? {}
+        : { createLimit: options.apiSourceCreateLimit }),
+    }),
+    { prefix: "/api" },
+  );
 
   const { webDistDir } = options;
   if (webDistDir !== undefined) {
