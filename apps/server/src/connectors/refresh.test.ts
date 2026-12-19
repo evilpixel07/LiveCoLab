@@ -1,15 +1,20 @@
+import { randomUUID } from "node:crypto";
 import { createServer, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import {
   apiRefreshFailedSchema,
+  applyPipeline,
   apiSourceCreatedSchema,
   apiSourceRefreshedSchema,
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
   datasetDuplicatedSchema,
   datasetResponseSchema,
+  type DatasetCheckedPayload,
   type DatasetRefreshFailedPayload,
   type DatasetUpdatedPayload,
+  type PipelineStep,
+  type TableRow,
 } from "@livecolab/shared";
 import type { Socket } from "socket.io-client";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -42,6 +47,8 @@ let mode: Mode = "ok";
 let requests = 0;
 /** Runs while a request is being answered, such as a role change during the fetch. */
 let duringFetch: (() => Promise<void>) | null = null;
+/** Runs inside the transaction that replaces the data. */
+let duringReplace: (() => Promise<void>) | null = null;
 const hanging: ServerResponse[] = [];
 
 const mock = createServer((req, res) => {
@@ -91,7 +98,7 @@ const app = await buildApp({
       today: () => "2026-12-17",
     }),
   },
-  apiFetchLimits: { timeoutMs: 400, maxBytes: 10_000, maxRedirects: 3 },
+  apiFetchLimits: { timeoutMs: 2000, maxBytes: 10_000, maxRedirects: 3 },
   apiSourceCreateLimit: { burst: 1000, perSecond: 1000 },
   beforeDatasetReplace: async (tx, change) => {
     const { revision } = await tx.dataset.findUniqueOrThrow({
@@ -99,6 +106,7 @@ const app = await buildApp({
       select: { revision: true },
     });
     hookCalls.push({ change, revision });
+    await duringReplace?.();
   },
 });
 const url = await listen(app);
@@ -121,6 +129,7 @@ beforeEach(async () => {
   mode = "ok";
   requests = 0;
   duringFetch = null;
+  duringReplace = null;
   hookCalls.length = 0;
   await db.apiCache.deleteMany({ where: { provider: "frankfurter" } });
 });
@@ -134,7 +143,12 @@ const PARAMS = {
   shape: "wide",
 };
 
-function call(session: string | null, method: "GET" | "POST", path: string, payload?: object) {
+function call(
+  session: string | null,
+  method: "GET" | "POST" | "PUT",
+  path: string,
+  payload?: object,
+) {
   return injectWithCsrf(app, {
     method,
     url: path,
@@ -197,6 +211,8 @@ async function scene() {
   sockets.push(socket);
   const updates: DatasetUpdatedPayload[] = [];
   const failures: DatasetRefreshFailedPayload[] = [];
+  const checks: DatasetCheckedPayload[] = [];
+  socket.on("dataset:checked", (payload: DatasetCheckedPayload) => checks.push(payload));
   socket.on("dataset:updated", (payload: DatasetUpdatedPayload) => updates.push(payload));
   socket.on("dataset:refresh_failed", (payload: DatasetRefreshFailedPayload) =>
     failures.push(payload),
@@ -204,7 +220,7 @@ async function scene() {
   expect(await socket.emitWithAck("chart:join", { chartId })).toMatchObject({ ok: true });
   await waitOut(dataset.id);
   requests = 0;
-  return { owner, viewer, dataset, source, chartId, socket, updates, failures };
+  return { owner, viewer, dataset, source, chartId, socket, updates, failures, checks };
 }
 
 describe("a refresh that succeeds", () => {
@@ -222,6 +238,7 @@ describe("a refresh that succeeds", () => {
     const refreshed = apiSourceRefreshedSchema.parse(response.json());
     expect(requests).toBe(1);
     expect(refreshed.dataset).toEqual({ id: s.dataset.id, revision: 2, rowCount: 3 });
+    expect(refreshed.changed).toBe(true);
     expect(refreshed.source).toMatchObject({ latestDate: "2026-12-17", lastError: null });
     expect(Date.parse(refreshed.source.lastSuccessAt ?? "")).toBeGreaterThan(
       Date.parse(s.source.lastSuccessAt ?? ""),
@@ -268,11 +285,54 @@ describe("a refresh that succeeds", () => {
     expect(source.missing).toEqual(["GBP"]);
     expect(dataset.rowCount).toBe(2);
   });
+
+  it("updates only the status when the data is the same, and clears a failure", async () => {
+    const s = await scene();
+    const read = () =>
+      db.dataset.findUniqueOrThrow({
+        where: { id: s.dataset.id },
+        select: { revision: true, updatedAt: true, columns: true, rowCount: true },
+      });
+    const [before, rows] = [await read(), await rowsOf(s.dataset.id)];
+    mode = "error";
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(502);
+    mode = "ok";
+    await waitOut(s.dataset.id);
+
+    const response = await refresh(s.owner.session, s.dataset.id);
+    expect(response.statusCode, response.body).toBe(200);
+    const answer = apiSourceRefreshedSchema.parse(response.json());
+    expect(answer).toMatchObject({
+      changed: false,
+      dataset: { revision: 1, rowCount: 2 },
+      source: { lastError: null, latestDate: "2026-12-16" },
+    });
+    expect(Date.parse(answer.source.lastSuccessAt ?? "")).toBeGreaterThan(
+      Date.parse(s.source.lastSuccessAt ?? ""),
+    );
+    expect(await read()).toEqual(before);
+    expect(await rowsOf(s.dataset.id)).toEqual(rows);
+    expect(await readDatasetSnapshot(db, s.dataset.id, 2)).toBeNull();
+    expect(hookCalls).toEqual([]);
+    await vi.waitFor(() =>
+      expect(s.checks).toEqual([{ datasetId: s.dataset.id, source: answer.source }]),
+    );
+    expect(s.updates).toEqual([]);
+
+    // A corrected rate is a change, even with the same dates.
+    published["2026-12-16"] = { USD: 1.08, GBP: 0.831 };
+    await waitOut(s.dataset.id);
+    const corrected = await refresh(s.owner.session, s.dataset.id);
+    expect(corrected.json()).toMatchObject({ changed: true, dataset: { revision: 2 } });
+    expect((await rowsOf(s.dataset.id)).map((row) => row.rowId)).toEqual(
+      rows.map((row) => row.rowId),
+    );
+  });
 });
 
 describe("a refresh that fails", () => {
   it.each([
-    ["timeout", 502, "timeout", "The provider did not answer within 0.4 seconds."],
+    ["timeout", 502, "timeout", "The provider did not answer within 2 seconds."],
     ["error", 502, "http_error", "The provider answered with an error (HTTP 500)."],
     ["big", 502, "too_large", /larger than/],
     ["malformed", 502, "invalid_response", /not in the expected format/],
@@ -361,6 +421,67 @@ describe("limits and permissions", () => {
     expect(requests).toBe(2);
   });
 
+  it("refuses a second refresh while one still runs, even after the 30 seconds", async () => {
+    const s = await scene();
+    const second: { status: number; error: string }[] = [];
+    const tryAgain = async () => {
+      await waitOut(s.dataset.id);
+      const answer = await refresh(s.owner.session, s.dataset.id);
+      second.push({ status: answer.statusCode, error: answer.json<{ error: string }>().error });
+    };
+    published["2026-12-17"] = { USD: 1.07, GBP: 0.832 };
+    // While the provider answers, and again while the new data is being written.
+    duringFetch = tryAgain;
+    duringReplace = tryAgain;
+    const first = await refresh(s.owner.session, s.dataset.id);
+    expect(first.statusCode, first.body).toBe(200);
+    const busy = { status: 409, error: "refresh_in_progress" };
+    expect(second).toEqual([busy, busy]);
+    expect(requests).toBe(1);
+
+    // It ended, so the next one may run.
+    duringFetch = duringReplace = null;
+    await waitOut(s.dataset.id);
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
+  });
+
+  it.each(["older data", "a failure"])(
+    "drops %s from a refresh that another one took over from",
+    async (late) => {
+      const s = await scene();
+      const old = published;
+      let newer: ReturnType<typeof apiSourceRefreshedSchema.parse> | undefined;
+      duringFetch = async () => {
+        duringFetch = null;
+        // As if the first refresh's server had stopped: its claim lapses and a new one runs.
+        await db.apiSource.update({
+          where: { datasetId: s.dataset.id },
+          data: { refreshExpiresAt: new Date(Date.now() - 1000) },
+        });
+        await waitOut(s.dataset.id);
+        published = { ...old, "2026-12-17": { USD: 1.07, GBP: 0.832 } };
+        const response = await refresh(s.owner.session, s.dataset.id);
+        newer = apiSourceRefreshedSchema.parse(response.json());
+        // The first one's answer, sent now, is from before the new day.
+        published = old;
+        if (late === "a failure") mode = "error";
+      };
+      const first = await refresh(s.owner.session, s.dataset.id);
+      expect(first.statusCode, first.body).toBe(409);
+      expect(first.json()).toMatchObject({ error: "refresh_superseded" });
+      expect(requests).toBe(2);
+
+      const dataset = await readDataset(s.owner.session, s.dataset.id);
+      expect(dataset).toMatchObject({ revision: 2, rowCount: 3 });
+      expect(dataset.source).toEqual(newer?.source);
+      expect(s.failures).toEqual([]);
+      // The shared cache keeps the newer answer as well.
+      mode = "ok";
+      const cached = await createSource(s.owner.session, s.owner.workspaceId);
+      expect(cached.source).toMatchObject({ fromCache: true, latestDate: "2026-12-17" });
+    },
+  );
+
   it("is for editors and admins, on API datasets of their workspace", async () => {
     const s = await scene();
     const outsider = await workspace("outsider");
@@ -392,6 +513,11 @@ describe("limits and permissions", () => {
     expect((await refresh(editor.session, s.dataset.id)).statusCode).toBe(403);
     expect((await readDataset(s.owner.session, s.dataset.id)).revision).toBe(1);
     expect(s.updates).toEqual([]);
+
+    // The refused refresh does not keep others out.
+    duringFetch = null;
+    await waitOut(s.dataset.id);
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
   });
 });
 
@@ -412,9 +538,7 @@ describe("Duplicate as editable", () => {
       source: null,
       revision: 1,
       rowCount: 2,
-      columns: s.dataset.columns,
     });
-    expect(await rowsOf(copy.id)).toEqual(await rowsOf(s.dataset.id));
     expect((await readDatasetSnapshot(db, copy.id, 1))?.rows).toHaveLength(2);
 
     // A refresh of the original leaves the copy alone, and the copy itself cannot be refreshed.
@@ -422,6 +546,73 @@ describe("Duplicate as editable", () => {
     expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
     expect((await readDataset(s.owner.session, copy.id)).rowCount).toBe(2);
     expect((await refresh(s.owner.session, copy.id)).statusCode).toBe(404);
+  });
+
+  it("gives the copy its own IDs, and its steps keep working after the original refreshes", async () => {
+    const s = await scene();
+    const [date, usd, gbp] = s.dataset.columns.map((column) => column.id);
+    if (date === undefined || usd === undefined || gbp === undefined) throw new Error("columns");
+    const [ratio, bucket, total, count] = [randomUUID(), randomUUID(), randomUUID(), randomUUID()];
+    // Every step type, naming dataset columns, a computed column, and an aggregate.
+    const steps: PipelineStep[] = [
+      { type: "filter", id: randomUUID(), condition: { columnId: usd, op: "gt", value: 1 } },
+      { type: "computed", id: ratio, name: "Ratio", expression: "round(USD / GBP, 4)" },
+      { type: "cast", id: randomUUID(), columnId: gbp, to: "string" },
+      { type: "rename", id: randomUUID(), columnId: usd, name: "Dollar" },
+      { type: "dateBucket", id: bucket, columnId: date, unit: "day" },
+      {
+        type: "groupBy",
+        id: randomUUID(),
+        by: [date],
+        aggregates: [
+          { id: total, op: "sum", columnId: ratio, name: "Total" },
+          { id: count, op: "count" },
+        ],
+      },
+      { type: "sort", id: randomUUID(), keys: [{ columnId: total, direction: "desc" }] },
+    ];
+    const saved = await call(s.owner.session, "PUT", `/api/datasets/${s.dataset.id}/pipeline`, {
+      steps,
+      basePipelineVersion: 0,
+    });
+    expect(saved.statusCode, saved.body).toBe(200);
+    const response = await duplicate(s.owner.session, s.dataset.id);
+    const { dataset: copy } = datasetDuplicatedSchema.parse(response.json());
+
+    /** What the dataset's charts draw, by column name, and every ID it uses. */
+    const inspect = async (datasetId: string) => {
+      const { columns, pipeline } = await readDataset(s.owner.session, datasetId);
+      const rows = await rowsOf(datasetId);
+      const table = {
+        columns,
+        rows: rows.map((row): TableRow => ({ id: row.rowId, data: row.data as TableRow["data"] })),
+      };
+      const output = applyPipeline(table, pipeline);
+      if (!output.ok) throw new Error(output.error.message);
+      const ids = JSON.stringify([columns, pipeline, rows]).match(/[0-9a-f-]{36}/g) ?? [];
+      return {
+        ids: new Set(ids),
+        names: columns.map(({ id: _, ...column }) => column),
+        drawn: output.table.rows.map((row) =>
+          output.table.columns.map((column) => [column.name, row.data[column.id]]),
+        ),
+      };
+    };
+    const [original, copied] = [await inspect(s.dataset.id), await inspect(copy.id)];
+    expect(original.drawn).toHaveLength(2);
+    expect(copied.drawn).toEqual(original.drawn);
+    expect(copied.names).toEqual(original.names);
+    expect(copied.ids.size).toBe(original.ids.size);
+    expect([...copied.ids].filter((id) => original.ids.has(id))).toEqual([]);
+
+    // The original gets another day and keeps its IDs; the copy stays as it was and still works.
+    published["2026-12-17"] = { USD: 1.07, GBP: 0.832 };
+    await waitOut(s.dataset.id);
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
+    const refreshed = await inspect(s.dataset.id);
+    expect(refreshed.drawn).toHaveLength(3);
+    expect([...original.ids].every((id) => refreshed.ids.has(id))).toBe(true);
+    expect(await inspect(copy.id)).toEqual(copied);
   });
 
   it("is for editors and admins of the workspace", async () => {

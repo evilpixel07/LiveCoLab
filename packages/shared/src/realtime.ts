@@ -70,6 +70,16 @@ export const datasetRefreshFailedPayloadSchema = z.object({
 });
 export type DatasetRefreshFailedPayload = z.infer<typeof datasetRefreshFailedPayloadSchema>;
 
+/**
+ * `dataset:checked`: an API dataset was refreshed and its data had not changed, so there is no
+ * new revision, only a new status. Sent to the rooms of the charts using it.
+ */
+export const datasetCheckedPayloadSchema = z.object({
+  datasetId: z.string(),
+  source: apiSourceStatusSchema,
+});
+export type DatasetCheckedPayload = z.infer<typeof datasetCheckedPayloadSchema>;
+
 /** A dataset column. `unit` is set for API columns whose provider reports one, such as °C. */
 export const datasetColumnSchema = z.object({
   id: z.string(),

@@ -215,7 +215,7 @@ test("exchange rates: connect, then refresh and fail in front of a viewer", asyn
       wizard.getByRole("heading", { name: "Dataset created, with some currencies missing" }),
     ).toBeFocused();
     await expect(wizard).toContainText("No rates were returned for ZWG in these dates.");
-    await expect(wizard).toContainText(`Latest rate returned: ${await shownDay(a, day(-2))}`);
+    await expect(wizard).toContainText(`Latest date in the data: ${await shownDay(a, day(-2))}`);
     await expectNoAxeViolations(a);
     await attachScreenshot(a, testInfo, "rates result");
 
@@ -225,7 +225,7 @@ test("exchange rates: connect, then refresh and fail in front of a viewer", asyn
     await b.goto(a.url());
     for (const page of [a, b]) {
       await expect(sourceStatus(page)).toContainText(
-        `Latest rate returned: ${await shownDay(page, day(-2))}`,
+        `Latest date in the data: ${await shownDay(page, day(-2))}`,
       );
       await expect.poll(() => gridValues(page, "Date")).toHaveLength(4);
     }
@@ -236,12 +236,23 @@ test("exchange rates: connect, then refresh and fail in front of a viewer", asyn
     await sourceStatus(a).getByRole("button", { name: "Refresh" }).click();
     for (const page of [a, b]) {
       await expect(sourceStatus(page)).toContainText(
-        `Latest rate returned: ${await shownDay(page, day(-1))}`,
+        `Latest date in the data: ${await shownDay(page, day(-1))}`,
       );
       await expect.poll(() => gridValues(page, "Date")).toContain(day(-1));
     }
     const rates = await gridValues(b, "USD");
     expect(rates).toHaveLength(5);
+
+    // Nothing new: both see the later check, over the same data.
+    const checkedAt = (page: Page) =>
+      sourceStatus(page).getByRole("status").locator("time").getAttribute("datetime");
+    const previous = await checkedAt(b);
+    await sourceStatus(a).getByRole("button", { name: "Refresh" }).click();
+    await expect(sourceStatus(a)).toContainText("The provider had no new data.");
+    await expect.poll(() => checkedAt(b)).not.toBe(previous);
+    expect(await checkedAt(b)).toBe(await checkedAt(a));
+    expect(await gridValues(b, "USD")).toEqual(rates);
+    await attachScreenshot(a, testInfo, "refresh unchanged");
 
     // The provider fails: both keep the data and say so; only the editor can retry.
     mock.mode = "error";
@@ -252,7 +263,7 @@ test("exchange rates: connect, then refresh and fail in front of a viewer", asyn
       await expect(alert).toContainText(
         "Refresh failed. The provider answered with an error (HTTP 500).",
       );
-      await expect(alert).toContainText("Showing the data from");
+      await expect(alert).toContainText("Still showing the data from the last successful refresh.");
       expect(await gridValues(page, "USD")).toEqual(rates);
     }
     await expect(sourceStatus(b).getByRole("button")).toHaveCount(0);
@@ -299,7 +310,7 @@ test("monthly rates explain their dates, and a copy can be edited", async ({
     // Frankfurter's own label is kept: the first of the month, before the start date.
     const view = page.getByRole("region", { name, exact: true });
     await expect(view.getByRole("cell", { name: `${start.slice(0, 7)}-01` })).toBeVisible();
-    await expect(sourceStatus(page)).toContainText("Latest month returned starts");
+    await expect(sourceStatus(page)).toContainText("(the start of its month)");
     await expect(sourceStatus(page)).toContainText(
       "Each rate is dated by the first day of its week (Monday) or month",
     );

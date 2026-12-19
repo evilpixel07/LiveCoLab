@@ -12,13 +12,12 @@ const source: ApiSourceStatus = {
 };
 
 describe("what the app says about an API source", () => {
-  it("names the latest date returned, as a period's start for weekly and monthly rates", () => {
+  it("names the latest date in the data, as a period's start for weekly and monthly rates", () => {
     const day = formatDay("2026-12-18");
     expect(day).toContain("18");
-    expect(latestDateText(source)).toBe(`Latest rate returned: ${day}`);
-    expect(latestDateText({ ...source, group: "week" })).toBe(`Latest week returned starts ${day}`);
-    expect(latestDateText({ ...source, provider: "open_meteo" })).toBe(
-      `Latest day returned: ${day}`,
+    expect(latestDateText(source)).toBe(`Latest date in the data: ${day}`);
+    expect(latestDateText({ ...source, group: "week" })).toBe(
+      `Latest date in the data: ${day} (the start of its week)`,
     );
     expect(latestDateText({ ...source, latestDate: null })).toBeNull();
   });

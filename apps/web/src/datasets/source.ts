@@ -10,14 +10,11 @@ export function formatDay(date: string): string {
   return dateFormat.format(new Date(`${date}T00:00:00Z`));
 }
 
-/** The last date the provider returned values for, or null when it is not known. */
-export function latestDateText({ provider, group, latestDate }: ApiSourceStatus): string | null {
+/** How current the data itself is, apart from when it was checked; null when not known. */
+export function latestDateText({ group, latestDate }: ApiSourceStatus): string | null {
   if (latestDate === null) return null;
-  const day = formatDay(latestDate);
-  if (group !== null) return `Latest ${group} returned starts ${day}`;
-  return provider === "frankfurter"
-    ? `Latest rate returned: ${day}`
-    : `Latest day returned: ${day}`;
+  const period = group === null ? "" : ` (the start of its ${group})`;
+  return `Latest date in the data: ${formatDay(latestDate)}${period}`;
 }
 
 /** "A", "A and B", "A, B, and C". */

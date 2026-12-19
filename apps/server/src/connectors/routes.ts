@@ -27,7 +27,7 @@ import { loadProviderTable } from "./load.js";
 import { latestDate, type ProviderRegistry } from "./providers.js";
 import { refreshApiSource } from "./refresh.js";
 import { PROVIDERS } from "./registry.js";
-import { columnsWithIds, insertTableRows } from "./rows.js";
+import { columnsWithIds, insertRows, rowsWithIds } from "./rows.js";
 import { fetchedResults, SOURCE_STATUS_SELECT, sourceStatus } from "./status.js";
 
 const FORBIDDEN = { error: "forbidden" } as const;
@@ -163,7 +163,7 @@ export function apiSourceRoutes({
               },
               select: { id: true, name: true, revision: true, rowCount: true },
             });
-            await insertTableRows(tx, dataset.id, columns, table.rows);
+            await insertRows(tx, dataset.id, rowsWithIds(columns, table.rows));
             await writeDatasetSnapshot(tx, dataset.id, "created");
             const source = await tx.apiSource.create({
               data: {

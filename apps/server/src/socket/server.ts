@@ -3,6 +3,7 @@ import {
   type AccessChangedPayload,
   type ChartLevel,
   type ChartReplayPayload,
+  type DatasetCheckedPayload,
   type DatasetRefreshFailedPayload,
   type DatasetUpdatedPayload,
   type OpAppliedPayload,
@@ -37,6 +38,7 @@ export interface ServerToClientEvents {
   "op:rejected": (payload: OpRejectedPayload) => void;
   "dataset:updated": (payload: DatasetUpdatedPayload) => void;
   "dataset:refresh_failed": (payload: DatasetRefreshFailedPayload) => void;
+  "dataset:checked": (payload: DatasetCheckedPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */

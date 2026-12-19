@@ -393,6 +393,10 @@ model ApiSource {
   latestDate          DateTime?   @map("latest_date") @db.Date
   /// Requested series the provider had no values for, at the last success (currency codes).
   missing             String[]    @default([])
+  /// The running refresh, which alone may store its result; null when none is running.
+  refreshId           String?     @map("refresh_id") @db.Uuid
+  /// When the claim above lapses, in case its server stopped before ending it.
+  refreshExpiresAt    DateTime?   @map("refresh_expires_at") @db.Timestamptz(3)
   encryptedCredential Bytes?      @map("encrypted_credential")
   createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 

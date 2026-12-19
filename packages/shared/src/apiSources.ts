@@ -18,6 +18,11 @@ export const API_SOURCE_CREATE_RATE_LIMIT = { burst: 20, perSecond: 20 / 3600 } 
 
 /** How long after a source was last fetched it can be refreshed again: 30 s (PROPOSAL). */
 export const API_REFRESH_INTERVAL_MS = 30_000;
+/**
+ * How long a running refresh keeps others out if its server stops before ending it: 5 minutes
+ * (PROPOSAL, D48), longer than the fetch and the write can take together.
+ */
+export const API_REFRESH_CLAIM_MS = 300_000;
 
 /**
  * `POST /api/workspaces/:id/api-sources`: a provider by name, its parameters (checked by the
@@ -81,8 +86,10 @@ export const apiSourceCreatedSchema = z.object({
 });
 export type ApiSourceCreated = z.infer<typeof apiSourceCreatedSchema>;
 
-/** `200` from `POST /api/api-sources/:datasetId/refresh`: the new revision and its source. */
+/** `200` from `POST /api/api-sources/:datasetId/refresh`: the dataset and its source. */
 export const apiSourceRefreshedSchema = z.object({
+  /** False when the provider returned the data already stored: the revision stays as it was. */
+  changed: z.boolean(),
   dataset: z.object({ id: z.string(), revision: z.int(), rowCount: z.int() }),
   source: apiSourceStatusSchema,
 });

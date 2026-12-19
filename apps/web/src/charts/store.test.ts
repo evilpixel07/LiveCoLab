@@ -346,6 +346,42 @@ describe("ChartStore", () => {
     expect(store.getView().chart?.datasetSource?.lastError).toBe(error);
   });
 
+  it("shows that unchanged data was checked, without rejoining, and clears a failure", () => {
+    const source: ApiSourceStatus = {
+      provider: "frankfurter",
+      group: null,
+      lastSuccessAt: "2026-12-19T10:00:00.000Z",
+      lastError: "The provider did not answer within 10 seconds.",
+      latestDate: "2026-12-18",
+      missing: [],
+    };
+    const checked = { ...source, lastError: null, lastSuccessAt: "2026-12-19T10:05:00.000Z" };
+    const store = openStore();
+    const send = (payload: object) => channel.handlers?.sourceChecked(payload);
+    const shown = () => store.getView().chart?.datasetSource;
+    // Held until the snapshot, which here was read before the check was stored.
+    send({ datasetId, source: checked });
+    channel.answerJoin(snapshot({ source }));
+    expect(shown()).toEqual(checked);
+    const joins = channel.joins.length;
+
+    // A failure after that check stays when the check is repeated or an older one arrives.
+    const error = "Could not reach the provider.";
+    channel.handlers?.refreshFailed({ datasetId, error, lastSuccessAt: checked.lastSuccessAt });
+    send({ datasetId, source: checked });
+    send({ datasetId, source });
+    send({
+      datasetId: randomUUID(),
+      source: { ...checked, lastSuccessAt: "2027-01-01T00:00:00Z" },
+    });
+    expect(shown()).toEqual({ ...checked, lastError: error });
+
+    const later = { ...checked, lastSuccessAt: "2026-12-19T10:06:00.000Z" };
+    send({ datasetId, source: later });
+    expect(shown()).toEqual(later);
+    expect(channel.joins).toHaveLength(joins);
+  });
+
   it("rejoins when an import replaces its dataset's data or the chart switches datasets", () => {
     readyStore();
     const updated = (payload: unknown) => channel.handlers?.datasetUpdated(payload);

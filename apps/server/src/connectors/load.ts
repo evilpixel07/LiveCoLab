@@ -1,7 +1,6 @@
 import { createHash } from "node:crypto";
 import { CELL_TEXT_MAX_LENGTH, MAX_DATASET_COLUMNS, MAX_DATASET_ROWS } from "@livecolab/shared";
 import type { Db } from "../db.js";
-import type { Prisma } from "../generated/prisma/client.js";
 import { fitsColumn } from "../ops/pipeline.js";
 import {
   DEFAULT_FETCH_LIMITS,
@@ -95,6 +94,8 @@ export async function loadProviderTable(
     }
   }
 
+  // Taken before the request: a slow answer is as old as its request, however late it arrives.
+  const fetchedAt = now();
   const fetched = await fetchProviderJson(provider.url(params), provider.origins, limits);
   if (!fetched.ok) return fetched;
   const response = provider.parseResponse(fetched.body);
@@ -108,18 +109,16 @@ export async function loadProviderTable(
   }
   if (table === null || tableProblem(table) !== null) return invalid;
 
-  const fetchedAt = now();
-  const entry = {
-    body: response.data as Prisma.InputJsonValue,
-    fetchedAt,
-    expiresAt: new Date(fetchedAt.getTime() + provider.cacheTtlMs),
-  };
+  const expiresAt = new Date(fetchedAt.getTime() + provider.cacheTtlMs);
   // Expired entries go when a new one is written, so the table holds only live responses.
   await db.apiCache.deleteMany({ where: { expiresAt: { lte: fetchedAt } } });
-  await db.apiCache.upsert({
-    where: { provider_paramsHash: key },
-    create: { ...key, ...entry },
-    update: entry,
-  });
+  // The answer to a request that started later is never replaced by this one.
+  await db.$executeRaw`
+    INSERT INTO api_cache (provider, params_hash, body, fetched_at, expires_at)
+    VALUES (${provider.name}::api_provider, ${hash}, ${JSON.stringify(response.data)}::jsonb,
+            ${fetchedAt}, ${expiresAt})
+    ON CONFLICT (provider, params_hash) DO UPDATE
+    SET body = EXCLUDED.body, fetched_at = EXCLUDED.fetched_at, expires_at = EXCLUDED.expires_at
+    WHERE api_cache.fetched_at <= EXCLUDED.fetched_at`;
   return { ok: true, table, fromCache: false, fetchedAt };
 }

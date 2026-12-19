@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
 import {
   checkPipeline,
   DATASET_NAME_MAX_LENGTH,
   datasetColumnSchema,
   datasetRowsQuerySchema,
+  pipelineSchema,
   pipelineUpdateBodySchema,
   type DatasetResource,
 } from "@livecolab/shared";
@@ -21,6 +23,7 @@ import {
 } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
+import { copyPipeline } from "./copy.js";
 import { writeDatasetSnapshot } from "./snapshots.js";
 
 export interface DatasetRoutesOptions {
@@ -148,8 +151,8 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
     });
 
     // "Duplicate as editable" (A6): a copy of the dataset's columns, rows, and steps that is not
-    // tied to its source, so its cells can be edited and no refresh overwrites them. Columns and
-    // rows keep their IDs, so a chart switched to the copy keeps its settings.
+    // tied to its source, so its cells can be edited and no refresh overwrites them. Columns,
+    // rows, and steps get IDs of their own, and the steps name the copy's columns.
     app.post(
       "/datasets/:id/duplicate",
       { preHandler: duplicateDataset.preHandler },
@@ -168,14 +171,20 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
                 select: { name: true, columns: true, pipeline: true, rowCount: true },
               });
               if (original === null) throw new Refused(404, NOT_FOUND);
+              const columns = storedColumnsSchema.parse(original.columns);
+              const columnIds = new Map(columns.map((column) => [column.id, randomUUID()]));
+              const pipeline = copyPipeline(pipelineSchema.parse(original.pipeline), columnIds);
               const copy = await tx.dataset.create({
                 data: {
                   workspaceId,
                   name:
                     original.name.slice(0, DATASET_NAME_MAX_LENGTH - COPY_SUFFIX.length) +
                     COPY_SUFFIX,
-                  columns: original.columns as Prisma.InputJsonValue,
-                  pipeline: original.pipeline as Prisma.InputJsonValue,
+                  columns: columns.map((column) => ({
+                    ...column,
+                    id: columnIds.get(column.id),
+                  })) as Prisma.InputJsonValue,
+                  pipeline: pipeline as unknown as Prisma.InputJsonValue,
                   rowCount: original.rowCount,
                   sourceType: "copy",
                 },
@@ -183,8 +192,14 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
               });
               await tx.$executeRaw`
                 INSERT INTO dataset_rows (dataset_id, row_id, position, data)
-                SELECT ${copy.id}::uuid, row_id, position, data FROM dataset_rows
-                WHERE dataset_id = ${datasetId}::uuid`;
+                SELECT ${copy.id}::uuid, gen_random_uuid(), r.position, (
+                  SELECT COALESCE(jsonb_object_agg(ids.value, cell.value), '{}')
+                  FROM jsonb_each(r.data) AS cell
+                  JOIN jsonb_each_text(${JSON.stringify(Object.fromEntries(columnIds))}::jsonb) AS ids
+                    ON ids.key = cell.key
+                )
+                FROM dataset_rows AS r
+                WHERE r.dataset_id = ${datasetId}::uuid`;
               await writeDatasetSnapshot(tx, copy.id, "created");
               return copy;
             },

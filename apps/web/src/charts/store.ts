@@ -3,6 +3,7 @@ import {
   applyPipeline,
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
+  datasetCheckedPayloadSchema,
   datasetRefreshFailedPayloadSchema,
   datasetUpdatedPayloadSchema,
   opSubmitPayloadSchema,
@@ -16,6 +17,7 @@ import {
   type ChartLevel,
   type ChartType,
   type DatasetColumn,
+  type DatasetCheckedPayload,
   type DatasetRefreshFailedPayload,
   type OpAppliedPayload,
   type OpRejectedPayload,
@@ -158,6 +160,8 @@ export interface ChartChannelHandlers {
   datasetUpdated: (payload: unknown) => void;
   /** `dataset:refresh_failed`: the dataset's API could not be read; its data is unchanged. */
   refreshFailed: (payload: unknown) => void;
+  /** `dataset:checked`: the dataset was refreshed and its data had not changed. */
+  sourceChecked: (payload: unknown) => void;
   /** The connection came up, at first or after a drop; the socket is in no chart room yet. */
   connected: () => void;
   /** The connection dropped; Socket.IO keeps trying to reconnect. */
@@ -413,8 +417,8 @@ export class ChartStore {
   private readonly appliedOpIds = new Set<string>();
   /** Committed operations that arrived while a snapshot or replay was awaited. */
   private held: Committed[] = [];
-  /** A refresh failure received while syncing, applied after the snapshot or replay. */
-  private heldFailure: DatasetRefreshFailedPayload | null = null;
+  /** Refresh outcomes received while syncing, applied in order after the snapshot or replay. */
+  private heldOutcomes: (() => void)[] = [];
   private syncing = true;
   /** Applying the held operations after a snapshot or replay. */
   private draining = false;
@@ -482,6 +486,7 @@ export class ChartStore {
       accessChanged: (payload) => this.onAccessChanged(payload),
       datasetUpdated: (payload) => this.onDatasetUpdated(payload),
       refreshFailed: (payload) => this.onRefreshFailed(payload),
+      sourceChecked: (payload) => this.onSourceChecked(payload),
       connected: () => this.onConnected(),
       disconnected: () => this.onDisconnected(),
       serverShutdown: () => this.onServerShutdown(),
@@ -814,8 +819,7 @@ export class ChartStore {
     this.draining = true;
     for (const committed of held) this.intake(committed);
     this.draining = false;
-    if (this.heldFailure !== null) this.applyFailure(this.heldFailure);
-    this.heldFailure = null;
+    for (const apply of this.heldOutcomes.splice(0)) apply();
     this.update();
   }
 
@@ -838,19 +842,37 @@ export class ChartStore {
     if (datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision) this.join();
   }
 
-  /**
-   * `dataset:refresh_failed`: the data stays, and everyone sees why it is not newer. One that
-   * arrives while a snapshot or replay is awaited is held, since those may have been read first.
-   */
+  /** `dataset:refresh_failed`: the data stays, and everyone sees why it is not newer. */
   private onRefreshFailed(payload: unknown): void {
     const parsed = datasetRefreshFailedPayloadSchema.safeParse(payload);
-    if (!parsed.success) return;
+    if (parsed.success) this.applyOutcome(() => this.applyFailure(parsed.data));
+  }
+
+  /** `dataset:checked`: the same data, confirmed by the provider at a later time. */
+  private onSourceChecked(payload: unknown): void {
+    const parsed = datasetCheckedPayloadSchema.safeParse(payload);
+    if (parsed.success) this.applyOutcome(() => this.applyChecked(parsed.data));
+  }
+
+  /**
+   * Applies a refresh outcome now, or, while a snapshot or replay is awaited, after it, since
+   * that may have been read first.
+   */
+  private applyOutcome(apply: () => void): void {
     if (this.syncing) {
-      this.heldFailure = parsed.data;
+      this.heldOutcomes.push(apply);
       return;
     }
-    this.applyFailure(parsed.data);
+    apply();
     this.update();
+  }
+
+  /** Shows the new status unless it is already known, perhaps with a later failure. */
+  private applyChecked({ datasetId, source }: DatasetCheckedPayload): void {
+    const known = this.confirmed?.datasetSource ?? null;
+    if (this.confirmed === null || known === null || this.confirmed.datasetId !== datasetId) return;
+    if (Date.parse(source.lastSuccessAt ?? "") <= Date.parse(known.lastSuccessAt ?? "")) return;
+    this.confirmed = { ...this.confirmed, datasetSource: source };
   }
 
   /** Shows the failure unless the dataset was refreshed successfully since. */

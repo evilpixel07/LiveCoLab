@@ -15,11 +15,11 @@ export const apiSourceStatusSchema = z.object({
   provider: z.enum(API_PROVIDERS),
   /** Weekly or monthly rates, dated by the first day of their period; null for daily data. */
   group: z.enum(FRANKFURTER_GROUPS).nullable(),
-  /** When the data shown was fetched. */
+  /** When the provider last answered, with new data or the same: the last successful refresh. */
   lastSuccessAt: z.string().nullable(),
   /** Why the latest refresh failed, in words; null when it succeeded. */
   lastError: z.string().nullable(),
-  /** The last date the provider returned values for, `YYYY-MM-DD`. */
+  /** The last date the data has values for, `YYYY-MM-DD`: how current the data itself is. */
   latestDate: z.string().nullable(),
   /** Requested currencies the provider returned no rates for. */
   missing: z.array(z.string()),

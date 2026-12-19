@@ -156,6 +156,7 @@ export function chartChannel(socket: Socket): ChartChannel {
       socket.on("access:changed", accessChanged);
       socket.on("dataset:updated", handlers.datasetUpdated);
       socket.on("dataset:refresh_failed", handlers.refreshFailed);
+      socket.on("dataset:checked", handlers.sourceChecked);
       socket.on("connect", connected);
       socket.on("disconnect", disconnected);
       socket.on("server:shutdown", serverShutdown);
@@ -167,6 +168,7 @@ export function chartChannel(socket: Socket): ChartChannel {
         socket.off("access:changed", accessChanged);
         socket.off("dataset:updated", handlers.datasetUpdated);
         socket.off("dataset:refresh_failed", handlers.refreshFailed);
+        socket.off("dataset:checked", handlers.sourceChecked);
         socket.off("connect", connected);
         socket.off("disconnect", disconnected);
         socket.off("server:shutdown", serverShutdown);

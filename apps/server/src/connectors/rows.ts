@@ -30,30 +30,65 @@ function rowKey(columns: readonly DatasetColumn[], data: Cells): string {
   );
 }
 
+export interface StoredRow {
+  rowId: string;
+  data: Cells;
+}
+
 /**
- * Writes the table's rows in order. With `previous`, the rows being replaced, a row about the
+ * The table's rows in order, with IDs. With `previous`, the rows stored now, a row about the
  * same date (and currency) keeps its ID, so what points at it still does after a refresh.
  */
-export async function insertTableRows(
-  tx: Prisma.TransactionClient,
-  datasetId: string,
+export function rowsWithIds(
   columns: readonly DatasetColumn[],
   rows: ProviderTable["rows"],
-  previous: readonly { rowId: string; data: Prisma.JsonValue }[] = [],
-): Promise<void> {
-  const ids = new Map(previous.map((row) => [rowKey(columns, row.data as Cells), row.rowId]));
-  for (let start = 0; start < rows.length; start += INSERT_BATCH) {
-    const batch = rows.slice(start, start + INSERT_BATCH).map((row, offset) => {
-      const data: Cells = {};
-      columns.forEach((column, index) => {
-        data[column.id] = row[index] ?? null;
-      });
-      const key = rowKey(columns, data);
-      const rowId = ids.get(key) ?? randomUUID();
-      // Each ID is used once, even if a provider repeats a row.
-      ids.delete(key);
-      return { datasetId, rowId, position: positionKey(start + offset), data };
+  previous: readonly StoredRow[] = [],
+): StoredRow[] {
+  const ids = new Map(previous.map((row) => [rowKey(columns, row.data), row.rowId]));
+  return rows.map((row) => {
+    const data: Cells = {};
+    columns.forEach((column, index) => {
+      data[column.id] = row[index] ?? null;
     });
-    await tx.datasetRow.createMany({ data: batch });
+    const key = rowKey(columns, data);
+    const rowId = ids.get(key) ?? randomUUID();
+    // Each ID is used once, even if a provider repeats a row.
+    ids.delete(key);
+    return { rowId, data };
+  });
+}
+
+/** Whether both hold the same rows, with the same cells, in the same order. */
+export function sameRows(
+  columns: readonly DatasetColumn[],
+  before: readonly StoredRow[],
+  after: readonly StoredRow[],
+): boolean {
+  return (
+    before.length === after.length &&
+    before.every((row, index) => {
+      const other = after[index];
+      return (
+        other?.rowId === row.rowId &&
+        // By value, so a −0 from the provider equals the 0 the database keeps.
+        columns.every(({ id }) => (row.data[id] ?? null) === (other.data[id] ?? null))
+      );
+    })
+  );
+}
+
+export async function insertRows(
+  tx: Prisma.TransactionClient,
+  datasetId: string,
+  rows: readonly StoredRow[],
+): Promise<void> {
+  for (let start = 0; start < rows.length; start += INSERT_BATCH) {
+    await tx.datasetRow.createMany({
+      data: rows.slice(start, start + INSERT_BATCH).map((row, offset) => ({
+        datasetId,
+        ...row,
+        position: positionKey(start + offset),
+      })),
+    });
   }
 }
