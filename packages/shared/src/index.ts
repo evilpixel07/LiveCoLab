@@ -8,12 +8,10 @@ export {
   API_FAILURE_CODES,
   API_FETCH_TIMEOUT_MS,
   API_MAX_REDIRECTS,
-  API_PROVIDERS,
   API_RESPONSE_MAX_BYTES,
   API_SOURCE_CREATE_RATE_LIMIT,
   FRANKFURTER_CURRENCIES,
   FRANKFURTER_EARLIEST_DATE,
-  FRANKFURTER_GROUPS,
   FRANKFURTER_MAX_QUOTES,
   FRANKFURTER_SHAPES,
   OPEN_METEO_DAILY_VARIABLES,
@@ -31,10 +29,16 @@ export {
   apiSourceCreateBodySchema,
   apiSourceCreatedSchema,
   type ApiFailureCode,
-  type ApiProviderName,
   type ApiSourceCreateBody,
   type ApiSourceCreated,
 } from "./apiSources.js";
+export {
+  API_PROVIDERS,
+  FRANKFURTER_GROUPS,
+  apiSourceStatusSchema,
+  type ApiProviderName,
+  type ApiSourceStatus,
+} from "./apiSourceStatus.js";
 export {
   CHART_OVERRIDE_LEVELS,
   MAX_CHART_OVERRIDES,

@@ -59,6 +59,8 @@ export function failureMessage(code: ApiFailureCode, limits: FetchLimits, status
       return "The provider’s response was not in the expected format.";
     case "network":
       return "Could not reach the provider.";
+    case "no_rates":
+      return "The provider has no rates for these currencies and dates.";
   }
 }
 

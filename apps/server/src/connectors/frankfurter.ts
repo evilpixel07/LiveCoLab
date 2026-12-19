@@ -48,10 +48,19 @@ function ratesByDate(
   return dates;
 }
 
-function normalize(response: FrankfurterResponse, params: FrankfurterParams): ProviderTable | null {
+/**
+ * The rates as a long or wide table. Without any rates the answer is `no_rates`; when only some
+ * quotes have none, the rest are kept and those are named in `missing` (D47).
+ */
+function normalize(
+  response: FrankfurterResponse,
+  params: FrankfurterParams,
+): ProviderTable | "no_rates" | null {
   const dates = ratesByDate(response, params);
-  // No rates at all (an empty list) is not a table worth creating or replacing one with.
-  if (dates === null || dates.size === 0) return null;
+  if (dates === null) return null;
+  if (dates.size === 0) return "no_rates";
+  const returned = new Set(response.map(({ quote }) => quote));
+  const missing = params.quotes.filter((quote) => !returned.has(quote));
   if (params.shape === "long") {
     return {
       columns: [
@@ -61,6 +70,7 @@ function normalize(response: FrankfurterResponse, params: FrankfurterParams): Pr
         { name: "Rate", type: "number" },
       ],
       rows: response.map(({ date, base, quote, rate }) => [date, base, quote, rate]),
+      missing,
     };
   }
   return {
@@ -73,6 +83,7 @@ function normalize(response: FrankfurterResponse, params: FrankfurterParams): Pr
       date,
       ...params.quotes.map((quote) => rates.get(quote) ?? null),
     ]),
+    missing,
   };
 }
 

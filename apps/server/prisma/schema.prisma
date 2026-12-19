@@ -389,6 +389,10 @@ model ApiSource {
   lastSuccessAt       DateTime?   @map("last_success_at") @db.Timestamptz(3)
   lastAttemptAt       DateTime?   @map("last_attempt_at") @db.Timestamptz(3)
   lastError           String?     @map("last_error")
+  /// The last date the provider returned values for, at the last success.
+  latestDate          DateTime?   @map("latest_date") @db.Date
+  /// Requested series the provider had no values for, at the last success (currency codes).
+  missing             String[]    @default([])
   encryptedCredential Bytes?      @map("encrypted_credential")
   createdAt           DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
 

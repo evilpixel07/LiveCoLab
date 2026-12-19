@@ -66,7 +66,8 @@ function tableProblem(table: ProviderTable): string | null {
  * The provider's table for validated `params`: from the cache when an unexpired response is
  * stored (and `useCache` is not false), otherwise from one request whose validated response is
  * then cached. A response that fails the provider's schema, or whose table cannot be a dataset,
- * is `invalid_response` and is not cached.
+ * is `invalid_response`; a valid answer without values is `no_rates`, its own outcome (D47).
+ * Neither is cached, so rates published later are found by the next request.
  */
 export async function loadProviderTable(
   db: Db,
@@ -87,7 +88,7 @@ export async function loadProviderTable(
       const response = provider.parseResponse(cached.body);
       if (response.success) {
         const table = provider.normalize(response.data, params);
-        if (table !== null && tableProblem(table) === null) {
+        if (table !== null && table !== "no_rates" && tableProblem(table) === null) {
           return { ok: true, table, fromCache: true, fetchedAt: cached.fetchedAt };
         }
       }
@@ -99,6 +100,12 @@ export async function loadProviderTable(
   const response = provider.parseResponse(fetched.body);
   if (!response.success) return invalid;
   const table = provider.normalize(response.data, params);
+  if (table === "no_rates") {
+    return {
+      ok: false,
+      failure: { code: "no_rates", message: failureMessage("no_rates", limits) },
+    };
+  }
   if (table === null || tableProblem(table) !== null) return invalid;
 
   const fetchedAt = now();

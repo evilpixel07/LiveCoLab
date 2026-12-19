@@ -22,6 +22,19 @@ export interface ProviderColumn {
 export interface ProviderTable {
   columns: ProviderColumn[];
   rows: (string | number | boolean | null)[][];
+  /** Requested series the provider has no values for, such as currency codes; default none. */
+  missing?: string[];
+}
+
+/** The last date with at least one value, when the table's first column is a date; else null. */
+export function latestDate({ columns, rows }: ProviderTable): string | null {
+  if (columns[0]?.type !== "date") return null;
+  let latest: string | null = null;
+  for (const [date, ...cells] of rows) {
+    if (typeof date !== "string" || cells.every((cell) => cell === null)) continue;
+    if (latest === null || date > latest) latest = date;
+  }
+  return latest;
 }
 
 /** One provider, typed by its parameters `P` and its validated response `R`. */
@@ -37,8 +50,11 @@ export interface ProviderDefinition<P, R> {
   url: (params: P) => URL;
   /** The response shape; anything else is `invalid_response`. */
   response: z.ZodType<R>;
-  /** The response as a table, or null when it does not answer the request (such as a missing series). */
-  normalize: (response: R, params: P) => ProviderTable | null;
+  /**
+   * The response as a table; null when it does not answer the request (such as a missing series);
+   * or `no_rates` when it is a valid answer without any values (D47).
+   */
+  normalize: (response: R, params: P) => ProviderTable | "no_rates" | null;
   /** The dataset's name when the editor gives none. */
   defaultName: (params: P) => string;
   /** `long` or `wide` for providers that offer both shapes; otherwise null. */
@@ -57,7 +73,7 @@ export interface Provider {
   parseParams: (input: unknown) => z.ZodSafeParseResult<unknown>;
   url: (params: unknown) => URL;
   parseResponse: (body: unknown) => z.ZodSafeParseResult<unknown>;
-  normalize: (response: unknown, params: unknown) => ProviderTable | null;
+  normalize: (response: unknown, params: unknown) => ProviderTable | "no_rates" | null;
   defaultName: (params: unknown) => string;
   shape: (params: unknown) => "long" | "wide" | null;
 }

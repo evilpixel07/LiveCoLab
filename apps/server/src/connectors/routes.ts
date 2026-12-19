@@ -3,6 +3,7 @@ import {
   API_SOURCE_CREATE_RATE_LIMIT,
   apiSourceCreateBodySchema,
   type ApiSourceCreated,
+  type ApiSourceStatus,
   type DatasetColumn,
   type WorkspaceResource,
 } from "@livecolab/shared";
@@ -16,10 +17,11 @@ import type { Prisma } from "../generated/prisma/client.js";
 import { userTokenBuckets } from "../ops/pipeline.js";
 import { authorize, permissionGuard, workspaceLoader } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
-import { DEFAULT_FETCH_LIMITS, type FetchLimits } from "./fetch.js";
+import { DEFAULT_FETCH_LIMITS, type FetchLimits, type ProviderFailure } from "./fetch.js";
 import { loadProviderTable } from "./load.js";
-import type { ProviderRegistry, ProviderTable } from "./providers.js";
+import { latestDate, type ProviderRegistry, type ProviderTable } from "./providers.js";
 import { PROVIDERS } from "./registry.js";
+import { fetchedResults, SOURCE_STATUS_SELECT, sourceStatus } from "./status.js";
 
 const FORBIDDEN = { error: "forbidden" } as const;
 const INSERT_BATCH = 1000;
@@ -35,6 +37,18 @@ export interface ApiSourceRoutesOptions {
   fetchLimits?: FetchLimits;
   /** Sources created per user. Default: `API_SOURCE_CREATE_RATE_LIMIT` (20 an hour). */
   createLimit?: { burst: number; perSecond: number };
+}
+
+/** A provider that could not be read is 502; a valid answer without rates is 422 (D47). */
+export function failureStatus(failure: ProviderFailure): 422 | 502 {
+  return failure.code === "no_rates" ? 422 : 502;
+}
+
+export function failureBody(failure: ProviderFailure) {
+  return {
+    error: failure.code === "no_rates" ? ("no_rates" as const) : ("provider_failed" as const),
+    ...failure,
+  };
 }
 
 /** Field errors for the provider's parameters, keyed `params.<path>`. */
@@ -74,7 +88,8 @@ async function insertTableRows(
  * parameters; any other field, such as a URL, is refused (SEC-10), and so are parameters the
  * provider's schema refuses, with field errors and no outbound call. Permission is checked
  * before anything is fetched and again inside the transaction. The provider's data comes through
- * the shared cache; a provider failure answers 502 `provider_failed` and creates nothing.
+ * the shared cache; a provider failure answers 502 `provider_failed`, a valid answer without any
+ * rates 422 `no_rates` (D47), and either creates nothing.
  */
 export function apiSourceRoutes({
   db,
@@ -122,7 +137,7 @@ export function apiSourceRoutes({
             { provider: provider.name, code: loaded.failure.code, status: loaded.failure.status },
             "api source: provider request failed",
           );
-          return reply.code(502).send({ error: "provider_failed", ...loaded.failure });
+          return reply.code(failureStatus(loaded.failure)).send(failureBody(loaded.failure));
         }
 
         const { table, fromCache, fetchedAt } = loaded;
@@ -135,7 +150,7 @@ export function apiSourceRoutes({
           ...(column.unit === undefined ? {} : { unit: column.unit }),
         }));
         const shape = provider.shape(params.data);
-        let created: ApiSourceCreated["dataset"];
+        let created: Pick<ApiSourceCreated, "dataset"> & { source: ApiSourceStatus };
         try {
           created = await db.$transaction(async (tx) => {
             // Checked again inside the transaction, so a role change that commits after the
@@ -157,7 +172,7 @@ export function apiSourceRoutes({
             });
             await insertTableRows(tx, dataset.id, columns, table.rows);
             await writeDatasetSnapshot(tx, dataset.id, "created");
-            await tx.apiSource.create({
+            const source = await tx.apiSource.create({
               data: {
                 datasetId: dataset.id,
                 provider: provider.name,
@@ -165,10 +180,11 @@ export function apiSourceRoutes({
                 shape,
                 lastSuccessAt: fetchedAt,
                 lastAttemptAt: fetchedAt,
+                ...fetchedResults(latestDate(table), table.missing),
               },
-              select: { datasetId: true },
+              select: SOURCE_STATUS_SELECT,
             });
-            return { ...dataset, columns };
+            return { dataset: { ...dataset, columns }, source: sourceStatus(source) };
           }, CREATE_TRANSACTION_LIMITS);
         } catch (err) {
           if (err instanceof Refused) return reply.code(err.status).send(err.body);
@@ -176,14 +192,8 @@ export function apiSourceRoutes({
         }
 
         const answer: ApiSourceCreated = {
-          dataset: created,
-          source: {
-            provider: provider.name,
-            params: params.data,
-            shape,
-            lastSuccessAt: fetchedAt.toISOString(),
-            fromCache,
-          },
+          dataset: created.dataset,
+          source: { ...created.source, params: params.data, shape, fromCache },
         };
         return reply.code(201).send(answer);
       },

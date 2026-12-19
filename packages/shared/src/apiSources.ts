@@ -1,14 +1,11 @@
 import { z } from "zod";
+import { API_PROVIDERS, apiSourceStatusSchema, FRANKFURTER_GROUPS } from "./apiSourceStatus.js";
 import { datasetColumnSchema } from "./realtime.js";
 import { DATASET_NAME_MAX_LENGTH } from "./imports.js";
 
 // Public API sources (ARCHITECTURE.md section 11.3, PRD DATA-05 to DATA-07, SEC-06, SEC-10).
 // Users choose a provider by name and send validated parameters; they never send a URL. The
 // server calls only each provider's fixed, allowlisted origins.
-
-/** The providers a dataset can be fetched from. */
-export const API_PROVIDERS = ["open_meteo", "frankfurter"] as const;
-export type ApiProviderName = (typeof API_PROVIDERS)[number];
 
 /** A provider request's whole time budget, connection to last byte: 10 s (PROPOSAL). */
 export const API_FETCH_TIMEOUT_MS = 10_000;
@@ -36,7 +33,10 @@ export const apiSourceCreateBodySchema = z.strictObject({
 });
 export type ApiSourceCreateBody = z.infer<typeof apiSourceCreateBodySchema>;
 
-/** Why a provider request failed, for the stored error and the message shown. */
+/**
+ * Why a provider request failed, for the stored error and the message shown. `no_rates` is a
+ * valid answer without any rates for the currencies and dates asked for (D47).
+ */
 export const API_FAILURE_CODES = [
   "timeout",
   "too_large",
@@ -44,12 +44,16 @@ export const API_FAILURE_CODES = [
   "redirect_refused",
   "invalid_response",
   "network",
+  "no_rates",
 ] as const;
 export type ApiFailureCode = (typeof API_FAILURE_CODES)[number];
 
-/** `502 provider_failed`: the provider could not be read; nothing was created or changed. */
+/**
+ * `502 provider_failed`: the provider could not be read; or `422 no_rates`: it answered, with no
+ * rates for this request. Nothing was created, and existing data was kept.
+ */
 export const apiProviderFailedSchema = z.object({
-  error: z.literal("provider_failed"),
+  error: z.enum(["provider_failed", "no_rates"]),
   code: z.enum(API_FAILURE_CODES),
   message: z.string(),
   /** The provider's HTTP status, for `http_error`. */
@@ -65,11 +69,9 @@ export const apiSourceCreatedSchema = z.object({
     rowCount: z.int(),
     columns: z.array(datasetColumnSchema),
   }),
-  source: z.object({
-    provider: z.enum(API_PROVIDERS),
+  source: apiSourceStatusSchema.extend({
     params: z.unknown(),
     shape: z.enum(["long", "wide"]).nullable(),
-    lastSuccessAt: z.string(),
     /** Whether the provider's data came from the shared cache rather than a new request. */
     fromCache: z.boolean(),
   }),
@@ -183,8 +185,6 @@ export const FRANKFURTER_CURRENCIES: readonly string[] = [
 export const FRANKFURTER_MAX_QUOTES = 10;
 /** The euro's first day; earlier ranges are not offered (PROPOSAL). */
 export const FRANKFURTER_EARLIEST_DATE = "1999-01-01";
-/** One rate per week or month instead of per day. */
-export const FRANKFURTER_GROUPS = ["week", "month"] as const;
 /** `long`: a row per date and quote. `wide`: a row per date with a column per quote. */
 export const FRANKFURTER_SHAPES = ["long", "wide"] as const;
 

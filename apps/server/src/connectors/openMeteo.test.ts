@@ -297,8 +297,9 @@ describe.skipIf(process.env.LIVE_API !== "1")("live Open-Meteo", () => {
       const response = live.parseResponse(fetched.body);
       expect(response.success).toBe(true);
       const table = live.normalize(response.data, parsed.data);
-      expect(table?.columns.map((column) => column.unit)).toEqual([undefined, "°C", "°C", "mm"]);
-      expect(table?.rows.length).toBeGreaterThanOrEqual(4);
+      if (table === null || table === "no_rates") throw new Error("no table");
+      expect(table.columns.map((column) => column.unit)).toEqual([undefined, "°C", "°C", "mm"]);
+      expect(table.rows.length).toBeGreaterThanOrEqual(4);
     }
   }, 30_000);
 });

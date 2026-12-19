@@ -1,7 +1,11 @@
 import { readFileSync } from "node:fs";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { FRANKFURTER_CURRENCIES, apiSourceCreatedSchema } from "@livecolab/shared";
+import {
+  FRANKFURTER_CURRENCIES,
+  apiProviderFailedSchema,
+  apiSourceCreatedSchema,
+} from "@livecolab/shared";
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
@@ -189,7 +193,6 @@ describe("creating an exchange-rate dataset", () => {
   it("refuses answers that do not match the request, and caches none of them", async () => {
     const [first] = DAILY;
     const bad: unknown[] = [
-      [],
       { status: 422, message: "invalid currency: ZZZ" },
       [{ ...first, date: "yesterday" }],
       [{ ...first, rate: "0.83" }],
@@ -207,6 +210,48 @@ describe("creating an exchange-rate dataset", () => {
       }
     }
     expect(await db.apiCache.count({ where: { provider: "frankfurter" } })).toBe(0);
+  });
+
+  it("answers no_rates, its own outcome, when there are no rates at all, and creates nothing", async () => {
+    override = [];
+    const before = await db.dataset.count({ where: { workspaceId: owner.workspaceId } });
+    for (const params of [LONG, WIDE]) {
+      const response = await create(params);
+      expect(response.statusCode).toBe(422);
+      expect(apiProviderFailedSchema.parse(response.json())).toEqual({
+        error: "no_rates",
+        code: "no_rates",
+        message: "The provider has no rates for these currencies and dates.",
+      });
+    }
+    expect(await db.dataset.count({ where: { workspaceId: owner.workspaceId } })).toBe(before);
+    // Not cached: rates published later are found by the next request.
+    expect(await db.apiCache.count({ where: { provider: "frankfurter" } })).toBe(0);
+    override = undefined;
+    expect((await createTable(LONG)).source.fromCache).toBe(false);
+  });
+
+  it("keeps the rates there are and names the currencies without any", async () => {
+    const quotes = ["XCG", "USD", "ZWG", "GBP"];
+    const long = await createTable({ ...LONG, quotes });
+    expect(long.cells).toHaveLength(14);
+    expect(long.source.missing).toEqual(["XCG", "ZWG"]);
+    const wide = await createTable({ ...WIDE, quotes });
+    expect(wide.source.missing).toEqual(["XCG", "ZWG"]);
+    expect(wide.cells[0]).toEqual(["2026-11-02", null, 1.1186, null, 0.83454]);
+    const stored = await db.apiSource.findUniqueOrThrow({ where: { datasetId: wide.dataset.id } });
+    expect(stored.missing).toEqual(["XCG", "ZWG"]);
+    expect((await createTable(WIDE)).source.missing).toEqual([]);
+  });
+
+  it("reports the latest date returned, not the end date asked for", async () => {
+    const daily = await createTable({ ...LONG, to: "2027-06-30" });
+    expect(daily.source).toMatchObject({ latestDate: "2026-11-08", group: null });
+    const monthly = { ...WIDE, from: "2026-01-15", to: "2026-04-15", group: "month" };
+    expect((await createTable(monthly)).source).toMatchObject({
+      latestDate: "2026-04-01",
+      group: "month",
+    });
   });
 
   it("serves the same request from the cache for 6 hours", async () => {
@@ -302,10 +347,12 @@ describe.skipIf(process.env.LIVE_API !== "1")("live Frankfurter", () => {
       const response = live.parseResponse(fetched.body);
       expect(response.success).toBe(true);
       const table = live.normalize(response.data, parsed.data);
-      expect(table?.columns.map((column) => column.name)).toEqual(
+      if (table === null || table === "no_rates") throw new Error("no table");
+      expect(table.missing).toEqual([]);
+      expect(table.columns.map((column) => column.name)).toEqual(
         params.shape === "long" ? ["Date", "Base", "Quote", "Rate"] : ["Date", "USD", "GBP"],
       );
-      expect(table?.rows.length).toBeGreaterThanOrEqual(3);
+      expect(table.rows.length).toBeGreaterThanOrEqual(3);
     }
   }, 30_000);
 
