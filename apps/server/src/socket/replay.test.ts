@@ -210,6 +210,7 @@ describe("chart:join with sinceRevision and sinceDatasetRevision", () => {
       chartId: t.chartId,
       revision: 4,
       datasetRevision: 4,
+      source: null,
       chartOps: chartOps.map((op, i) => ({
         opId: op.opId,
         scope: "chart",
@@ -236,7 +237,14 @@ describe("chart:join with sinceRevision and sinceDatasetRevision", () => {
     const current = await connect(t.admin.session);
     await join(current, { chartId: t.chartId, sinceRevision: 4, sinceDatasetRevision: 4 });
     expect(current.replays).toEqual([
-      { chartId: t.chartId, chartOps: [], datasetOps: [], revision: 4, datasetRevision: 4 },
+      {
+        chartId: t.chartId,
+        chartOps: [],
+        datasetOps: [],
+        revision: 4,
+        datasetRevision: 4,
+        source: null,
+      },
     ]);
   });
 

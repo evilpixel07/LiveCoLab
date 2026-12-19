@@ -1,5 +1,6 @@
 import {
   alreadyConfirmedSchema,
+  type ApiSourceCreated,
   DATASET_NAME_MAX_LENGTH,
   UPLOAD_RATE_LIMIT,
   type ImportAcknowledgement,
@@ -7,7 +8,7 @@ import {
   type ImportConfirmResponse,
   type ImportIssue,
 } from "@livecolab/shared";
-import { useEffect, useId, useRef, useState } from "react";
+import { useId, useState } from "react";
 import type { ReactNode } from "react";
 import { Link } from "react-router";
 import { useAuth } from "../auth/AuthContext";
@@ -33,6 +34,8 @@ import {
   type RejectedReport,
   type UploadPreview,
 } from "./api";
+import { ApiSourceForm, ApiSourceResult } from "./ApiSourceForm";
+import { FocusedSection } from "./FocusedSection";
 import { ImportPreview, needsDateOrder, type ColumnChoice } from "./ImportPreview";
 
 const NETWORK_ERROR = "Could not reach the server. Check your connection and try again.";
@@ -68,7 +71,8 @@ const chartsText = (count: number) =>
 type Step =
   | { kind: "choose" }
   | { kind: "preview"; upload: UploadPreview; file: File }
-  | { kind: "result"; result: Result };
+  | { kind: "result"; result: Result }
+  | { kind: "connected"; created: ApiSourceCreated };
 
 const rowsText = (count: number) => `${count.toLocaleString()} ${count === 1 ? "row" : "rows"}`;
 
@@ -149,35 +153,13 @@ function LossList({
   );
 }
 
-/** A section that takes focus when it appears, so its news is read first. */
-function FocusedSection({
-  title,
-  tone,
-  children,
-}: {
-  title: string;
-  tone: "warning" | "danger" | "success";
-  children: ReactNode;
-}) {
-  const heading = useRef<HTMLHeadingElement>(null);
-  const id = useId();
-  useEffect(() => heading.current?.focus(), []);
-  return (
-    <section className={`import-panel import-panel-${tone}`} aria-labelledby={id}>
-      <h3 id={id} ref={heading} tabIndex={-1} className="panel-title">
-        {title}
-      </h3>
-      {children}
-    </section>
-  );
-}
-
 /**
  * The import wizard (DESIGN.md: Import): choose the source and file, preview the first rows with
  * suggested column types to change and the findings next to their rows, confirm (listing any
  * values that would be lost first, D38), and read the result. A rejected or failed import offers
  * Retry, which keeps the file type, sheet, and type choices. With `replace`, the upload replaces
- * that dataset's data, only if it is still at the revision shown (D40).
+ * that dataset's data, only if it is still at the revision shown (D40). Choosing Public API
+ * instead of a file connects a weather or exchange-rate source as a new dataset.
  */
 export function ImportWizard({
   workspaceId,
@@ -194,6 +176,7 @@ export function ImportWizard({
 }) {
   const { setUser } = useAuth();
   const [step, setStep] = useState<Step>({ kind: "choose" });
+  const [source, setSource] = useState<"file" | "api">("file");
   const [selections, setSelections] = useState<Selections>({ fileType: "csv", overrides: {} });
   const [choices, setChoices] = useState<ColumnChoice[]>([]);
   const [name, setName] = useState("");
@@ -457,81 +440,113 @@ export function ImportWizard({
         <fieldset className="import-sources">
           <legend className="field-label">Source</legend>
           <label className="import-source">
-            <input type="radio" name="source" value="file" defaultChecked />
+            <input
+              type="radio"
+              name="source"
+              value="file"
+              checked={source === "file"}
+              onChange={() => setSource("file")}
+            />
             <span>
               <span className="import-source-title">File</span>
               <span className="meta">CSV, JSON, or Excel, up to 10 MB and 50,000 rows</span>
             </span>
           </label>
-          <label className="import-source import-source-disabled">
-            <input type="radio" name="source" value="api" disabled />
-            <span>
-              <span className="import-source-title">Public API</span>
-              <span className="meta">Open-Meteo and Frankfurter are not available yet</span>
-            </span>
-          </label>
+          {replace === undefined ? (
+            <label className="import-source">
+              <input
+                type="radio"
+                name="source"
+                value="api"
+                checked={source === "api"}
+                onChange={() => {
+                  setSource("api");
+                  setError(null);
+                }}
+              />
+              <span>
+                <span className="import-source-title">Public API</span>
+                <span className="meta">Exchange rates or weather, refreshed when you choose</span>
+              </span>
+            </label>
+          ) : null}
         </fieldset>
-        <div className="import-file-fields">
-          <div className="field">
-            <label className="field-label" htmlFor={typeId}>
-              File type
-            </label>
-            <select
-              id={typeId}
-              className="field-input"
-              value={selections.fileType}
-              onChange={(event) => {
-                const fileType = event.target.value as FileType;
-                setSelections(({ sheet, ...current }) => ({
-                  ...current,
-                  fileType,
-                  ...(fileType === "excel" && sheet !== undefined ? { sheet } : {}),
-                }));
-              }}
-            >
-              {(Object.keys(FILE_TYPES) as FileType[]).map((type) => (
-                <option key={type} value={type}>
-                  {FILE_TYPES[type].label}
-                </option>
-              ))}
-            </select>
-          </div>
-          <div className="field">
-            <label className="field-label" htmlFor={fileId}>
-              File
-            </label>
-            <input
-              id={fileId}
-              className="import-file-input"
-              type="file"
-              accept={accept}
-              disabled={busy !== null}
-              onChange={(event) => {
-                const file = event.target.files?.[0];
-                event.target.value = "";
-                if (file !== undefined) {
-                  void upload(file, selections.fileType === "excel" ? selections.sheet : undefined);
-                }
-              }}
-            />
-          </div>
-        </div>
-        {selections.fileType === "excel" && selections.sheet !== undefined ? (
-          <p className="meta import-kept-sheet">
-            Reads the sheet “{selections.sheet}”, as before.{" "}
-            <button
-              type="button"
-              className="button"
-              onClick={() => setSelections(({ sheet: _, ...current }) => current)}
-            >
-              Read the first sheet
-            </button>
-          </p>
-        ) : null}
-        <p className="meta" role="status">
-          {busy === "uploading" ? "Uploading and checking the file…" : null}
-        </p>
-        {feedback}
+        {source === "api" ? (
+          <ApiSourceForm
+            workspaceId={workspaceId}
+            onCreated={(created) => {
+              onImported();
+              setStep({ kind: "connected", created });
+            }}
+          />
+        ) : (
+          <>
+            <div className="import-file-fields">
+              <div className="field">
+                <label className="field-label" htmlFor={typeId}>
+                  File type
+                </label>
+                <select
+                  id={typeId}
+                  className="field-input"
+                  value={selections.fileType}
+                  onChange={(event) => {
+                    const fileType = event.target.value as FileType;
+                    setSelections(({ sheet, ...current }) => ({
+                      ...current,
+                      fileType,
+                      ...(fileType === "excel" && sheet !== undefined ? { sheet } : {}),
+                    }));
+                  }}
+                >
+                  {(Object.keys(FILE_TYPES) as FileType[]).map((type) => (
+                    <option key={type} value={type}>
+                      {FILE_TYPES[type].label}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div className="field">
+                <label className="field-label" htmlFor={fileId}>
+                  File
+                </label>
+                <input
+                  id={fileId}
+                  className="import-file-input"
+                  type="file"
+                  accept={accept}
+                  disabled={busy !== null}
+                  onChange={(event) => {
+                    const file = event.target.files?.[0];
+                    event.target.value = "";
+                    if (file !== undefined) {
+                      void upload(
+                        file,
+                        selections.fileType === "excel" ? selections.sheet : undefined,
+                      );
+                    }
+                  }}
+                />
+              </div>
+            </div>
+            {selections.fileType === "excel" && selections.sheet !== undefined ? (
+              <p className="meta import-kept-sheet">
+                Reads the sheet “{selections.sheet}”, as before.{" "}
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => setSelections(({ sheet: _, ...current }) => current)}
+                >
+                  Read the first sheet
+                </button>
+              </p>
+            ) : null}
+            <p className="meta" role="status">
+              {busy === "uploading" ? "Uploading and checking the file…" : null}
+            </p>
+            {feedback}
+          </>
+        )}
       </div>
     );
   } else if (step.kind === "preview") {
@@ -732,6 +747,10 @@ export function ImportWizard({
         )}
       </div>
     );
+  } else if (step.kind === "connected") {
+    body = (
+      <ApiSourceResult created={step.created} onClose={onClose} onCreateChart={onCreateChart} />
+    );
   } else {
     body = (
       <ImportResult
@@ -750,7 +769,7 @@ export function ImportWizard({
         <h2 id="import-title" className="panel-title">
           {title}
         </h2>
-        {step.kind === "result" ? null : (
+        {step.kind === "result" || step.kind === "connected" ? null : (
           <button type="button" className="button" onClick={onClose}>
             Cancel
           </button>

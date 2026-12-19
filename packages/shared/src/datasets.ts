@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { apiSourceStatusSchema } from "./apiSourceStatus.js";
 import { datasetColumnSchema } from "./realtime.js";
 import { pipelineSchema } from "./transform.js";
 
@@ -63,7 +64,14 @@ export const datasetResponseSchema = z.object({
     pipeline: pipelineSchema,
     pipelineVersion: z.int().nonnegative(),
     updatedAt: z.string(),
+    /** The public API it is fetched from; null for every other source. */
+    source: apiSourceStatusSchema.nullable(),
   }),
+});
+
+/** `201` from `POST /api/datasets/:id/duplicate`: the editable copy. */
+export const datasetDuplicatedSchema = z.object({
+  dataset: z.object({ id: z.string(), name: z.string() }),
 });
 
 /** A page of `GET /api/datasets/:id/rows`, rows in order; `nextCursor` is null on the last. */

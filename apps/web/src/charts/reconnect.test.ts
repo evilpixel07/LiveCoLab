@@ -44,7 +44,7 @@ function snapshot(overrides: { revision?: number; datasetRevision?: number; titl
       workspaceId,
       title: overrides.title ?? "Monthly visits",
       type: "bar",
-      dataset: { id: datasetId, name: "Sample data", readOnly: false },
+      dataset: { id: datasetId, name: "Sample data", readOnly: false, source: null },
     },
     config: {},
     revision: overrides.revision ?? 0,
@@ -105,7 +105,7 @@ class FakeChannel implements ChartChannel {
   }
 
   answerWithReplay(replay: object, level: ChartLevel = "edit") {
-    this.handlers?.replay({ chartId, ...replay });
+    this.handlers?.replay({ chartId, source: null, ...replay });
     this.lastJoin().ack({ ok: true, chartId, level });
   }
 
@@ -317,6 +317,7 @@ describe("reconnect", () => {
     channel.restore();
     // Revision 1 is missing.
     channel.handlers?.replay({
+      source: null,
       chartId,
       chartOps: [titleOp(2, "Two")],
       datasetOps: [],
@@ -513,7 +514,7 @@ describe("reconnect", () => {
         editTitle(store, "Offline");
         channel.restore();
         const rejoin = channel.lastJoin();
-        channel.handlers?.replay({ chartId, ...replay });
+        channel.handlers?.replay({ chartId, source: null, ...replay });
         // Nothing from it is applied; a join without revisions asks for a snapshot.
         expect(store.getConfirmed()?.title).toBe("Monthly visits");
         expect(store.getConfirmed()?.rows[0]?.data[visits]).toBe(170);
@@ -562,6 +563,7 @@ describe("reconnect", () => {
       // Revision 2 never arrives.
       channel.handlers?.applied(titleOp(3, "Three"));
       channel.handlers?.replay({
+        source: null,
         chartId,
         chartOps: [titleOp(1, "One")],
         datasetOps: [],

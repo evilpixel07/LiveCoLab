@@ -1,5 +1,7 @@
 import {
+  apiSourceRefreshedSchema,
   datasetChangedSchema,
+  datasetDuplicatedSchema,
   datasetListResponseSchema,
   datasetResponseSchema,
   datasetRowsResponseSchema,
@@ -43,6 +45,24 @@ export function datasetsPath(workspaceId: string): string {
 
 export function uploadsPath(workspaceId: string): string {
   return `${datasetsPath(workspaceId)}/uploads`;
+}
+
+export function apiSourcesPath(workspaceId: string): string {
+  return `/api/workspaces/${encodeURIComponent(workspaceId)}/api-sources`;
+}
+
+export function refreshPath(datasetId: string): string {
+  return `/api/api-sources/${encodeURIComponent(datasetId)}/refresh`;
+}
+
+/** Reads a successful refresh's answer. */
+export function parseRefreshed(body: unknown) {
+  return apiSourceRefreshedSchema.safeParse(body).data ?? null;
+}
+
+/** The new dataset's ID from `POST /api/datasets/:id/duplicate`. */
+export function parseDuplicated(body: unknown): string | null {
+  return datasetDuplicatedSchema.safeParse(body).data?.dataset.id ?? null;
 }
 
 export function confirmPath(uploadId: string): string {
@@ -104,13 +124,21 @@ export function parseLatest(dataset: unknown, rows: unknown): LatestDataset | nu
   };
 }
 
+/** A 400's messages by field, such as `params.quotes`; empty when it has none. */
+export function parseFieldErrors(body: unknown): Record<string, string> {
+  if (typeof body !== "object" || body === null || !("fields" in body)) return {};
+  const { fields } = body as { fields: unknown };
+  if (typeof fields !== "object" || fields === null) return {};
+  return Object.fromEntries(
+    Object.entries(fields).filter(
+      (entry): entry is [string, string] => typeof entry[1] === "string",
+    ),
+  );
+}
+
 /** A 400's message for one field, such as the dataset name. */
 export function fieldError(body: unknown, field: string): string | undefined {
-  if (typeof body !== "object" || body === null || !("fields" in body)) return undefined;
-  const { fields } = body as { fields: unknown };
-  if (typeof fields !== "object" || fields === null) return undefined;
-  const message = (fields as Record<string, unknown>)[field];
-  return typeof message === "string" ? message : undefined;
+  return parseFieldErrors(body)[field];
 }
 
 const MAPPING_FIELDS: Record<string, string> = {

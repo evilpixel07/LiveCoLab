@@ -16,6 +16,11 @@ const envSchema = z.object({
   OP_RETENTION: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
   TRUST_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).default(0)),
   DATA_ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  TEST_API_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
+  TEST_API_REFRESH_INTERVAL_MS: z.preprocess(
+    emptyToUndefined,
+    z.coerce.number().int().min(0).optional(),
+  ),
   TEST_REGISTER_LIMIT_PER_HOUR: z.preprocess(
     emptyToUndefined,
     z.coerce.number().int().min(1).optional(),
@@ -59,6 +64,14 @@ export interface Config {
    * create more accounts than one hour's limit. Honored only when NODE_ENV is test.
    */
   testRegisterLimitPerHour?: number;
+  /**
+   * A loopback origin the public API connectors call instead of the real providers
+   * (`TEST_API_ORIGIN`), so the end-to-end suite can mock them. Honored only when NODE_ENV is
+   * test.
+   */
+  testApiOrigin?: string;
+  /** Milliseconds between fetches of one API source instead of 30 s; only in NODE_ENV test. */
+  testApiRefreshIntervalMs?: number;
   /**
    * The AES-256-GCM key for stored API credentials (`DATA_ENCRYPTION_KEY`, SEC-06): 32 bytes,
    * base64. Required in production (render.yaml generates it); optional elsewhere, since neither
@@ -112,9 +125,18 @@ function parseEncryptionKey(
   return EncryptionKey.fromBase64(value);
 }
 
+/** Validates TEST_API_ORIGIN, so a test server's connectors call only this machine. */
+function parseTestApiOrigin(value: string | undefined): string | undefined {
+  if (value !== undefined && !/^http:\/\/127\.0\.0\.1:\d{1,5}$/.test(value)) {
+    throw new Error("TEST_API_ORIGIN must look like http://127.0.0.1:3101.");
+  }
+  return value;
+}
+
 /** Reads and validates server settings from environment variables. */
 export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
   const parsed = envSchema.parse(env);
+  const isTest = parsed.NODE_ENV === "test";
   return {
     nodeEnv: parsed.NODE_ENV,
     // Render needs every interface; local runs stay on loopback unless HOST says otherwise.
@@ -124,8 +146,9 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appOrigin: parseAppOrigin(parsed.APP_ORIGIN, parsed.NODE_ENV),
     opRetention: parsed.OP_RETENTION ?? DEFAULT_OP_RETENTION,
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
-    testRegisterLimitPerHour:
-      parsed.NODE_ENV === "test" ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
+    testRegisterLimitPerHour: isTest ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
+    testApiOrigin: isTest ? parseTestApiOrigin(parsed.TEST_API_ORIGIN) : undefined,
+    testApiRefreshIntervalMs: isTest ? parsed.TEST_API_REFRESH_INTERVAL_MS : undefined,
     dataEncryptionKey: parseEncryptionKey(parsed.DATA_ENCRYPTION_KEY, parsed.NODE_ENV),
   };
 }

@@ -15,6 +15,7 @@ function chart(overrides: Partial<ChartState> = {}): ChartState {
     datasetId: "d",
     datasetName: "Sample data",
     datasetReadOnly: false,
+    datasetSource: null,
     columns: [
       { id: MONTH, name: "Month", type: "string" },
       { id: VISITS, name: "Visits", type: "number" },

@@ -29,6 +29,7 @@ import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
 import { MISSING_TEXT } from "./configure";
 import { loadDatasetRows } from "../datasets/pipeline";
+import { SourceStatus } from "../datasets/SourceStatus";
 import { StepChips } from "../datasets/StepChips";
 import { browserSessionStorage } from "./pendingStorage";
 import {
@@ -208,11 +209,13 @@ function ChartCanvas({
   chart,
   result,
   editable,
+  canRefresh,
   onEdit,
 }: {
   chart: ChartState;
   result: DrawResult;
   editable: boolean;
+  canRefresh: boolean;
   onEdit: (edit: ChartEdit) => string | null;
 }) {
   const titleId = useId();
@@ -243,6 +246,14 @@ function ChartCanvas({
         </span>
       </div>
       <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
+      {chart.datasetSource === null ? null : (
+        <SourceStatus
+          key={chart.datasetId}
+          datasetId={chart.datasetId}
+          source={chart.datasetSource}
+          canRefresh={canRefresh}
+        />
+      )}
       <ChartDrawing result={result} />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
@@ -260,11 +271,14 @@ export function ChartEditorPage({
   workspaceId,
   workspaceName,
   chartId,
+  canRefresh,
   links,
 }: {
   workspaceId: string;
   workspaceName: string;
   chartId: string;
+  /** Refreshing a dataset needs the editor or admin role, whatever the level on this chart. */
+  canRefresh: boolean;
   links: RailLinks;
 }) {
   const socket = useRealtime();
@@ -391,7 +405,13 @@ export function ChartEditorPage({
             </p>
           </div>
         ) : null}
-        <ChartCanvas chart={view.chart} result={result} editable={editable} onEdit={onEdit} />
+        <ChartCanvas
+          chart={view.chart}
+          result={result}
+          editable={editable}
+          canRefresh={canRefresh}
+          onEdit={onEdit}
+        />
       </>
     );
   }

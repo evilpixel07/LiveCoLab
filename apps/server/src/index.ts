@@ -5,6 +5,7 @@ import { APP_NAME } from "@livecolab/shared";
 import { buildApp } from "./app.js";
 import { AUTH_RATE_LIMITS } from "./auth/routes.js";
 import { loadConfig } from "./config.js";
+import { providersAt } from "./connectors/registry.js";
 import { createDb } from "./db.js";
 import { serializeRequest } from "./logging.js";
 import { shutDown } from "./shutdown.js";
@@ -35,6 +36,8 @@ const app = await buildApp({
   webDistDir: hasWebBuild ? webDistDir : undefined,
   opRetention: config.opRetention,
   trustProxyHops: config.trustProxyHops,
+  apiProviders: config.testApiOrigin === undefined ? undefined : providersAt(config.testApiOrigin),
+  apiRefreshIntervalMs: config.testApiRefreshIntervalMs,
   authRateLimits:
     config.testRegisterLimitPerHour === undefined
       ? undefined

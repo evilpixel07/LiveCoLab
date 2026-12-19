@@ -5,6 +5,7 @@ import {
   type Membership,
 } from "@livecolab/shared";
 import { z } from "zod";
+import { SOURCE_STATUS_SELECT, sourceStatus } from "../connectors/status.js";
 import type { Db } from "../db.js";
 import { transformedOutput, type OutputCache } from "../datasets/output.js";
 import { Prisma } from "../generated/prisma/client.js";
@@ -47,6 +48,7 @@ export async function readChartSnapshot(
               readOnly: true,
               pipeline: true,
               pipelineVersion: true,
+              apiSource: { select: SOURCE_STATUS_SELECT },
             },
           },
         },
@@ -88,7 +90,12 @@ export async function readChartSnapshot(
       workspaceId: chart.workspaceId,
       title: chart.title,
       type: chart.type,
-      dataset: { id: chart.dataset.id, name: chart.dataset.name, readOnly: chart.dataset.readOnly },
+      dataset: {
+        id: dataset.id,
+        name: dataset.name,
+        readOnly: dataset.readOnly,
+        source: dataset.apiSource === null ? null : sourceStatus(dataset.apiSource),
+      },
       updatedAt: chart.updatedAt,
     },
     config: chart.config,

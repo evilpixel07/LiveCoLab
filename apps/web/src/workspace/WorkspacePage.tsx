@@ -123,6 +123,7 @@ export function WorkspacePage() {
           workspaceId={state.workspace.id}
           workspaceName={state.workspace.name}
           chartId={chartId}
+          canRefresh={state.workspace.role !== "viewer"}
           links={links}
         />
       </Suspense>

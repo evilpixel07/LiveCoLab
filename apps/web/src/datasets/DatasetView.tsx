@@ -3,14 +3,15 @@ import {
   checkPipeline,
   datasetResponseSchema,
   pipelineSchema,
+  type ApiSourceStatus,
   type DatasetSourceType,
   type PipelineStep,
   type StepError,
   type TableColumn,
   type TableRow,
 } from "@livecolab/shared";
-import { useCallback, useEffect, useId, useMemo, useState } from "react";
-import { Link } from "react-router";
+import { useCallback, useEffect, useId, useMemo, useRef, useState } from "react";
+import { Link, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { AlertIcon } from "../components/icons";
@@ -22,9 +23,10 @@ import {
   SaveStatus,
   ViewOnlyBadge,
 } from "../components/states";
-import { getJson } from "../lib/api";
-import { datasetPath, SOURCE_LABELS } from "./api";
+import { getJson, postJson } from "../lib/api";
+import { datasetPath, parseDuplicated, SOURCE_LABELS } from "./api";
 import { loadDatasetRows, savePipeline } from "./pipeline";
+import { SourceStatus } from "./SourceStatus";
 import { StepChips } from "./StepChips";
 import { AddStepPanel, type StepProblem } from "./StepForms";
 import { explainRemoval, PREVIEW_ROW_LIMIT, sameSteps, withoutFilters } from "./steps";
@@ -33,6 +35,7 @@ interface LoadedDataset {
   name: string;
   sourceType: DatasetSourceType;
   readOnly: boolean;
+  source: ApiSourceStatus | null;
   columns: TableColumn[];
   rows: TableRow[];
 }
@@ -86,10 +89,16 @@ export function DatasetView({
   const [removeError, setRemoveError] = useState<string | null>(null);
   const [confirmReset, setConfirmReset] = useState(false);
   const headingId = useId();
+  const navigate = useNavigate();
+  const [copying, setCopying] = useState(false);
+  const [copyError, setCopyError] = useState<string | null>(null);
+  // Set before reloading after a refresh, so the rows on screen stay until the new ones are here.
+  const keepShown = useRef(false);
 
   useEffect(() => {
     let active = true;
-    setLoad({ kind: "loading" });
+    if (!keepShown.current) setLoad({ kind: "loading" });
+    keepShown.current = false;
     void (async () => {
       try {
         const { status, body } = await getJson(datasetPath(datasetId));
@@ -126,6 +135,7 @@ export function DatasetView({
             name: meta.name,
             sourceType: meta.sourceType,
             readOnly: meta.readOnly,
+            source: meta.source,
             columns: meta.columns,
             rows: rows.rows,
           },
@@ -140,6 +150,27 @@ export function DatasetView({
   }, [datasetId, attempt, setUser]);
 
   const reload = useCallback(() => setAttempt((n) => n + 1), []);
+
+  /** "Duplicate as editable" (A6): opens a copy whose cells can be edited and is never refreshed. */
+  async function duplicate() {
+    if (copying) return;
+    setCopying(true);
+    setCopyError(null);
+    try {
+      const { status, body } = await postJson(`${datasetPath(datasetId)}/duplicate`);
+      const copyId = status === 201 ? parseDuplicated(body) : null;
+      if (copyId !== null) {
+        void navigate(`${backTo}?${new URLSearchParams({ dataset: copyId }).toString()}`);
+        return;
+      }
+      if (status === 401) setUser(null);
+      else setCopyError("Could not duplicate the dataset. Try again.");
+    } catch {
+      setCopyError("Could not reach the server. Check your connection and try again.");
+    }
+    setCopying(false);
+  }
+
   const dataset = load.kind === "loaded" ? load.dataset : null;
   const result = useMemo(
     () => (dataset === null ? null : applyPipeline(dataset, steps)),
@@ -246,15 +277,54 @@ export function DatasetView({
           <h2 id={headingId} className="panel-title">
             {dataset.name}
           </h2>
-          <span className={`source-label source-${dataset.sourceType}`}>
-            {SOURCE_LABELS[dataset.sourceType]}
-          </span>
+          {dataset.source === null ? (
+            <span className={`source-label source-${dataset.sourceType}`}>
+              {SOURCE_LABELS[dataset.sourceType]}
+            </span>
+          ) : null}
           {canEdit ? null : <ViewOnlyBadge />}
           {save.kind === "saving" || save.kind === "saved" ? (
             <SaveStatus state={save.kind} />
           ) : null}
         </div>
       </div>
+
+      {dataset.source === null ? null : (
+        <SourceStatus
+          datasetId={datasetId}
+          source={dataset.source}
+          canRefresh={canEdit}
+          blockedReason={
+            save.kind === "idle" || save.kind === "saved"
+              ? null
+              : "Your steps are not saved. Save or drop them before refreshing."
+          }
+          explainDates
+          onRefreshed={() => {
+            keepShown.current = true;
+            reload();
+          }}
+          onFailed={(source) => setLoad({ kind: "loaded", dataset: { ...dataset, source } })}
+          actions={
+            canEdit ? (
+              <button
+                type="button"
+                className="button"
+                aria-disabled={copying || undefined}
+                onClick={() => void duplicate()}
+              >
+                {copying ? "Duplicating…" : "Duplicate as editable"}
+              </button>
+            ) : null
+          }
+        />
+      )}
+      {copyError === null ? null : (
+        <div className="form-error" role="alert">
+          <AlertIcon />
+          <p>{copyError}</p>
+        </div>
+      )}
 
       <div className="dataset-steps">
         <div className="dataset-steps-head">

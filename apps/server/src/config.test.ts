@@ -89,3 +89,26 @@ describe("DATA_ENCRYPTION_KEY", () => {
     }
   });
 });
+
+describe("the end-to-end suite's API mock", () => {
+  const mock = { TEST_API_ORIGIN: "http://127.0.0.1:3101", TEST_API_REFRESH_INTERVAL_MS: "0" };
+  const origin = { APP_ORIGIN: "https://livecolab.example" };
+
+  it("is honored only in test, and only on this machine", () => {
+    const test = loadConfig({ ...base, ...origin, ...mock, NODE_ENV: "test" });
+    expect(test).toMatchObject({
+      testApiOrigin: "http://127.0.0.1:3101",
+      testApiRefreshIntervalMs: 0,
+    });
+    for (const NODE_ENV of ["production", "development"]) {
+      const other = loadConfig({ ...base, ...origin, ...mock, NODE_ENV });
+      expect(other.testApiOrigin).toBeUndefined();
+      expect(other.testApiRefreshIntervalMs).toBeUndefined();
+    }
+    for (const TEST_API_ORIGIN of ["https://evil.example", "http://127.0.0.1:3101/x"]) {
+      expect(() => loadConfig({ ...base, ...origin, NODE_ENV: "test", TEST_API_ORIGIN })).toThrow(
+        "TEST_API_ORIGIN must look like",
+      );
+    }
+  });
+});

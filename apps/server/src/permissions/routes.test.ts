@@ -80,6 +80,8 @@ const EXPECTED: Record<string, string> = {
   "POST /api/workspaces/:id/datasets/uploads": "dataset.import",
   "POST /api/uploads/:uploadId/confirm": "dataset.import",
   "POST /api/workspaces/:id/api-sources": "apiSource.create",
+  "POST /api/api-sources/:datasetId/refresh": "apiSource.refresh",
+  "POST /api/datasets/:id/duplicate": "dataset.duplicate",
 };
 
 /**

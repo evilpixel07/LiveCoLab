@@ -108,7 +108,7 @@ describe("GET /api/charts/:id", () => {
       workspaceId,
       title: "Monthly visits",
       type: "bar",
-      dataset: { id: expect.any(String), name: "Sample data", readOnly: false },
+      dataset: { id: expect.any(String), name: "Sample data", readOnly: false, source: null },
       updatedAt: expect.any(String),
     });
     expect(snapshot.revision).toBe(0);

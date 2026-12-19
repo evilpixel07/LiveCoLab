@@ -60,6 +60,8 @@ export interface AppOptions {
   apiFetchLimits?: FetchLimits;
   /** Overrides API sources created per user. Default: 20 an hour. */
   apiSourceCreateLimit?: { burst: number; perSecond: number };
+  /** Overrides how long after a fetch an API source can be refreshed. Default: 30 s. */
+  apiRefreshIntervalMs?: number;
   /** Overrides how often connected sockets' sessions are checked for expiry. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides how long an operation may wait for a connection and run. Default: 10 s each. */
@@ -73,8 +75,8 @@ export interface AppOptions {
    */
   trustProxyHops?: number;
   /**
-   * Called before an import replaces a dataset's data or a chart switches datasets, inside that
-   * transaction (the forced checkpoint, T049). Default: does nothing yet.
+   * Called before an import or API refresh replaces a dataset's data, or a chart switches
+   * datasets, inside that transaction (the forced checkpoint, T049). Default: does nothing yet.
    */
   beforeDatasetReplace?: BeforeDatasetReplace;
   /** Called for every route as it is registered, so tests can walk the route registry. */
@@ -225,6 +227,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(
     apiSourceRoutes({
       db: options.db,
+      beforeDatasetReplace,
+      ...(options.apiRefreshIntervalMs === undefined
+        ? {}
+        : { refreshIntervalMs: options.apiRefreshIntervalMs }),
       ...(options.apiProviders === undefined ? {} : { providers: options.apiProviders }),
       ...(options.apiFetchLimits === undefined ? {} : { fetchLimits: options.apiFetchLimits }),
       ...(options.apiSourceCreateLimit === undefined

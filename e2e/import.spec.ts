@@ -109,7 +109,7 @@ test("imports CSV, JSON, and Excel files into datasets and charts one", async ({
     await page.getByRole("button", { name: "Import data" }).click();
     const csv = wizard(page);
     await expect(csv.getByRole("radio", { name: /File/ })).toBeChecked();
-    await expect(csv.getByRole("radio", { name: /Public API/ })).toBeDisabled();
+    await expect(csv.getByRole("radio", { name: /Public API/ })).not.toBeChecked();
     await csv.getByLabel("File", { exact: true }).setInputFiles(fixtures("valid.csv"));
     await expect(csv.getByText("valid.csv")).toBeVisible();
     await expect(csv.getByLabel("Type of visits")).toHaveValue("number");

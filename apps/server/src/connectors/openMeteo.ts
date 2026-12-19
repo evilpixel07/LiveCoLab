@@ -1,9 +1,9 @@
 import {
   OPEN_METEO_FORECAST_DAYS_AHEAD,
+  OPEN_METEO_LABELS,
   OPEN_METEO_RECENT_DAYS,
   openMeteoParamsSchema,
   type OpenMeteoParams,
-  type OpenMeteoVariable,
 } from "@livecolab/shared";
 import { z } from "zod";
 import { defineProvider, utcToday, type Provider, type ProviderColumn } from "./providers.js";
@@ -22,25 +22,6 @@ function dayNumber(date: string): number {
 function addDays(date: string, days: number): string {
   return new Date((dayNumber(date) + days) * DAY_MS).toISOString().slice(0, 10);
 }
-
-/** Display names for the allowlisted variables; the API name is never shown. */
-export const OPEN_METEO_LABELS: Record<OpenMeteoVariable, string> = {
-  temperature_2m_max: "Max temperature",
-  temperature_2m_min: "Min temperature",
-  temperature_2m_mean: "Mean temperature",
-  apparent_temperature_max: "Max feels-like temperature",
-  apparent_temperature_min: "Min feels-like temperature",
-  precipitation_sum: "Precipitation",
-  rain_sum: "Rain",
-  snowfall_sum: "Snowfall",
-  precipitation_hours: "Hours of precipitation",
-  wind_speed_10m_max: "Max wind speed",
-  wind_gusts_10m_max: "Max wind gusts",
-  wind_direction_10m_dominant: "Dominant wind direction",
-  shortwave_radiation_sum: "Solar radiation",
-  sunshine_duration: "Sunshine duration",
-  daylight_duration: "Daylight duration",
-};
 
 /**
  * The parameters, with the date rules that depend on today: the range ends at most 14 days

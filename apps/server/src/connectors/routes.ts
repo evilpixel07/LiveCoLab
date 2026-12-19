@@ -1,31 +1,36 @@
-import { randomUUID } from "node:crypto";
 import {
+  API_REFRESH_INTERVAL_MS,
   API_SOURCE_CREATE_RATE_LIMIT,
   apiSourceCreateBodySchema,
   type ApiSourceCreated,
   type ApiSourceStatus,
-  type DatasetColumn,
+  type DatasetResource,
   type WorkspaceResource,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
-import type { z } from "zod";
+import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
-import { positionKey } from "../datasets/rows.js";
+import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import { userTokenBuckets } from "../ops/pipeline.js";
-import { authorize, permissionGuard, workspaceLoader } from "../permissions/guard.js";
+import {
+  authorize,
+  permissionGuard,
+  workspaceLoader,
+  type ResourceLoader,
+} from "../permissions/guard.js";
 import { Refused } from "../refused.js";
-import { DEFAULT_FETCH_LIMITS, type FetchLimits, type ProviderFailure } from "./fetch.js";
+import { DEFAULT_FETCH_LIMITS, failureBody, failureStatus, type FetchLimits } from "./fetch.js";
 import { loadProviderTable } from "./load.js";
-import { latestDate, type ProviderRegistry, type ProviderTable } from "./providers.js";
+import { latestDate, type ProviderRegistry } from "./providers.js";
+import { refreshApiSource } from "./refresh.js";
 import { PROVIDERS } from "./registry.js";
+import { columnsWithIds, insertTableRows } from "./rows.js";
 import { fetchedResults, SOURCE_STATUS_SELECT, sourceStatus } from "./status.js";
 
 const FORBIDDEN = { error: "forbidden" } as const;
-const INSERT_BATCH = 1000;
-
 /** Writing up to 50,000 rows and their snapshot, as an import does (see `CONFIRM_TRANSACTION_LIMITS`). */
 const CREATE_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 120_000 } as const;
 
@@ -37,17 +42,25 @@ export interface ApiSourceRoutesOptions {
   fetchLimits?: FetchLimits;
   /** Sources created per user. Default: `API_SOURCE_CREATE_RATE_LIMIT` (20 an hour). */
   createLimit?: { burst: number; perSecond: number };
+  /** How long after a source was last fetched it can be refreshed. Default: 30 s. */
+  refreshIntervalMs?: number;
+  beforeDatasetReplace: BeforeDatasetReplace;
 }
 
-/** A provider that could not be read is 502; a valid answer without rates is 422 (D47). */
-export function failureStatus(failure: ProviderFailure): 422 | 502 {
-  return failure.code === "no_rates" ? 422 : 502;
-}
+const refreshParamsSchema = z.strictObject({ datasetId: z.uuid() });
 
-export function failureBody(failure: ProviderFailure) {
-  return {
-    error: failure.code === "no_rates" ? ("no_rates" as const) : ("provider_failed" as const),
-    ...failure,
+/** Loads the API dataset named by `:datasetId`, with its stored workspace. */
+function apiDatasetLoader(db: Db): ResourceLoader<DatasetResource> {
+  return async (request) => {
+    const params = refreshParamsSchema.safeParse(request.params);
+    if (!params.success) return null;
+    const source = await db.apiSource.findUnique({
+      where: { datasetId: params.data.datasetId },
+      select: { datasetId: true, dataset: { select: { workspaceId: true } } },
+    });
+    if (source === null) return null;
+    const { datasetId, dataset } = source;
+    return { kind: "dataset", workspaceId: dataset.workspaceId, datasetId };
   };
 }
 
@@ -64,24 +77,6 @@ function paramErrors(error: z.ZodError): Record<string, string> {
   return fields;
 }
 
-async function insertTableRows(
-  tx: Prisma.TransactionClient,
-  datasetId: string,
-  columns: readonly DatasetColumn[],
-  rows: ProviderTable["rows"],
-): Promise<void> {
-  for (let start = 0; start < rows.length; start += INSERT_BATCH) {
-    const batch = rows.slice(start, start + INSERT_BATCH).map((row, offset) => {
-      const data: Record<string, string | number | boolean | null> = {};
-      columns.forEach((column, index) => {
-        data[column.id] = row[index] ?? null;
-      });
-      return { datasetId, rowId: randomUUID(), position: positionKey(start + offset), data };
-    });
-    await tx.datasetRow.createMany({ data: batch });
-  }
-}
-
 /**
  * `POST /api/workspaces/:id/api-sources` (ARCHITECTURE.md sections 9 and 11.3): creates a
  * read-only dataset from a public API. The body names a provider from the registry and its
@@ -96,7 +91,10 @@ export function apiSourceRoutes({
   providers = PROVIDERS,
   fetchLimits = DEFAULT_FETCH_LIMITS,
   createLimit = API_SOURCE_CREATE_RATE_LIMIT,
+  refreshIntervalMs = API_REFRESH_INTERVAL_MS,
+  beforeDatasetReplace,
 }: ApiSourceRoutesOptions) {
+  const refreshSource = permissionGuard(db, "apiSource.refresh", apiDatasetLoader(db));
   const createSource = permissionGuard(db, "apiSource.create", workspaceLoader(db));
   const allowCreate = userTokenBuckets(createLimit);
 
@@ -143,12 +141,7 @@ export function apiSourceRoutes({
         const { table, fromCache, fetchedAt } = loaded;
         const { workspaceId } = resource;
         const name = body.data.name ?? provider.defaultName(params.data);
-        const columns: DatasetColumn[] = table.columns.map((column) => ({
-          id: randomUUID(),
-          name: column.name,
-          type: column.type,
-          ...(column.unit === undefined ? {} : { unit: column.unit }),
-        }));
+        const columns = columnsWithIds(table.columns);
         const shape = provider.shape(params.data);
         let created: Pick<ApiSourceCreated, "dataset"> & { source: ApiSourceStatus };
         try {
@@ -196,6 +189,24 @@ export function apiSourceRoutes({
           source: { ...created.source, params: params.data, shape, fromCache },
         };
         return reply.code(201).send(answer);
+      },
+    );
+
+    // Manual refresh (ARCHITECTURE.md section 11.4): see `refreshApiSource`. It takes no input
+    // beyond the dataset's ID; the stored parameters are used.
+    app.post(
+      "/api-sources/:datasetId/refresh",
+      { preHandler: refreshSource.preHandler },
+      async (request, reply) => {
+        const { session, resource } = refreshSource.access(request);
+        const answer = await refreshApiSource(
+          { app, db, providers, fetchLimits, refreshIntervalMs, beforeDatasetReplace },
+          resource,
+          // Checked again before the new data is written, like every other dataset write.
+          async (tx) => (await authorize(tx, session.user.id, "apiSource.refresh", resource)).ok,
+        );
+        if (answer.status === 429) reply.header("retry-after", answer.body.retryAfterSeconds);
+        return reply.code(answer.status).send(answer.body);
       },
     );
   };

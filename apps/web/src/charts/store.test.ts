@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import type {
+  ApiSourceStatus,
   ChartJoinAck,
   ChartJoinPayload,
   ChartLevel,
@@ -35,6 +36,7 @@ function snapshot(
     title?: string;
     pipeline?: unknown[];
     output?: unknown;
+    source?: ApiSourceStatus;
   } = {},
 ) {
   return {
@@ -44,7 +46,12 @@ function snapshot(
       workspaceId,
       title: overrides.title ?? "Monthly visits",
       type: "bar",
-      dataset: { id: datasetId, name: "Sample data", readOnly: false },
+      dataset: {
+        id: datasetId,
+        name: "Sample data",
+        readOnly: false,
+        source: overrides.source ?? null,
+      },
       updatedAt: new Date().toISOString(),
     },
     config: { encoding: { x: month, y: [visits] } },
@@ -307,6 +314,38 @@ describe("ChartStore", () => {
     expect(channel.joins).toHaveLength(2);
   });
 
+  it("shows a failed refresh over the data it keeps, and clears it with the next data", () => {
+    const at = "2026-12-19T10:00:00.000Z";
+    const source: ApiSourceStatus = {
+      provider: "frankfurter",
+      group: null,
+      lastSuccessAt: at,
+      lastError: null,
+      latestDate: "2026-12-18",
+      missing: [],
+    };
+    const store = openStore();
+    const failed = (payload: object) => channel.handlers?.refreshFailed(payload);
+    const error = "The provider did not answer within 10 seconds.";
+    // Before the snapshot: held, then applied, since the snapshot may have been read first.
+    failed({ datasetId, error, lastSuccessAt: at });
+    channel.answerJoin(snapshot({ source }));
+    expect(store.getView().chart?.datasetSource).toEqual({ ...source, lastError: error });
+    const rows = store.getView().chart?.rows;
+    expect(rows).toHaveLength(1);
+
+    // New data: a rejoin whose snapshot has no error. A late failure of older data is ignored.
+    channel.handlers?.datasetUpdated({ datasetId, datasetRevision: 2, reason: "refresh" });
+    const newer = { ...source, lastSuccessAt: "2026-12-19T10:05:00.000Z" };
+    channel.answerJoin(snapshot({ datasetRevision: 2, source: newer }));
+    failed({ datasetId, error, lastSuccessAt: at });
+    failed({ datasetId: randomUUID(), error, lastSuccessAt: newer.lastSuccessAt });
+    failed({ datasetId });
+    expect(store.getView().chart?.datasetSource).toEqual(newer);
+    failed({ datasetId, error, lastSuccessAt: newer.lastSuccessAt });
+    expect(store.getView().chart?.datasetSource?.lastError).toBe(error);
+  });
+
   it("rejoins when an import replaces its dataset's data or the chart switches datasets", () => {
     readyStore();
     const updated = (payload: unknown) => channel.handlers?.datasetUpdated(payload);
@@ -474,7 +513,10 @@ describe("ChartStore", () => {
     const switched = snapshot({ datasetRevision: 1 });
     channel.answerJoin({
       ...switched,
-      chart: { ...switched.chart, dataset: { id: other, name: "Orders", readOnly: false } },
+      chart: {
+        ...switched.chart,
+        dataset: { id: other, name: "Orders", readOnly: false, source: null },
+      },
       columns: [{ id: amount, name: "Amount", type: "number" }],
       rows: [{ id: march, data: { [amount]: 5 } }],
     });

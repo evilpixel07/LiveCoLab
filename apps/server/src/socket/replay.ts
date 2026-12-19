@@ -1,4 +1,5 @@
 import type { ChartReplayPayload, ReplayedOp } from "@livecolab/shared";
+import { SOURCE_STATUS_SELECT, sourceStatus } from "../connectors/status.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 
@@ -63,7 +64,11 @@ export async function readChartReplay(
     async (tx) => {
       const chart = await tx.chart.findUnique({
         where: { id: chartId },
-        select: { revision: true, datasetId: true, dataset: { select: { revision: true } } },
+        select: {
+          revision: true,
+          datasetId: true,
+          dataset: { select: { revision: true, apiSource: { select: SOURCE_STATUS_SELECT } } },
+        },
       });
       if (chart === null) return null;
       const revision = chart.revision;
@@ -86,7 +91,9 @@ export async function readChartReplay(
         upTo: datasetRevision,
       });
       if (datasetOps === null) return null;
-      return { chartOps, datasetOps, revision, datasetRevision };
+      const { apiSource } = chart.dataset;
+      const source = apiSource === null ? null : sourceStatus(apiSource);
+      return { chartOps, datasetOps, revision, datasetRevision, source };
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );

@@ -16,6 +16,9 @@ export const API_MAX_REDIRECTS = 3;
 /** Sources a user may create: 20 an hour (PROPOSAL, D45), as a token bucket. */
 export const API_SOURCE_CREATE_RATE_LIMIT = { burst: 20, perSecond: 20 / 3600 } as const;
 
+/** How long after a source was last fetched it can be refreshed again: 30 s (PROPOSAL). */
+export const API_REFRESH_INTERVAL_MS = 30_000;
+
 /**
  * `POST /api/workspaces/:id/api-sources`: a provider by name, its parameters (checked by the
  * provider's own schema), and an optional dataset name. Any other field, such as a URL, is
@@ -78,6 +81,17 @@ export const apiSourceCreatedSchema = z.object({
 });
 export type ApiSourceCreated = z.infer<typeof apiSourceCreatedSchema>;
 
+/** `200` from `POST /api/api-sources/:datasetId/refresh`: the new revision and its source. */
+export const apiSourceRefreshedSchema = z.object({
+  dataset: z.object({ id: z.string(), revision: z.int(), rowCount: z.int() }),
+  source: apiSourceStatusSchema,
+});
+
+/** A failed refresh: why, and the source as it stands, still with its earlier data. */
+export const apiRefreshFailedSchema = apiProviderFailedSchema.extend({
+  source: apiSourceStatusSchema,
+});
+
 // Open-Meteo (DATA-05, ARCHITECTURE.md section 11.3). Rules that depend on today's date (how far
 // ahead a range may end) are added by the server's provider.
 
@@ -100,6 +114,25 @@ export const OPEN_METEO_DAILY_VARIABLES = [
   "daylight_duration",
 ] as const;
 export type OpenMeteoVariable = (typeof OPEN_METEO_DAILY_VARIABLES)[number];
+/** Display names for the allowlisted variables; the API name is never shown. */
+export const OPEN_METEO_LABELS: Record<OpenMeteoVariable, string> = {
+  temperature_2m_max: "Max temperature",
+  temperature_2m_min: "Min temperature",
+  temperature_2m_mean: "Mean temperature",
+  apparent_temperature_max: "Max feels-like temperature",
+  apparent_temperature_min: "Min feels-like temperature",
+  precipitation_sum: "Precipitation",
+  rain_sum: "Rain",
+  snowfall_sum: "Snowfall",
+  precipitation_hours: "Hours of precipitation",
+  wind_speed_10m_max: "Max wind speed",
+  wind_gusts_10m_max: "Max wind gusts",
+  wind_direction_10m_dominant: "Dominant wind direction",
+  shortwave_radiation_sum: "Solar radiation",
+  sunshine_duration: "Sunshine duration",
+  daylight_duration: "Daylight duration",
+};
+
 /** Longest range, in days including both ends (PROPOSAL, AC-DATA-05-1). */
 export const OPEN_METEO_MAX_RANGE_DAYS = 92;
 /** The archive's first day. */

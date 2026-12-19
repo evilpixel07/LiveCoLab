@@ -64,6 +64,18 @@ export function failureMessage(code: ApiFailureCode, limits: FetchLimits, status
   }
 }
 
+/** A provider that could not be read is 502; a valid answer without rates is 422 (D47). */
+export function failureStatus(failure: ProviderFailure): 422 | 502 {
+  return failure.code === "no_rates" ? 422 : 502;
+}
+
+export function failureBody(failure: ProviderFailure) {
+  return {
+    error: failure.code === "no_rates" ? ("no_rates" as const) : ("provider_failed" as const),
+    ...failure,
+  };
+}
+
 const REDIRECT_STATUSES = new Set([301, 302, 303, 307, 308]);
 
 function isTimeout(err: unknown): boolean {

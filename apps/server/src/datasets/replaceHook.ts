@@ -1,12 +1,12 @@
 import type { Prisma } from "../generated/prisma/client.js";
 
-/** What is about to change: a dataset's data (an import), or the dataset a chart uses. */
+/** What is about to change: a dataset's data (an import or API refresh), or the dataset a chart uses. */
 export interface DatasetReplace {
   /** The dataset whose current revision the charts show until the change commits. */
   datasetId: string;
   /** The charts that must be checkpointed: every chart bound to the dataset, or the one switching. */
   chartIds: string[];
-  reason: "import" | "switch";
+  reason: "import" | "refresh" | "switch";
 }
 
 /**

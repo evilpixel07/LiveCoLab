@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { apiSourceStatusSchema } from "./apiSourceStatus.js";
 import { chartTypeSchema } from "./charts.js";
 import type { ChartLevel } from "./permissions/index.js";
 
@@ -44,7 +45,7 @@ export interface AccessChangedPayload {
 }
 
 /**
- * `dataset:updated`: a dataset's data changed without operations (an import replaced it, or its
+ * `dataset:updated`: a dataset's data changed without operations (an import or API refresh replaced it, or its
  * transformation steps changed: `reason: "pipeline"`), or a chart now uses another dataset
  * (`reason: "switch"`, with `chartId`). Sent after commit to the
  * rooms of the charts concerned; clients rejoin to get the new snapshot.
@@ -52,10 +53,22 @@ export interface AccessChangedPayload {
 export const datasetUpdatedPayloadSchema = z.object({
   datasetId: z.string(),
   datasetRevision: z.int().positive(),
-  reason: z.enum(["import", "switch", "pipeline"]),
+  reason: z.enum(["import", "switch", "pipeline", "refresh"]),
   chartId: z.string().optional(),
 });
 export type DatasetUpdatedPayload = z.infer<typeof datasetUpdatedPayloadSchema>;
+
+/**
+ * `dataset:refresh_failed`: an API dataset could not be refreshed. Its data and revision are
+ * unchanged, from `lastSuccessAt`; `error` says why, in words. Sent to the rooms of the charts
+ * using it.
+ */
+export const datasetRefreshFailedPayloadSchema = z.object({
+  datasetId: z.string(),
+  error: z.string(),
+  lastSuccessAt: z.string().nullable(),
+});
+export type DatasetRefreshFailedPayload = z.infer<typeof datasetRefreshFailedPayloadSchema>;
 
 /** A dataset column. `unit` is set for API columns whose provider reports one, such as °C. */
 export const datasetColumnSchema = z.object({
@@ -106,7 +119,13 @@ export const chartSnapshotPayloadSchema = z.object({
     title: z.string(),
     type: chartTypeSchema,
     // Read-only datasets (public API sources) refuse cell and row operations.
-    dataset: z.object({ id: z.string(), name: z.string(), readOnly: z.boolean() }),
+    dataset: z.object({
+      id: z.string(),
+      name: z.string(),
+      readOnly: z.boolean(),
+      /** The public API it is fetched from; null for every other source. */
+      source: apiSourceStatusSchema.nullable(),
+    }),
   }),
   config: z.record(z.string(), z.unknown()),
   revision: z.int().nonnegative(),
@@ -155,6 +174,8 @@ export const chartReplayPayloadSchema = z.object({
   datasetOps: z.array(replayedOpSchema),
   revision: z.int().nonnegative(),
   datasetRevision: z.int().nonnegative(),
+  /** The dataset's API source now: a refresh may have failed, which is not an operation. */
+  source: apiSourceStatusSchema.nullable(),
 });
 export type ChartReplayPayload = z.infer<typeof chartReplayPayloadSchema>;
 

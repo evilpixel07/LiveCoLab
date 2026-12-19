@@ -1,5 +1,6 @@
 import {
   checkPipeline,
+  DATASET_NAME_MAX_LENGTH,
   datasetColumnSchema,
   datasetRowsQuerySchema,
   pipelineUpdateBodySchema,
@@ -8,6 +9,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
+import { SOURCE_STATUS_SELECT, sourceStatus } from "../connectors/status.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import type { DeliverySlot } from "../ops/ordered-delivery.js";
@@ -19,6 +21,7 @@ import {
 } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
+import { writeDatasetSnapshot } from "./snapshots.js";
 
 export interface DatasetRoutesOptions {
   db: Db;
@@ -32,6 +35,10 @@ const FORBIDDEN = { error: "forbidden" } as const;
 
 /** Bounds on a pipeline save's transaction, like other dataset writes. */
 const PIPELINE_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 30_000 } as const;
+
+/** Copying up to 50,000 rows and writing their snapshot, as an import does. */
+const DUPLICATE_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 120_000 } as const;
+const COPY_SUFFIX = " (copy)";
 
 /** A page cursor: the (position, row ID) of the last row returned, base64url JSON. */
 const cursorSchema = z.tuple([z.string().max(256), z.uuid()]);
@@ -71,11 +78,13 @@ function datasetLoader(db: Db): ResourceLoader<DatasetResource> {
  * - `GET /api/datasets/:id`: one dataset's metadata and columns, without rows.
  * - `GET /api/datasets/:id/rows?limit&cursor&revision`: its rows in order, a page at a time.
  *
- * And for editors (`dataset.pipeline`), `PUT /api/datasets/:id/pipeline`: see below.
+ * And for editors, `PUT /api/datasets/:id/pipeline` (`dataset.pipeline`) and
+ * `POST /api/datasets/:id/duplicate` (`dataset.duplicate`): see below.
  */
 export function datasetRoutes({ db }: DatasetRoutesOptions) {
   const listDatasets = permissionGuard(db, "dataset.read", workspaceLoader(db));
   const readDataset = permissionGuard(db, "dataset.read", datasetLoader(db));
+  const duplicateDataset = permissionGuard(db, "dataset.duplicate", datasetLoader(db));
   const savePipeline = permissionGuard(db, "dataset.pipeline", datasetLoader(db));
 
   return async function datasetPlugin(app: FastifyInstance): Promise<void> {
@@ -125,10 +134,73 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
           pipeline: true,
           pipelineVersion: true,
           updatedAt: true,
+          apiSource: { select: SOURCE_STATUS_SELECT },
         },
       });
-      return { dataset: { ...dataset, updatedAt: dataset.updatedAt.toISOString() } };
+      const { apiSource, updatedAt, ...rest } = dataset;
+      return {
+        dataset: {
+          ...rest,
+          updatedAt: updatedAt.toISOString(),
+          source: apiSource === null ? null : sourceStatus(apiSource),
+        },
+      };
     });
+
+    // "Duplicate as editable" (A6): a copy of the dataset's columns, rows, and steps that is not
+    // tied to its source, so its cells can be edited and no refresh overwrites them. Columns and
+    // rows keep their IDs, so a chart switched to the copy keeps its settings.
+    app.post(
+      "/datasets/:id/duplicate",
+      { preHandler: duplicateDataset.preHandler },
+      async (request, reply) => {
+        const { session, resource } = duplicateDataset.access(request);
+        const { datasetId, workspaceId } = resource;
+        let dataset: { id: string; name: string };
+        try {
+          dataset = await db.$transaction(
+            async (tx) => {
+              if (!(await authorize(tx, session.user.id, "dataset.duplicate", resource)).ok) {
+                throw new Refused(403, FORBIDDEN);
+              }
+              const original = await tx.dataset.findUnique({
+                where: { id: datasetId, workspaceId },
+                select: { name: true, columns: true, pipeline: true, rowCount: true },
+              });
+              if (original === null) throw new Refused(404, NOT_FOUND);
+              const copy = await tx.dataset.create({
+                data: {
+                  workspaceId,
+                  name:
+                    original.name.slice(0, DATASET_NAME_MAX_LENGTH - COPY_SUFFIX.length) +
+                    COPY_SUFFIX,
+                  columns: original.columns as Prisma.InputJsonValue,
+                  pipeline: original.pipeline as Prisma.InputJsonValue,
+                  rowCount: original.rowCount,
+                  sourceType: "copy",
+                },
+                select: { id: true, name: true },
+              });
+              await tx.$executeRaw`
+                INSERT INTO dataset_rows (dataset_id, row_id, position, data)
+                SELECT ${copy.id}::uuid, row_id, position, data FROM dataset_rows
+                WHERE dataset_id = ${datasetId}::uuid`;
+              await writeDatasetSnapshot(tx, copy.id, "created");
+              return copy;
+            },
+            {
+              ...DUPLICATE_TRANSACTION_LIMITS,
+              // One snapshot, so the copied rows match the copied columns and count.
+              isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead,
+            },
+          );
+        } catch (err) {
+          if (err instanceof Refused) return reply.code(err.status).send(err.body);
+          throw err;
+        }
+        return reply.code(201).send({ dataset });
+      },
+    );
 
     // Replaces the dataset's transformation steps for everyone (ARCHITECTURE.md §11.2, D43).
     // Under the dataset's revision row lock, `dataset.pipeline` is checked again against the

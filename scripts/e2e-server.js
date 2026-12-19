@@ -41,7 +41,10 @@ const env = {
   DATABASE_URL: testDatabaseUrl,
   NODE_ENV: "test",
   // The suite registers more accounts than the 5-per-hour production limit allows.
-  TEST_REGISTER_LIMIT_PER_HOUR: "40",
+  TEST_REGISTER_LIMIT_PER_HOUR: "60",
+  // e2e/api-source.spec.ts runs its mock weather and exchange-rate API on this port.
+  TEST_API_ORIGIN: "http://127.0.0.1:3101",
+  TEST_API_REFRESH_INTERVAL_MS: "0",
   HOST: "127.0.0.1",
   PORT: port,
   // Invite links must open on this test server, which Playwright reaches at this origin.

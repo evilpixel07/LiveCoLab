@@ -19,9 +19,10 @@ type View = { kind: "list" } | { kind: "import"; replace?: ReplaceTarget };
 
 /**
  * The Datasets screen (DESIGN.md: Datasets): every dataset of the workspace with its source,
- * row count, and update time. Editors and admins import a file into a new dataset, replace a
- * dataset's data, and create a chart from a dataset. `?dataset=<id>` opens a dataset's rows with
- * its transformation steps (`DatasetView`); the rail keeps Datasets selected there.
+ * row count, and update time. Editors and admins import a file or connect a public API as a new
+ * dataset, replace a dataset's data, and create a chart from a dataset. `?dataset=<id>` opens a
+ * dataset's rows with its transformation steps (`DatasetView`); the rail keeps Datasets selected
+ * there.
  */
 export function DatasetsPage({ workspace }: { workspace: Workspace }) {
   const { setUser } = useAuth();
@@ -36,7 +37,10 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
   const canEdit = workspace.role !== "viewer";
   const url = datasetsPath(workspace.id);
 
+  // Also read again when a dataset closes: it may have been refreshed or duplicated there.
+  const listShown = openDataset === null;
   useEffect(() => {
+    if (!listShown) return;
     let active = true;
     getJson(url).then(
       ({ status, body }) => {
@@ -55,7 +59,7 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
     return () => {
       active = false;
     };
-  }, [url, attempt, setUser]);
+  }, [url, attempt, setUser, listShown]);
 
   const reload = () => setAttempt((n) => n + 1);
   const listPath = `/w/${encodeURIComponent(workspace.id)}/datasets`;
@@ -137,7 +141,7 @@ export function DatasetsPage({ workspace }: { workspace: Workspace }) {
     return (
       <EmptyState title="No datasets yet" action={importButton}>
         {canEdit
-          ? "Import a CSV, JSON, or Excel file to add data."
+          ? "Import a CSV, JSON, or Excel file, or connect a public API, to add data."
           : "Datasets that editors import appear here."}
       </EmptyState>
     );

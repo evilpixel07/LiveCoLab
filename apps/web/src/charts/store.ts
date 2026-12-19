@@ -3,17 +3,20 @@ import {
   applyPipeline,
   chartReplayPayloadSchema,
   chartSnapshotPayloadSchema,
+  datasetRefreshFailedPayloadSchema,
   datasetUpdatedPayloadSchema,
   opSubmitPayloadSchema,
   pipelineSchema,
   switchChartType,
   type AccessChangedPayload,
+  type ApiSourceStatus,
   type CellValue,
   type ChartJoinAck,
   type ChartJoinPayload,
   type ChartLevel,
   type ChartType,
   type DatasetColumn,
+  type DatasetRefreshFailedPayload,
   type OpAppliedPayload,
   type OpRejectedPayload,
   type OpRejectionCode,
@@ -54,6 +57,8 @@ export interface ChartState {
   datasetName: string;
   /** Public API sources: cells and rows cannot be edited. */
   datasetReadOnly: boolean;
+  /** The public API the dataset is fetched from and how its last refresh went, or null. */
+  datasetSource: ApiSourceStatus | null;
   columns: readonly DatasetColumn[];
   /** The dataset's raw rows, when `rawRows` is "loaded"; empty otherwise. */
   rows: readonly ChartRow[];
@@ -149,8 +154,10 @@ export interface ChartChannelHandlers {
   applied: (payload: OpAppliedPayload) => void;
   rejected: (payload: OpRejectedPayload) => void;
   accessChanged: (payload: AccessChangedPayload) => void;
-  /** `dataset:updated`: data replaced by an import, or the chart switched datasets. */
+  /** `dataset:updated`: data replaced by an import or refresh, or the chart switched datasets. */
   datasetUpdated: (payload: unknown) => void;
+  /** `dataset:refresh_failed`: the dataset's API could not be read; its data is unchanged. */
+  refreshFailed: (payload: unknown) => void;
   /** The connection came up, at first or after a drop; the socket is in no chart room yet. */
   connected: () => void;
   /** The connection dropped; Socket.IO keeps trying to reconnect. */
@@ -406,6 +413,8 @@ export class ChartStore {
   private readonly appliedOpIds = new Set<string>();
   /** Committed operations that arrived while a snapshot or replay was awaited. */
   private held: Committed[] = [];
+  /** A refresh failure received while syncing, applied after the snapshot or replay. */
+  private heldFailure: DatasetRefreshFailedPayload | null = null;
   private syncing = true;
   /** Applying the held operations after a snapshot or replay. */
   private draining = false;
@@ -472,6 +481,7 @@ export class ChartStore {
       rejected: ({ opId, code }) => this.onRejected(opId, code),
       accessChanged: (payload) => this.onAccessChanged(payload),
       datasetUpdated: (payload) => this.onDatasetUpdated(payload),
+      refreshFailed: (payload) => this.onRefreshFailed(payload),
       connected: () => this.onConnected(),
       disconnected: () => this.onDisconnected(),
       serverShutdown: () => this.onServerShutdown(),
@@ -711,6 +721,7 @@ export class ChartStore {
       datasetId: snapshot.chart.dataset.id,
       datasetName: snapshot.chart.dataset.name,
       datasetReadOnly: snapshot.chart.dataset.readOnly,
+      datasetSource: snapshot.chart.dataset.source,
       columns: snapshot.columns,
       rows: snapshot.rows ?? [],
       rawRows: snapshot.rows !== null ? "loaded" : snapshot.level === "view" ? "none" : "loading",
@@ -780,6 +791,7 @@ export class ChartStore {
       return;
     }
     this.syncing = false;
+    this.confirmed = { ...confirmed, datasetSource: replay.source };
     for (const op of [...replay.chartOps, ...replay.datasetOps]) {
       this.applyCommitted(op as Committed);
     }
@@ -802,6 +814,8 @@ export class ChartStore {
     this.draining = true;
     for (const committed of held) this.intake(committed);
     this.draining = false;
+    if (this.heldFailure !== null) this.applyFailure(this.heldFailure);
+    this.heldFailure = null;
     this.update();
   }
 
@@ -822,6 +836,29 @@ export class ChartStore {
       return;
     }
     if (datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision) this.join();
+  }
+
+  /**
+   * `dataset:refresh_failed`: the data stays, and everyone sees why it is not newer. One that
+   * arrives while a snapshot or replay is awaited is held, since those may have been read first.
+   */
+  private onRefreshFailed(payload: unknown): void {
+    const parsed = datasetRefreshFailedPayloadSchema.safeParse(payload);
+    if (!parsed.success) return;
+    if (this.syncing) {
+      this.heldFailure = parsed.data;
+      return;
+    }
+    this.applyFailure(parsed.data);
+    this.update();
+  }
+
+  /** Shows the failure unless the dataset was refreshed successfully since. */
+  private applyFailure({ datasetId, error, lastSuccessAt }: DatasetRefreshFailedPayload): void {
+    const source = this.confirmed?.datasetSource ?? null;
+    if (this.confirmed === null || source === null) return;
+    if (this.confirmed.datasetId !== datasetId || source.lastSuccessAt !== lastSuccessAt) return;
+    this.confirmed = { ...this.confirmed, datasetSource: { ...source, lastError: error } };
   }
 
   private onAccessChanged({ chartId, level }: AccessChangedPayload): void {
