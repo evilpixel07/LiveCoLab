@@ -1,0 +1,10 @@
+[
+  { "date": "2026-01-01", "base": "EUR", "quote": "GBP", "rate": 0.86772 },
+  { "date": "2026-01-01", "base": "EUR", "quote": "USD", "rate": 1.1734 },
+  { "date": "2026-02-01", "base": "EUR", "quote": "GBP", "rate": 0.8699 },
+  { "date": "2026-02-01", "base": "EUR", "quote": "USD", "rate": 1.1825 },
+  { "date": "2026-03-01", "base": "EUR", "quote": "GBP", "rate": 0.86622 },
+  { "date": "2026-03-01", "base": "EUR", "quote": "USD", "rate": 1.1566 },
+  { "date": "2026-04-01", "base": "EUR", "quote": "GBP", "rate": 0.869 },
+  { "date": "2026-04-01", "base": "EUR", "quote": "USD", "rate": 1.1691 }
+]

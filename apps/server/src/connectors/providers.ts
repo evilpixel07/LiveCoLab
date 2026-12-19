@@ -6,6 +6,11 @@ import type { z } from "zod";
 // a provider and send parameters; the provider builds the request URL itself from validated
 // parameters, and the fetcher refuses any URL outside the provider's origins.
 
+/** Today's date in UTC, `YYYY-MM-DD`. */
+export function utcToday(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
 /** A column of a provider's table; `unit` comes from the provider (such as °C). */
 export interface ProviderColumn {
   name: string;

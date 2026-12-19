@@ -6,7 +6,7 @@ import {
   type OpenMeteoVariable,
 } from "@livecolab/shared";
 import { z } from "zod";
-import { defineProvider, type Provider, type ProviderColumn } from "./providers.js";
+import { defineProvider, utcToday, type Provider, type ProviderColumn } from "./providers.js";
 
 // Open-Meteo daily weather (ARCHITECTURE.md section 11.3, DATA-05). Ranges that start within the
 // last 92 days use the forecast endpoint, which also covers up to 14 days ahead; older ranges use
@@ -14,11 +14,6 @@ import { defineProvider, type Provider, type ProviderColumn } from "./providers.
 // units in `daily_units`); it is zipped by index into rows of date and values.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
-
-/** Today's date in UTC, `YYYY-MM-DD`. */
-export function utcToday(): string {
-  return new Date().toISOString().slice(0, 10);
-}
 
 function dayNumber(date: string): number {
   return Date.parse(`${date}T00:00:00Z`) / DAY_MS;

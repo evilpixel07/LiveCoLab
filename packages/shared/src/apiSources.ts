@@ -164,3 +164,75 @@ export const openMeteoParamsSchema = z
     }
   });
 export type OpenMeteoParams = z.infer<typeof openMeteoParamsSchema>;
+
+// Frankfurter v2 exchange rates (DATA-06, ARCHITECTURE.md section 11.3). The rule that a range
+// starts no later than today is added by the server's provider.
+
+/** The ISO 4217 currencies Frankfurter v2 serves (checked December 2026); no metals or crypto. */
+export const FRANKFURTER_CURRENCIES: readonly string[] = [
+  ..."AED AFN ALL AMD ANG AOA ARS AUD AWG AZN BAM BBD BDT BHD BIF BMD BND BOB BRL BSD".split(" "),
+  ..."BTN BWP BYN BZD CAD CDF CHF CLP CNY COP CRC CUP CVE CZK DJF DKK DOP DZD EGP ERN".split(" "),
+  ..."ETB EUR FJD FKP GBP GEL GHS GIP GMD GNF GTQ GYD HKD HNL HTG HUF IDR ILS INR IQD".split(" "),
+  ..."IRR ISK JMD JOD JPY KES KGS KHR KMF KPW KRW KWD KYD KZT LAK LBP LKR LRD LSL LYD".split(" "),
+  ..."MAD MDL MGA MKD MMK MNT MOP MRU MUR MVR MWK MXN MYR MZN NAD NGN NIO NOK NPR NZD".split(" "),
+  ..."OMR PAB PEN PGK PHP PKR PLN PYG QAR RON RSD RUB RWF SAR SBD SCR SDG SEK SGD SHP".split(" "),
+  ..."SLE SOS SRD SSP STN SVC SYP SZL THB TJS TMT TND TOP TRY TTD TWD TZS UAH UGX USD".split(" "),
+  ..."UYU UZS VES VND VUV WST XAF XCD XCG XDR XOF XPF YER ZAR ZMW ZWG".split(" "),
+];
+/** Quote currencies in one source (PROPOSAL, AC-DATA-06-1). */
+export const FRANKFURTER_MAX_QUOTES = 10;
+/** The euro's first day; earlier ranges are not offered (PROPOSAL). */
+export const FRANKFURTER_EARLIEST_DATE = "1999-01-01";
+/** One rate per week or month instead of per day. */
+export const FRANKFURTER_GROUPS = ["week", "month"] as const;
+/** `long`: a row per date and quote. `wide`: a row per date with a column per quote. */
+export const FRANKFURTER_SHAPES = ["long", "wide"] as const;
+
+const currencyCode = z.enum(FRANKFURTER_CURRENCIES, { error: "Choose currencies from the list." });
+
+/** The same calendar day a year later (29 February gives 1 March). */
+function oneYearAfter(date: string): string {
+  const day = new Date(`${date}T00:00:00Z`);
+  day.setUTCFullYear(day.getUTCFullYear() + 1);
+  return day.toISOString().slice(0, 10);
+}
+
+/** Frankfurter parameters: a base, the quotes to price it in, a date range, and the table shape. */
+export const frankfurterParamsSchema = z
+  .strictObject({
+    base: currencyCode,
+    quotes: z
+      .array(currencyCode, { error: "Choose at least one quote currency." })
+      .min(1, { error: "Choose at least one quote currency." })
+      .max(FRANKFURTER_MAX_QUOTES, {
+        error: `Choose at most ${FRANKFURTER_MAX_QUOTES} quote currencies.`,
+      })
+      .refine((codes) => new Set(codes).size === codes.length, {
+        error: "Choose each quote currency once.",
+      }),
+    from: isoDate.refine((date) => date >= FRANKFURTER_EARLIEST_DATE, {
+      error: `Choose a start date on or after ${FRANKFURTER_EARLIEST_DATE}.`,
+    }),
+    to: isoDate,
+    group: z.enum(FRANKFURTER_GROUPS, { error: "Choose weekly or monthly." }).optional(),
+    shape: z.enum(FRANKFURTER_SHAPES, { error: "Choose the long or wide shape." }),
+  })
+  .superRefine((params, ctx) => {
+    if (params.quotes.includes(params.base)) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["quotes"],
+        message: "Choose quote currencies other than the base.",
+      });
+    }
+    if (params.to < params.from) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["to"],
+        message: "Choose an end date on or after the start date.",
+      });
+    } else if (params.to > oneYearAfter(params.from)) {
+      ctx.addIssue({ code: "custom", path: ["to"], message: "Choose a range of at most 1 year." });
+    }
+  });
+export type FrankfurterParams = z.infer<typeof frankfurterParamsSchema>;

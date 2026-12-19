@@ -1,0 +1,16 @@
+[
+  { "date": "2026-11-02", "base": "EUR", "quote": "GBP", "rate": 0.83454 },
+  { "date": "2026-11-02", "base": "EUR", "quote": "USD", "rate": 1.1186 },
+  { "date": "2026-11-03", "base": "EUR", "quote": "GBP", "rate": 0.83425 },
+  { "date": "2026-11-03", "base": "EUR", "quote": "USD", "rate": 1.119 },
+  { "date": "2026-11-04", "base": "EUR", "quote": "GBP", "rate": 0.83402 },
+  { "date": "2026-11-04", "base": "EUR", "quote": "USD", "rate": 1.1224 },
+  { "date": "2026-11-05", "base": "EUR", "quote": "GBP", "rate": 0.83469 },
+  { "date": "2026-11-05", "base": "EUR", "quote": "USD", "rate": 1.1248 },
+  { "date": "2026-11-06", "base": "EUR", "quote": "GBP", "rate": 0.83443 },
+  { "date": "2026-11-06", "base": "EUR", "quote": "USD", "rate": 1.1208 },
+  { "date": "2026-11-07", "base": "EUR", "quote": "GBP", "rate": 0.83447 },
+  { "date": "2026-11-07", "base": "EUR", "quote": "USD", "rate": 1.1201 },
+  { "date": "2026-11-08", "base": "EUR", "quote": "GBP", "rate": 0.83446 },
+  { "date": "2026-11-08", "base": "EUR", "quote": "USD", "rate": 1.1193 }
+]

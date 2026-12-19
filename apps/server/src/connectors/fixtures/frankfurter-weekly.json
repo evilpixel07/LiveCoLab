@@ -1,0 +1,8 @@
+[
+  { "date": "2026-11-02", "base": "EUR", "quote": "GBP", "rate": 0.83424 },
+  { "date": "2026-11-02", "base": "EUR", "quote": "USD", "rate": 1.1209 },
+  { "date": "2026-11-09", "base": "EUR", "quote": "GBP", "rate": 0.83535 },
+  { "date": "2026-11-09", "base": "EUR", "quote": "USD", "rate": 1.114 },
+  { "date": "2026-11-16", "base": "EUR", "quote": "GBP", "rate": 0.83469 },
+  { "date": "2026-11-16", "base": "EUR", "quote": "USD", "rate": 1.0997 }
+]
