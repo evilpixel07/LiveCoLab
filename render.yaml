@@ -1,5 +1,5 @@
 # Render Blueprint: one Node web service and one Render Postgres database.
-# Reference: https://render.com/docs/blueprint-spec. Setup steps are in README.md (Deployment).
+# Reference: https://render.com/docs/blueprint-spec.
 services:
   - type: web
     name: livecolab
