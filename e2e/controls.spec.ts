@@ -466,6 +466,22 @@ test("any value can be found and chosen, also outside the first 200", async ({
       await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
     ).toBe(true);
     await attachScreenshot(page, testInfo, "value search phone");
+    // Scrolled under the header, neither the slider nor the open list covers it.
+    const covering = await page.evaluate(() => {
+      const header = document.querySelector("header")?.getBoundingClientRect();
+      if (header === undefined) return ["no header"];
+      return [".range-thumb-top", ".range-slider input", ".value-picker-popup"].filter((part) => {
+        const element = document.querySelector(part);
+        if (element === null) return part !== ".range-thumb-top";
+        const middle = header.top + header.height / 2;
+        window.scrollBy(0, element.getBoundingClientRect().top - middle + 10);
+        const { left, right } = element.getBoundingClientRect();
+        return [left + 10, (left + right) / 2, right - 10].some(
+          (x) => document.elementFromPoint(x, middle)?.closest("header") === null,
+        );
+      });
+    });
+    expect(covering).toEqual([]);
     await page.getByRole("option", { name: "City 445" }).click();
     await expect(field).toHaveValue("City 445");
   } finally {
