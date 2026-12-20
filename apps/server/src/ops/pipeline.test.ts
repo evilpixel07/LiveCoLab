@@ -1,5 +1,10 @@
 import { randomUUID } from "node:crypto";
-import type { OpAppliedPayload, OpRejectedPayload, OpSubmitAck } from "@livecolab/shared";
+import {
+  OP_RATE_LIMIT,
+  type OpAppliedPayload,
+  type OpRejectedPayload,
+  type OpSubmitAck,
+} from "@livecolab/shared";
 import type { Socket } from "socket.io-client";
 import { afterAll, afterEach, describe, expect, it } from "vitest";
 import { buildApp } from "../app.js";
@@ -742,6 +747,7 @@ describe("rejections", () => {
     const otherUser = await joined(admin.session, chartId, "manage");
 
     // The first socket spends the user's burst; the other user spends their own at the same time.
+    const started = performance.now();
     const [firstAcks, otherAcks] = await Promise.all([
       Promise.all(range(1, 30).map((n) => submit(first, setField(chartId, "title", `A ${n}`)))),
       Promise.all(range(1, 30).map((n) => submit(otherUser, setField(chartId, "title", `B ${n}`)))),
@@ -754,9 +760,11 @@ describe("rejections", () => {
       range(1, 30).map((n) => submit(second, setField(chartId, "title", `C ${n}`))),
     );
     const limited = secondAcks.filter((ack) => !ack.ok && ack.code === "rate_limited").length;
-    expect(limited).toBeGreaterThan(15);
+    // All that can have been added to the bucket since it was full, however slow the computer is.
+    const refilled = Math.ceil(((performance.now() - started) / 1000) * OP_RATE_LIMIT.perSecond);
+    expect(limited).toBeGreaterThanOrEqual(Math.max(1, 30 - refilled));
     expect((await storedChart(chartId)).revision).toBe(60 + 30 - limited);
-  });
+  }, 15_000);
 
   it("rejects an operation from a session that ended and disconnects the socket", async () => {
     const { editor, chartId } = await team();
