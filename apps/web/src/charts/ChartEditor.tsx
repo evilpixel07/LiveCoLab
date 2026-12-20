@@ -1,8 +1,9 @@
 import {
+  AGGREGATES,
   CHART_TYPES,
   chartTitleSchema,
-  type ChartType,
   type DatasetColumn,
+  type FilterCondition,
 } from "@livecolab/shared";
 import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "react-router";
@@ -12,6 +13,7 @@ import {
   EmptyState,
   FailedState,
   LoadingSkeleton,
+  NoMatchingRows,
   SaveStatus,
   ViewOnlyBadge,
 } from "../components/states";
@@ -20,7 +22,7 @@ import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
 import { renderChart, type ChartOption } from "../render/chart";
-import type { ChartTheme, RenderResult } from "../render/common";
+import type { ChartData, ChartTheme, RenderResult } from "../render/common";
 import {
   FULL_RANGES,
   canZoomIn,
@@ -35,10 +37,12 @@ import {
 import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { ChartAccessDialog } from "./ChartAccessDialog";
+import { ChartFilters } from "./ChartFilters";
 import { CommitInput } from "./CommitInput";
 import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
-import { MISSING_TEXT } from "./configure";
+import { AGGREGATE_LABELS, CONFIGURE_FIELDS, MISSING_TEXT, configValues } from "./configure";
+import { filterRows, sharedFilters } from "./filters";
 import { loadDatasetRows } from "../datasets/pipeline";
 import { SourceStatus } from "../datasets/SourceStatus";
 import { StepChips } from "../datasets/StepChips";
@@ -76,6 +80,8 @@ const LOADING_VIEW: ChartView = {
   message: null,
 };
 
+const NO_FILTERS: readonly FilterCondition[] = [];
+
 const noSubscription = () => () => undefined;
 const loadingView = () => LOADING_VIEW;
 
@@ -85,22 +91,41 @@ function listText(items: readonly string[]): string {
   return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
 }
 
-/** The chart's drawing, the mappings it still needs, or where the dataset's steps stopped. */
-type DrawResult = RenderResult<ChartOption> | { kind: "steps"; message: string };
+/**
+ * The chart's drawing, the mappings it still needs, where the dataset's steps stopped, or that
+ * the filters hide every row.
+ */
+type DrawResult =
+  RenderResult<ChartOption> | { kind: "steps"; message: string } | { kind: "noRows" };
 
 interface Drawing {
   result: DrawResult;
   theme: ChartTheme;
   /** The columns the chart can map: the dataset's, after its transformation steps. */
   columns: readonly DatasetColumn[];
+  /** The rows the shared filters let through, which "My view" chooses from; none without data. */
+  rows: ChartData["rows"];
+  /** Rows in the chart, and before any filter. */
+  counts: { shown: number; all: number };
 }
 
-/** The chart drawn from its dataset's transformed rows; shared by the canvas and Configure. */
-function useDrawing(chart: ChartState | null): Drawing | null {
+const NO_ROWS = { rows: [], counts: { shown: 0, all: 0 } };
+
+/**
+ * The chart drawn from its dataset's transformed rows, after the shared filters and this viewer's
+ * own (`mine`); shared by the canvas and Configure.
+ */
+function useDrawing(chart: ChartState | null, mine: readonly FilterCondition[]): Drawing | null {
   const theme = useMemo(() => readChartTheme(), []);
-  return useMemo(() => {
+  // Apart from the drawing, so that moving a slider does not run the dataset's steps again.
+  const base = useMemo(() => {
     if (chart === null) return null;
     const data = chartData(chart);
+    return { data, rows: data.ok ? filterRows(data, sharedFilters(chart.config)) : [] };
+  }, [chart]);
+  return useMemo(() => {
+    if (chart === null || base === null) return null;
+    const { data } = base;
     if (!data.ok) {
       const { stepId, stepIndex, message } = data.error;
       return {
@@ -110,13 +135,23 @@ function useDrawing(chart: ChartState | null): Drawing | null {
         },
         theme,
         columns: chart.columns,
+        ...NO_ROWS,
       };
     }
     const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const { type, config } = chart;
-    const result = renderChart(type, config, data, theme, { animation });
-    return { result, theme, columns: data.columns };
-  }, [chart, theme]);
+    const { columns, rows: allRows } = data;
+    const rows = filterRows({ columns, rows: base.rows }, mine);
+    const drawn = renderChart(type, config, { columns, rows, allRows }, theme, { animation });
+    const hidden = drawn.kind === "chart" && rows.length === 0 && allRows.length > 0;
+    return {
+      result: hidden ? { kind: "noRows" } : drawn,
+      theme,
+      columns,
+      rows: base.rows,
+      counts: { shown: rows.length, all: allRows.length },
+    };
+  }, [chart, base, mine, theme]);
 }
 
 /** The chart, or an empty state naming the mappings it still needs or the step that failed. */
@@ -126,13 +161,21 @@ function ChartDrawing({
   ranges,
   onRanges,
   wheelZoom,
+  clear,
 }: {
   result: DrawResult;
   theme: ChartTheme;
   ranges: ZoomRanges;
   onRanges: (ranges: ZoomRanges) => void;
   wheelZoom: boolean;
+  /** What this person can clear when the filters hide every row. */
+  clear: { label: string; onClear: () => void } | null;
 }) {
+  if (result.kind === "noRows") {
+    return (
+      <NoMatchingRows onClearFilters={clear?.onClear ?? null} clearLabel={clear?.label ?? ""} />
+    );
+  }
   if (result.kind === "steps") {
     return (
       <EmptyState title="The data steps cannot run" headingLevel={3}>
@@ -248,39 +291,94 @@ function ZoomControls({
   );
 }
 
-/** The compact chart toolbar: the chart type, changed with one `setField` operation, and zoom. */
+/** A toolbar drop-down for a setting everyone shares. */
+function ToolbarSelect({
+  label,
+  value,
+  options,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  value: string;
+  options: readonly { value: string; label: string }[];
+  disabled: boolean;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <label className="chart-toolbar-field">
+      <span className="field-label">{label}</span>
+      <select
+        className="field-input chart-toolbar-select"
+        value={value}
+        disabled={disabled}
+        onChange={(event) => onChange(event.target.value)}
+      >
+        {options.map((option) => (
+          <option key={option.value} value={option.value}>
+            {option.label}
+          </option>
+        ))}
+      </select>
+    </label>
+  );
+}
+
+/**
+ * The compact chart toolbar: the chart type, the series field, and the aggregation, each changed
+ * for everyone with one `setField` operation (AC-EXP-03-3), and zoom. Viewers see the drop-downs
+ * disabled with a view-only label.
+ */
 function ChartToolbar({
-  type,
+  chart: { type, config },
+  columns,
+  canEdit,
   editable,
   onEdit,
   children,
 }: {
-  type: ChartType;
+  chart: ChartState;
+  columns: readonly DatasetColumn[];
+  canEdit: boolean;
   editable: boolean;
   onEdit: (edit: ChartEdit) => string | null;
   children: ReactNode;
 }) {
-  const id = useId();
+  const { series, aggregate } = configValues(config);
+  const fields = CONFIGURE_FIELDS[type].Data;
+  const set = (target: "type" | "encoding.series" | "encoding.aggregate", value: string | null) =>
+    onEdit({ kind: "setField", target, value });
   return (
     <div className="chart-toolbar">
-      <label className="field-label" htmlFor={id}>
-        Chart type
-      </label>
-      <select
-        id={id}
-        className="field-input chart-toolbar-select"
+      <ToolbarSelect
+        label="Chart type"
         value={type}
+        options={CHART_TYPES.map((value) => ({ value, label: CHART_TYPE_LABELS[value] }))}
         disabled={!editable}
-        onChange={(event) =>
-          onEdit({ kind: "setField", target: "type", value: event.target.value })
-        }
-      >
-        {CHART_TYPES.map((value) => (
-          <option key={value} value={value}>
-            {CHART_TYPE_LABELS[value]}
-          </option>
-        ))}
-      </select>
+        onChange={(value) => set("type", value)}
+      />
+      {fields.includes("series") ? (
+        <ToolbarSelect
+          label="Series"
+          value={columns.some(({ id }) => id === series) ? (series ?? "") : ""}
+          options={[
+            { value: "", label: "None" },
+            ...columns.map(({ id, name }) => ({ value: id, label: name })),
+          ]}
+          disabled={!editable}
+          onChange={(value) => set("encoding.series", value === "" ? null : value)}
+        />
+      ) : null}
+      {fields.includes("aggregate") ? (
+        <ToolbarSelect
+          label="Aggregation"
+          value={aggregate}
+          options={AGGREGATES.map((value) => ({ value, label: AGGREGATE_LABELS[value] }))}
+          disabled={!editable}
+          onChange={(value) => set("encoding.aggregate", value)}
+        />
+      ) : null}
+      {canEdit ? null : <ViewOnlyBadge />}
       {children}
     </div>
   );
@@ -334,15 +432,22 @@ function DatasetSteps({ chart }: { chart: ChartState }) {
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
-  drawing: { result, theme },
+  drawing: { result, theme, columns, rows, counts },
+  canEdit,
   editable,
   canRefresh,
+  mine,
+  onMine,
   onEdit,
 }: {
   chart: ChartState;
   drawing: Drawing;
+  canEdit: boolean;
   editable: boolean;
   canRefresh: boolean;
+  /** This viewer's own filters, "My view". */
+  mine: readonly FilterCondition[];
+  onMine: (filters: readonly FilterCondition[]) => void;
   onEdit: (edit: ChartEdit) => string | null;
 }) {
   const titleId = useId();
@@ -352,6 +457,11 @@ function ChartCanvas({
     result.kind === "chart" ? result.exploration.zoomAxes : null,
   );
   const [wheelZoom, setWheelZoom] = useState(false);
+  const saveShared = (filters: readonly FilterCondition[]) =>
+    onEdit({ kind: "setField", target: "filters.shared", value: filters });
+  let clear = null;
+  if (mine.length > 0) clear = { label: "Clear my filters", onClear: () => onMine([]) };
+  else if (editable) clear = { label: "Clear filters for everyone", onClear: () => saveShared([]) };
 
   return (
     <div className="chart-editor">
@@ -377,7 +487,13 @@ function ChartCanvas({
           Up to 80 characters. Press Enter to save.
         </span>
       </div>
-      <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit}>
+      <ChartToolbar
+        chart={chart}
+        columns={columns}
+        canEdit={canEdit}
+        editable={editable}
+        onEdit={onEdit}
+      >
         {result.kind === "chart" ? (
           <ZoomControls
             axes={result.exploration.zoomAxes}
@@ -388,6 +504,20 @@ function ChartCanvas({
           />
         ) : null}
       </ChartToolbar>
+      {result.kind === "steps" ? null : (
+        <ChartFilters
+          config={chart.config}
+          columns={columns}
+          rows={rows}
+          shared={sharedFilters(chart.config)}
+          mine={mine}
+          counts={counts}
+          canEdit={canEdit}
+          editable={editable}
+          onMine={onMine}
+          onShared={saveShared}
+        />
+      )}
       {chart.datasetSource === null ? null : (
         <SourceStatus
           key={chart.datasetId}
@@ -402,6 +532,7 @@ function ChartCanvas({
         ranges={ranges}
         onRanges={setRanges}
         wheelZoom={wheelZoom}
+        clear={clear}
       />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
@@ -484,7 +615,11 @@ export function ChartEditorPage({
     ) : null;
 
   const chart = view.status === "ready" ? view.chart : null;
-  const drawing = useDrawing(chart);
+  // "My view" (AC-EXP-03-1): this viewer's own filters, in the page only, for one chart and data.
+  const viewKey = `${chartId} ${chart?.datasetId ?? ""}`;
+  const [myView, setMyView] = useState({ key: "", filters: NO_FILTERS });
+  const mine = myView.key === viewKey ? myView.filters : NO_FILTERS;
+  const drawing = useDrawing(chart, mine);
   const onEdit = (edit: ChartEdit) => {
     if (store === null) return null;
     const outcome = store.edit(edit);
@@ -555,8 +690,11 @@ export function ChartEditorPage({
         <ChartCanvas
           chart={view.chart}
           drawing={drawing}
+          canEdit={canEdit}
           editable={editable}
           canRefresh={canRefresh}
+          mine={mine}
+          onMine={(filters) => setMyView({ key: viewKey, filters })}
           onEdit={onEdit}
         />
       </>

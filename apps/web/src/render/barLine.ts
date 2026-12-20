@@ -10,6 +10,7 @@ import {
   label,
   numeric,
   schemeColors,
+  seriesSplits,
   type Aggregate,
   type ChartData,
   type ChartTheme,
@@ -70,10 +71,13 @@ export function renderBarLine(
   const seriesOf = (row: (typeof rows)[number]) =>
     seriesColumn === undefined ? null : label(row.data[seriesColumn.id]);
   const categories = aggregate === "none" ? rows.map(xOf) : distinct(rows.map(xOf));
-  const splits = seriesColumn === undefined ? [null] : distinct(rows.map((r) => seriesOf(r) ?? ""));
+  const splits =
+    seriesColumn === undefined
+      ? [{ split: null, place: 0, places: 1 }]
+      : seriesSplits(data, seriesOf);
 
-  const series = values.flatMap((y) =>
-    splits.map((split) => {
+  const series = values.flatMap((y, yIndex) =>
+    splits.map(({ split, place, places }) => {
       const name = split === null ? y.name : values.length > 1 ? `${y.name} · ${split}` : split;
       const inSplit = (row: (typeof rows)[number]) => split === null || seriesOf(row) === split;
       const points =
@@ -89,7 +93,12 @@ export function renderBarLine(
               ),
             );
       // A count is a number of rows, whatever the column measures.
-      return { name, points, unit: aggregate === "count" ? undefined : y.unit };
+      return {
+        name,
+        points,
+        unit: aggregate === "count" ? undefined : y.unit,
+        place: yIndex * places + place,
+      };
     }),
   );
 
@@ -133,7 +142,7 @@ export function renderBarLine(
       axisLabel: axisText,
       nameTextStyle: axisText,
     },
-    series: series.map(({ name, points }, index) => {
+    series: series.map(({ name, points, place: index }) => {
       const color = colors[index % colors.length] ?? theme.text;
       if (type === "bar") {
         const bar: BarSeriesOption = {

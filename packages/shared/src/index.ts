@@ -58,6 +58,7 @@ export {
   CHART_CONFIG_SCHEMAS,
   COLOR_SCHEMES,
   HEATMAP_SCALES,
+  MAX_SHARED_FILTERS,
   MAX_Y_COLUMNS,
   axisLabelSchema,
   filterConditionSchema,

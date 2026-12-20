@@ -15,6 +15,7 @@ import {
   label,
   numeric,
   schemeColors,
+  seriesSplits,
   type ChartData,
   type ChartTheme,
   type MissingMapping,
@@ -71,13 +72,17 @@ export function renderScatter(
   const rows = data.rows;
   const seriesOf = (row: (typeof rows)[number]) =>
     seriesColumn === undefined ? null : label(row.data[seriesColumn.id]);
-  const splits = seriesColumn === undefined ? [null] : distinct(rows.map((r) => seriesOf(r) ?? ""));
+  const splits =
+    seriesColumn === undefined
+      ? [{ split: null, place: 0, places: 1 }]
+      : seriesSplits(data, seriesOf);
   const colors = schemeColors(theme, settings.colorScheme);
   const legendVisible = settings.legend?.visible !== false;
   const xName = settings.axes?.x?.label || xColumn.name;
   const yName = settings.axes?.y?.label || values.map((y) => y.name).join(", ");
-  const series = values.flatMap((y) =>
-    splits.map((split) => ({
+  const series = values.flatMap((y, yIndex) =>
+    splits.map(({ split, place, places }) => ({
+      place: yIndex * places + place,
       name: split === null ? y.name : values.length > 1 ? `${y.name} · ${split}` : split,
       column: y,
       points: rows.flatMap((row) => {
@@ -123,7 +128,7 @@ export function renderScatter(
       splitLine: { lineStyle: { color: theme.gridline } },
       ...axis,
     },
-    series: series.map(({ name, points }, index) => ({
+    series: series.map(({ name, points, place: index }) => ({
       type: "scatter",
       name,
       data: points,

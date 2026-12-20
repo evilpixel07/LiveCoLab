@@ -339,12 +339,9 @@ test("tooltips name the series, value, and unit for the mouse and the keyboard",
   await page.mouse.move(0, 0);
 
   // Tabbing in reads the first bar; the arrow keys go on, and Escape closes the tooltip.
-  await button(page, "Zoom in").focus();
+  // The data source's Refresh button is the last control before the chart.
+  await button(page, "Refresh").focus();
   await page.keyboard.press("Tab");
-  await page.keyboard.press("Tab");
-  if (!(await plot(page).evaluate((element) => element === document.activeElement))) {
-    await page.keyboard.press("Tab");
-  }
   await expect(plot(page)).toBeFocused();
   await expect(tooltip(page)).toHaveText("Date: 2026-10-01Max temperature10.5 °C");
   await page.keyboard.press("ArrowRight");

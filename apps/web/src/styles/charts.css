@@ -223,9 +223,16 @@
   border-bottom: 1px solid var(--color-border);
 }
 
+.chart-toolbar-field {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
 .chart-toolbar-select {
   width: auto;
-  min-width: 160px;
+  min-width: 120px;
+  max-width: 200px;
 }
 
 /* The Configure inspector: Data, Axes, and Appearance groups of settings. */
@@ -378,4 +385,166 @@
 
 .access-table .field-input {
   min-width: 200px;
+}
+
+/* The chart's filters: a range slider and a drop-down for "My view", and every filter's chip. */
+.chart-filters {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  outline: none;
+}
+
+.chart-filter-row,
+.chart-filter,
+.chart-filter-field,
+.chart-filter-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.chart-filter-row {
+  gap: var(--space-3) var(--space-6);
+}
+
+.chart-filter .field-input {
+  width: auto;
+  max-width: 200px;
+}
+
+.chart-filter-actions {
+  margin-left: auto;
+}
+
+.chart-filter-actions [aria-disabled="true"],
+.chart-filters .step-chip-remove[aria-disabled="true"] {
+  color: var(--color-text-muted);
+  cursor: not-allowed;
+  opacity: 0.6;
+}
+
+.chart-filter-note {
+  margin: 0;
+}
+
+/* Two range inputs over one track. Only their thumbs take the pointer. */
+.range-slider {
+  --thumb: 20px;
+  position: relative;
+  width: 200px;
+  height: var(--control-height);
+}
+
+.range-track {
+  position: absolute;
+  top: calc(50% - 2px);
+  right: calc(var(--thumb) / 2);
+  left: calc(var(--thumb) / 2);
+  height: 4px;
+  border-radius: 2px;
+  background: var(--color-control-border);
+}
+
+.range-fill {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  border-radius: 2px;
+  background: var(--color-primary);
+}
+
+.range-slider input {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  margin: 0;
+  appearance: none;
+  background: transparent;
+  pointer-events: none;
+}
+
+.range-slider .range-thumb-top {
+  z-index: 1;
+}
+
+.range-slider input::-webkit-slider-runnable-track {
+  background: transparent;
+}
+
+.range-slider input::-moz-range-track {
+  background: transparent;
+}
+
+.range-slider input::-webkit-slider-thumb {
+  width: var(--thumb);
+  height: var(--thumb);
+  appearance: none;
+  border: 2px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.range-slider input::-moz-range-thumb {
+  box-sizing: border-box;
+  width: var(--thumb);
+  height: var(--thumb);
+  border: 2px solid var(--color-primary);
+  border-radius: 50%;
+  background: var(--color-surface);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.range-slider input:disabled::-webkit-slider-thumb {
+  border-color: var(--color-control-border);
+  cursor: not-allowed;
+}
+
+.range-slider input:disabled::-moz-range-thumb {
+  border-color: var(--color-control-border);
+  cursor: not-allowed;
+}
+
+.range-text {
+  min-width: 96px;
+}
+
+/* A finger needs the whole touch target; the drawn circle stays inside it. */
+@media (max-width: 1023px), (pointer: coarse) {
+  .range-slider {
+    --thumb: var(--touch-target);
+    width: min(280px, 100%);
+  }
+
+  .range-slider input::-webkit-slider-thumb {
+    border: 12px solid transparent;
+    background: radial-gradient(
+        circle,
+        var(--color-surface) 7px,
+        var(--color-primary) 8px 10px,
+        transparent 11px
+      )
+      border-box;
+  }
+
+  .range-slider input::-moz-range-thumb {
+    border: 12px solid transparent;
+    background: radial-gradient(
+        circle,
+        var(--color-surface) 7px,
+        var(--color-primary) 8px 10px,
+        transparent 11px
+      )
+      border-box;
+  }
+
+  .chart-filters .step-chip-remove {
+    width: var(--touch-target);
+    height: var(--touch-target);
+  }
 }

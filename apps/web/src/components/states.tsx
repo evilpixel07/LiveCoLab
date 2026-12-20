@@ -94,12 +94,17 @@ export function EmptyState({
   );
 }
 
-/** Shown when filters hide every row. The filters stay visible; this offers Clear filters. */
+/**
+ * Shown when filters hide every row. The filters stay visible; this offers Clear filters, unless
+ * the filters are not this person's to clear.
+ */
 export function NoMatchingRows({
   onClearFilters,
+  clearLabel = "Clear filters",
   headingLevel = 3,
 }: {
-  onClearFilters: () => void;
+  onClearFilters: (() => void) | null;
+  clearLabel?: string;
   headingLevel?: HeadingLevel;
 }) {
   return (
@@ -108,9 +113,11 @@ export function NoMatchingRows({
       title="No matching rows"
       headingLevel={headingLevel}
       actions={
-        <button type="button" className="button" onClick={onClearFilters}>
-          Clear filters
-        </button>
+        onClearFilters === null ? undefined : (
+          <button type="button" className="button" onClick={onClearFilters}>
+            {clearLabel}
+          </button>
+        )
       }
     >
       <p>No rows match the current filters.</p>

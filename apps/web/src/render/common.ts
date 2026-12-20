@@ -23,6 +23,8 @@ export const SERIES_COLORS = ["indigo", "teal", "orange", "raspberry", "blue"] a
 export interface ChartData {
   columns: readonly DatasetColumn[];
   rows: readonly { id: string; data: Readonly<Record<string, CellValue>> }[];
+  /** The rows before any filter, when some are hidden: a series keeps its color and marker. */
+  allRows?: ChartData["rows"];
 }
 
 /**
@@ -76,6 +78,21 @@ export function schemeColors(theme: ChartTheme, scheme: string | undefined): rea
 
 export function distinct(values: readonly string[]): string[] {
   return [...new Set(values)];
+}
+
+/**
+ * The series a split makes, each with its place among those of the unfiltered data, which picks
+ * its color, marker, and line style.
+ */
+export function seriesSplits(
+  { rows, allRows }: ChartData,
+  seriesOf: (row: ChartData["rows"][number]) => string | null,
+): { split: string | null; place: number; places: number }[] {
+  const present = new Set(rows.map(seriesOf));
+  const all = [...new Set((allRows ?? rows).map(seriesOf))];
+  return all.flatMap((split, place) =>
+    present.has(split) ? [{ split, place, places: all.length }] : [],
+  );
 }
 
 /** Looks a column up by ID; undefined when unset or not in the data. */
