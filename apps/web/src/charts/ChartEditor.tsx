@@ -54,6 +54,7 @@ import {
   type ChartEdit,
   type ChartState,
   type ChartView,
+  type EditOutcome,
 } from "./store";
 
 /** Comments and History until their tasks fill them. */
@@ -78,6 +79,8 @@ const LOADING_VIEW: ChartView = {
   connection: "online",
   paused: false,
   message: null,
+  revision: 0,
+  savingFilters: false,
 };
 
 const NO_FILTERS: readonly FilterCondition[] = [];
@@ -438,6 +441,9 @@ function ChartCanvas({
   canRefresh,
   mine,
   onMine,
+  onApplied,
+  savingFilters,
+  onShared,
   onEdit,
 }: {
   chart: ChartState;
@@ -448,6 +454,14 @@ function ChartCanvas({
   /** This viewer's own filters, "My view". */
   mine: readonly FilterCondition[];
   onMine: (filters: readonly FilterCondition[]) => void;
+  /** These are now shared, so they leave "My view"; any changed since stay. */
+  onApplied: (filters: readonly FilterCondition[]) => void;
+  savingFilters: boolean;
+  /** Saves the shared filters against the revision on screen; gives why it could not be sent. */
+  onShared: (
+    filters: readonly FilterCondition[],
+    onOutcome: (outcome: EditOutcome) => void,
+  ) => string | null;
   onEdit: (edit: ChartEdit) => string | null;
 }) {
   const titleId = useId();
@@ -457,11 +471,27 @@ function ChartCanvas({
     result.kind === "chart" ? result.exploration.zoomAxes : null,
   );
   const [wheelZoom, setWheelZoom] = useState(false);
-  const saveShared = (filters: readonly FilterCondition[]) =>
-    onEdit({ kind: "setField", target: "filters.shared", value: filters });
+  const [filterError, setFilterError] = useState<string | null>(null);
+  const shared = sharedFilters(chart.config);
+  /** Saves the shared filters against the ones on screen, or says why they were not saved. */
+  const saveShared = (
+    filters: readonly FilterCondition[],
+    conflict: string,
+    onSaved?: () => void,
+  ) =>
+    setFilterError(
+      onShared(filters, (outcome) => {
+        setFilterError(outcome.ok ? null : outcome.conflict ? conflict : outcome.message);
+        if (outcome.ok) onSaved?.();
+      }),
+    );
+  const NOT_REMOVED =
+    "Another editor changed the filters for everyone first, so nothing was removed. The latest ones are shown here.";
   let clear = null;
   if (mine.length > 0) clear = { label: "Clear my filters", onClear: () => onMine([]) };
-  else if (editable) clear = { label: "Clear filters for everyone", onClear: () => saveShared([]) };
+  else if (editable && !savingFilters) {
+    clear = { label: "Clear filters for everyone", onClear: () => saveShared([], NOT_REMOVED) };
+  }
 
   return (
     <div className="chart-editor">
@@ -509,13 +539,28 @@ function ChartCanvas({
           config={chart.config}
           columns={columns}
           rows={rows}
-          shared={sharedFilters(chart.config)}
+          shared={shared}
           mine={mine}
           counts={counts}
           canEdit={canEdit}
           editable={editable}
           onMine={onMine}
-          onShared={saveShared}
+          saving={savingFilters}
+          error={filterError}
+          onError={setFilterError}
+          onApply={(next, applied) =>
+            saveShared(
+              next,
+              "Another editor changed the filters for everyone first, so yours were not applied. The latest ones are shown here, and yours are still in My view. Review them, then apply again.",
+              () => onApplied(applied),
+            )
+          }
+          onRemoveShared={(index) =>
+            saveShared(
+              shared.filter((_, at) => at !== index),
+              NOT_REMOVED,
+            )
+          }
         />
       )}
       {chart.datasetSource === null ? null : (
@@ -695,6 +740,18 @@ export function ChartEditorPage({
           canRefresh={canRefresh}
           mine={mine}
           onMine={(filters) => setMyView({ key: viewKey, filters })}
+          onApplied={(applied) =>
+            setMyView(({ key, filters }) => ({
+              key,
+              filters: filters.filter((filter) => !applied.includes(filter)),
+            }))
+          }
+          savingFilters={view.savingFilters}
+          onShared={(value, onOutcome) => {
+            const edit = { kind: "setField", target: "filters.shared", value } as const;
+            const result = store.edit(edit, { reviewed: view.revision, onOutcome });
+            return result.ok ? null : result.error;
+          }}
           onEdit={onEdit}
         />
       </>

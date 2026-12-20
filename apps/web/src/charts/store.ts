@@ -126,6 +126,10 @@ export interface ChartView {
   paused: boolean;
   /** A short notice about edits that were not saved: which field and why, or how many. */
   message: string | null;
+  /** The chart revision `chart` shows: what a save of the shared filters was reviewed at. */
+  revision: number;
+  /** Shared filters are being saved. Until then `chart` shows the ones everyone has. */
+  savingFilters: boolean;
 }
 
 /** An edit as the editor asks for it; the store adds the IDs and the base revision. */
@@ -136,6 +140,22 @@ export type ChartEdit =
   | { kind: "deleteRow"; rowId: string };
 
 export type EditResult = { ok: true } | { ok: false; error: string };
+
+/** How an edit ended on the server. `conflict`: someone else changed the same setting first. */
+export type EditOutcome = { ok: true } | { ok: false; conflict: boolean; message: string };
+
+export interface EditOptions {
+  /** The revision the editor reviewed; the last confirmed one when left out. */
+  reviewed?: number;
+  /**
+   * Called once when the server saved or refused the edit; the store then shows no notice of its
+   * own. Not called when the whole queue is dropped because the user lost access.
+   */
+  onOutcome?: (outcome: EditOutcome) => void;
+}
+
+/** Shared filters are saved as a whole and against a version, so only one save at a time. */
+const savesFilters = (op: OpSubmitPayload) => op.target === "filters.shared";
 
 /** The socket events the store uses, so tests can drive it without a server. */
 export interface ChartChannel {
@@ -240,6 +260,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
   invalid: "the value isn’t allowed",
   stale_after_restore: "the chart was restored to an earlier version",
   target_missing: "the row no longer exists",
+  conflict: "another editor changed them first",
   rate_limited: "too many edits at once, so try again in a moment",
   unauthenticated: "your session ended",
   unavailable: "the server couldn’t save it, so try again",
@@ -248,6 +269,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
 const VIEW_ONLY = "You can only view this chart.";
 const READ_ONLY_DATASET = "This dataset comes from a public source and can’t be edited.";
 const PAUSED = "Editing is paused until your waiting edits are saved.";
+const FILTERS_SAVING = "The last change to the filters for everyone is still being saved.";
 const ROWS_LOADING = "The rows are still loading. Try again in a moment.";
 const NOW_VIEW_ONLY = "you can now only view this chart";
 const NO_ACCESS = "you no longer have access to this chart";
@@ -411,6 +433,8 @@ export class ChartStore {
   private revision = 0;
   private datasetRevision = 0;
   private pending: OpSubmitPayload[];
+  /** Who waits for a pending operation's outcome, by `opId`. */
+  private readonly waiting = new Map<string, (outcome: EditOutcome) => void>();
   /** Pending operations already sent on the current connection. */
   private readonly sent = new Set<string>();
   /** Committed operations applied since the last snapshot. */
@@ -521,9 +545,10 @@ export class ChartStore {
   /**
    * Validates the edit with the shared operation schema (the server uses the same one), applies
    * it optimistically, queues it, and sends it when connected. An empty text cell becomes
-   * `null`. Refused at `PENDING_LIMIT` pending edits.
+   * `null`. Refused at `PENDING_LIMIT` pending edits. Shared filters are not applied
+   * optimistically, since the server may refuse them, and wait for the previous save to end.
    */
-  edit(edit: ChartEdit): EditResult {
+  edit(edit: ChartEdit, { reviewed, onOutcome }: EditOptions = {}): EditResult {
     const confirmed = this.confirmed;
     if (confirmed === null || this.level === null || this.level === "view") {
       return { ok: false, error: VIEW_ONLY };
@@ -534,6 +559,13 @@ export class ChartStore {
     }
     if (edit.kind !== "setField" && confirmed.rawRows !== "loaded") {
       return { ok: false, error: ROWS_LOADING };
+    }
+    if (
+      edit.kind === "setField" &&
+      edit.target === "filters.shared" &&
+      this.pending.some(savesFilters)
+    ) {
+      return { ok: false, error: FILTERS_SAVING };
     }
     const base = { opId: this.newOpId(), chartId: this.chartId };
     const dataset = {
@@ -546,7 +578,7 @@ export class ChartStore {
     let draft;
     switch (edit.kind) {
       case "setField":
-        draft = { ...base, baseRevision: this.revision, scope: "chart", ...edit };
+        draft = { ...base, baseRevision: reviewed ?? this.revision, scope: "chart", ...edit };
         break;
       case "setCell":
         draft = {
@@ -570,6 +602,7 @@ export class ChartStore {
     if (!parsed.success) return { ok: false, error: "That value isn’t allowed here." };
     const op = parsed.data;
     this.pending = [...this.pending, op];
+    if (onOutcome !== undefined) this.waiting.set(op.opId, onOutcome);
     this.persist();
     this.update();
     this.flush();
@@ -626,6 +659,7 @@ export class ChartStore {
       this.intake(committed);
       // The ack removed it from the queue even when it was held for a snapshot.
       this.update();
+      this.settle(op.opId, { ok: true });
     });
   }
 
@@ -909,6 +943,7 @@ export class ChartStore {
     const count = this.pending.length;
     if (count === 0) return;
     this.pending = [];
+    this.waiting.clear();
     this.sent.clear();
     this.persist();
     this.unsaved += count;
@@ -954,6 +989,14 @@ export class ChartStore {
     // The user's own operation can arrive before its ack, or in a replay after a lost ack.
     this.removePending(committed.opId);
     this.update();
+    this.settle(committed.opId, { ok: true });
+  }
+
+  /** Tells whoever waits for the operation how it ended, once. */
+  private settle(opId: string, outcome: EditOutcome): void {
+    const onOutcome = this.waiting.get(opId);
+    this.waiting.delete(opId);
+    onOutcome?.(outcome);
   }
 
   private onRejected(opId: string | null, code: OpRejectionCode): void {
@@ -961,13 +1004,18 @@ export class ChartStore {
     if (op === undefined) return;
     const what = this.describe(op);
     this.removePending(op.opId);
-    this.unsaved += 1;
     // An insert's missing target is the row it was placed after.
     const reason =
       op.kind === "insertRow" && code === "target_missing"
         ? "the row it followed was deleted"
         : REJECTION_REASONS[code];
     const detail = `Couldn’t save ${what}: ${reason}.`;
+    if (this.waiting.has(op.opId)) {
+      this.update();
+      this.settle(op.opId, { ok: false, conflict: code === "conflict", message: detail });
+      return;
+    }
+    this.unsaved += 1;
     this.message = this.unsaved === 1 ? detail : `${unsavedEdits(this.unsaved)}. Latest: ${detail}`;
     this.update();
   }
@@ -1010,11 +1058,16 @@ export class ChartStore {
     return {
       status: this.status,
       level: this.level,
-      chart: confirmed === null ? null : this.pending.reduce(applyChange, confirmed),
+      chart:
+        confirmed === null
+          ? null
+          : this.pending.filter((op) => !savesFilters(op)).reduce(applyChange, confirmed),
       pendingCount: this.pending.length,
       connection: this.online && !this.serverStopping ? "online" : "reconnecting",
       paused: this.pending.length >= PENDING_LIMIT,
       message: this.message,
+      revision: this.revision,
+      savingFilters: this.pending.some(savesFilters),
     };
   }
 

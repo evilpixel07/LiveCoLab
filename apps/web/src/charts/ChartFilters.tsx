@@ -1,27 +1,21 @@
-import {
-  MAX_SHARED_FILTERS,
-  type CellValue,
-  type DatasetColumn,
-  type FilterCondition,
-} from "@livecolab/shared";
-import { useId, useRef, useState } from "react";
+import { MAX_SHARED_FILTERS, type DatasetColumn, type FilterCondition } from "@livecolab/shared";
+import { useMemo, useRef, useState } from "react";
 import { AlertIcon, CloseIcon } from "../components/icons";
 import { describeStep } from "../datasets/steps";
-import { BLANK_LABEL, type ChartData } from "../render/common";
+import type { ChartData } from "../render/common";
 import { valueText } from "../render/explore";
 import { configValues } from "./configure";
 import {
   applyForEveryone,
   choiceCondition,
-  filterChoices,
+  columnValues,
   filterProblem,
   rangeCondition,
   rangeStops,
   rangeThumbs,
   withFilter,
 } from "./filters";
-
-type SetFilters = (filters: FilterCondition[]) => void;
+import { ValuePicker } from "./ValuePicker";
 
 /** One slider with two thumbs over a column's values in order, so each step is a real value. */
 function RangeSlider({
@@ -182,6 +176,8 @@ const isRange = ({ type }: DatasetColumn) => type === "number" || type === "date
  * The chart's filters (EXP-03). The slider and the drop-down change "My view", which stays in
  * this page: nothing is sent or stored. An editor can make it the shared filter of the chart
  * with "Apply for everyone", one `setField` operation; everyone sees shared filters as chips.
+ * The editor's own filters stay until that is saved, so they can be reviewed and applied again
+ * when someone else changed the shared ones first.
  */
 export function ChartFilters({
   config,
@@ -192,8 +188,12 @@ export function ChartFilters({
   counts,
   canEdit,
   editable,
+  saving,
+  error,
+  onError,
   onMine,
-  onShared,
+  onApply,
+  onRemoveShared,
 }: {
   config: Readonly<Record<string, unknown>>;
   columns: readonly DatasetColumn[];
@@ -205,15 +205,19 @@ export function ChartFilters({
   counts: { shown: number; all: number };
   canEdit: boolean;
   editable: boolean;
-  onMine: SetFilters;
-  /** Saves the shared filters; gives the reason when they cannot be saved. */
-  onShared: (filters: FilterCondition[]) => string | null;
+  /** Shared filters are being saved; they cannot be changed again until then. */
+  saving: boolean;
+  /** Why the shared filters were not saved. */
+  error: string | null;
+  onError: (error: string | null) => void;
+  onMine: (filters: FilterCondition[]) => void;
+  /** Saves `next` for everyone; `applied` leave "My view" once it is saved. */
+  onApply: (next: FilterCondition[], applied: readonly FilterCondition[]) => void;
+  onRemoveShared: (index: number) => void;
 }) {
   const region = useRef<HTMLElement>(null);
-  const valueId = useId();
   const [rangeId, setRangeId] = useState<string | null>(null);
   const [choiceId, setChoiceId] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
 
   const { x, y, series, value } = configValues(config);
   /** The chosen column, or the first one the chart uses, or any. */
@@ -223,30 +227,38 @@ export function ChartFilters({
   const choices = columns.filter((column) => !isRange(column));
   const rangeColumn = pick(ranges, [rangeId, x, ...y, value]);
   const choiceColumn = pick(choices, [choiceId, series, x, ...y]);
+  const choiceKey = choiceColumn?.id;
+  const values = useMemo(
+    () => (choiceKey === undefined ? [] : columnValues(rows, choiceKey)),
+    [rows, choiceKey],
+  );
   const mineOn = (column: DatasetColumn) => mine.find((filter) => filter.columnId === column.id);
 
   const set = (column: DatasetColumn, next: FilterCondition | null) => {
-    setError(null);
-    onMine(withFilter(mine, column.id, next));
+    change(withFilter(mine, column.id, next));
   };
-  const save = (next: FilterCondition[] | null): boolean => {
-    const problem =
-      next === null
-        ? `A chart has at most ${MAX_SHARED_FILTERS} filters for everyone. Remove one first.`
-        : onShared(next);
-    setError(problem);
-    return problem === null;
+  const change = (next: FilterCondition[]) => {
+    onError(null);
+    onMine(next);
+  };
+  // One whose column is gone stays in "My view" and is not applied for everyone.
+  const working = mine.filter((filter) => filterProblem(columns, filter) === null);
+  const canApply = working.length > 0 && editable && !saving;
+  const apply = () => {
+    const next = applyForEveryone(columns, shared, working);
+    const over = next.length - MAX_SHARED_FILTERS;
+    if (over > 0) {
+      onError(
+        `A chart holds at most ${MAX_SHARED_FILTERS} filters for everyone, and this would make ${next.length}. Nothing was applied. Remove at least ${over} from My view or from the filters for everyone, then apply again.`,
+      );
+      return;
+    }
+    onApply(next, working);
   };
 
   let choice = null;
   if (choiceColumn !== undefined) {
-    const { values, more } = filterChoices(rows, choiceColumn.id);
     const filter = mineOn(choiceColumn);
-    const current: CellValue | undefined =
-      filter === undefined ? undefined : filter.op === "eq" ? filter.value : null;
-    // The chosen value stays listed when a live update removed its last row.
-    const listed =
-      current === undefined || values.includes(current) ? values : [current, ...values];
     choice = (
       <div className="chart-filter" role="group" aria-label="Value filter, only in your view">
         <ColumnChoice
@@ -255,28 +267,15 @@ export function ChartFilters({
           value={choiceColumn.id}
           onChange={setChoiceId}
         />
-        <select
-          id={valueId}
-          className="field-input"
-          aria-label={`${choiceColumn.name} value`}
-          value={current === undefined ? "" : JSON.stringify(current)}
-          onChange={(event) =>
-            set(
-              choiceColumn,
-              event.target.value === ""
-                ? null
-                : choiceCondition(choiceColumn.id, JSON.parse(event.target.value) as CellValue),
-            )
+        <ValuePicker
+          key={choiceColumn.id}
+          label={`${choiceColumn.name} value`}
+          values={values}
+          selected={filter === undefined ? undefined : filter.op === "eq" ? filter.value : null}
+          onChange={(value) =>
+            set(choiceColumn, value === undefined ? null : choiceCondition(choiceColumn.id, value))
           }
-        >
-          <option value="">All values</option>
-          {listed.map((each) => (
-            <option key={JSON.stringify(each)} value={JSON.stringify(each)}>
-              {each === null || each === "" ? BLANK_LABEL : String(each)}
-            </option>
-          ))}
-          {more > 0 ? <option disabled>{`${more.toLocaleString()} more not listed`}</option> : null}
-        </select>
+        />
       </div>
     );
   }
@@ -308,13 +307,12 @@ export function ChartFilters({
             <button
               type="button"
               className="button"
-              aria-disabled={mine.length === 0 || !editable ? true : undefined}
+              aria-disabled={canApply ? undefined : true}
               onClick={() => {
-                if (mine.length === 0 || !editable) return;
-                if (save(applyForEveryone(shared, mine))) onMine([]);
+                if (canApply) apply();
               }}
             >
-              Apply for everyone
+              {saving ? "Saving for everyone…" : "Apply for everyone"}
             </button>
           ) : null}
           <button
@@ -322,7 +320,7 @@ export function ChartFilters({
             className="button"
             aria-disabled={mine.length === 0 ? true : undefined}
             onClick={() => {
-              if (mine.length > 0) onMine([]);
+              if (mine.length > 0) change([]);
             }}
           >
             Clear my filters
@@ -340,11 +338,11 @@ export function ChartFilters({
         kind="Everyone"
         columns={columns}
         filters={shared}
-        disabled={!editable}
+        disabled={!editable || saving}
         onRemove={
           canEdit
             ? (index) => {
-                save(shared.filter((_, at) => at !== index));
+                onRemoveShared(index);
                 region.current?.focus();
               }
             : null
@@ -356,7 +354,7 @@ export function ChartFilters({
         columns={columns}
         filters={mine}
         onRemove={(index) => {
-          onMine(mine.filter((_, at) => at !== index));
+          change(mine.filter((_, at) => at !== index));
           region.current?.focus();
         }}
       />

@@ -187,24 +187,27 @@ model DatasetRow {
 }
 
 model Chart {
-  id          String        @id @default(uuid()) @db.Uuid
-  workspaceId String        @map("workspace_id") @db.Uuid
-  workspace   Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  datasetId   String        @map("dataset_id") @db.Uuid
+  id                    String        @id @default(uuid()) @db.Uuid
+  workspaceId           String        @map("workspace_id") @db.Uuid
+  workspace             Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetId             String        @map("dataset_id") @db.Uuid
   /// NoAction is checked at the end of the statement, so deleting a workspace removes its charts
   /// and datasets together, while a dataset that a chart uses cannot be deleted on its own.
-  dataset     Dataset       @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
-  title       String
-  type        ChartType
-  config      Json
+  dataset               Dataset       @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
+  title                 String
+  type                  ChartType
+  config                Json
   /// Assigned by the server only; starts at 0 and advances by 1 per committed chart operation.
-  revision    Int           @default(0)
+  revision              Int           @default(0)
+  /// The revision that last changed the shared filters. Set by everything that changes them; a
+  /// save based on an earlier revision is refused.
+  sharedFiltersRevision Int           @default(0) @map("shared_filters_revision")
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
-  restricted  Boolean       @default(false)
-  createdAt   DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt   DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
-  operations  Operation[]
-  access      ChartAccess[]
+  restricted            Boolean       @default(false)
+  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  operations            Operation[]
+  access                ChartAccess[]
 
   @@index([workspaceId])
   @@map("charts")

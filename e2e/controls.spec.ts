@@ -21,17 +21,21 @@ async function post(request: APIRequestContext, path: string, data: object) {
   return response;
 }
 
-/** A new viewer of the shared workspace, invited by the shared admin account. */
-async function newViewer(browser: Browser, admin: BrowserContext): Promise<StorageState> {
+/** A new member of the shared workspace with `role`, invited by the shared admin account. */
+async function newMember(
+  browser: Browser,
+  admin: BrowserContext,
+  role: "viewer" | "editor",
+): Promise<StorageState> {
   const invite = await post(admin.request, `/api/workspaces/${workspaceId()}/invites`, {
-    role: "viewer",
+    role,
   });
   const { token } = (await invite.json()) as { token: string };
   const member = await browser.newContext();
   try {
     await post(member.request, "/api/auth/register", {
       email: `controls-${randomBytes(6).toString("hex")}@example.test`,
-      displayName: "Controls viewer",
+      displayName: `Controls ${role}`,
       password: randomBytes(16).toString("base64url"),
     });
     await post(member.request, `/api/invites/${token}/accept`, {});
@@ -39,6 +43,40 @@ async function newViewer(browser: Browser, admin: BrowserContext): Promise<Stora
   } finally {
     await member.close();
   }
+}
+
+/** Imports the CSV as a new dataset and creates a bar chart on it; returns the chart's path. */
+async function csvChart(request: APIRequestContext, csv: string): Promise<string> {
+  const { token } = (await (await request.get("/api/auth/csrf")).json()) as { token: string };
+  const upload = await request.post(`/api/workspaces/${workspaceId()}/datasets/uploads`, {
+    headers: { "x-csrf-token": token },
+    multipart: {
+      file: { name: "controls.csv", mimeType: "text/csv", buffer: Buffer.from(csv) },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  const { upload: preview } = (await upload.json()) as {
+    upload: { id: string; columns: { type: string }[] };
+  };
+  const confirmed = await post(request, `/api/uploads/${preview.id}/confirm`, {
+    columns: preview.columns.map(({ type }) => ({ type })),
+  });
+  const { dataset } = (await confirmed.json()) as { dataset: { id: string } };
+  const created = await post(request, `/api/workspaces/${workspaceId()}/charts`, {
+    type: "bar",
+    datasetId: dataset.id,
+  });
+  const { chart } = (await created.json()) as { chart: { id: string } };
+  return `${sharedWorkspacePath()}/c/${chart.id}`;
+}
+
+/** Opens a chart on imported data and chooses its fields, which such a chart starts without. */
+async function openWithFields(page: Page, url: string, x: string, y: string) {
+  await page.goto(url);
+  const inspector = page.getByRole("region", { name: "Data", exact: true });
+  await inspector.getByLabel("X field").selectOption({ label: x });
+  await inspector.getByRole("checkbox", { name: y, exact: true }).check();
+  await expect(page.getByRole("img", { name: /^Bar chart/ })).toBeVisible();
 }
 
 /** Everything the page sends over its socket, except the heartbeat. */
@@ -82,6 +120,18 @@ async function attachScreenshot(page: Page, testInfo: TestInfo, name: string) {
   await testInfo.attach(name, { path, contentType: "image/png" });
 }
 
+/** Chooses a value in a searchable drop-down by typing it. */
+async function pickValue(page: Page, label: string, value: string) {
+  const field = filters(page).getByRole("combobox", { name: label });
+  await field.click();
+  await field.fill(value);
+  await page
+    .getByRole("listbox", { name: label })
+    .getByRole("option", { name: value, exact: true })
+    .click();
+  await expect(field).toHaveValue(value);
+}
+
 const ALL = [
   "Month: January. Visits: 120",
   "Month: February. Visits: 145",
@@ -93,7 +143,9 @@ test("My view filters one browser; Apply for everyone shows a chip in the other"
   browser,
 }, testInfo) => {
   const admin = await browser.newContext({ storageState: SIGNED_IN_STATE });
-  const viewer = await browser.newContext({ storageState: await newViewer(browser, admin) });
+  const viewer = await browser.newContext({
+    storageState: await newMember(browser, admin, "viewer"),
+  });
   try {
     const created = await post(admin.request, `/api/workspaces/${workspaceId()}/charts`, {
       type: "bar",
@@ -132,7 +184,7 @@ test("My view filters one browser; Apply for everyone shows a chip in the other"
     await expect(to).toHaveAttribute("aria-valuetext", "155");
     await note(b, 2);
     await expect(myView(b)).toHaveText(/Visits between 145 and 155/);
-    await filters(b).getByLabel("Month value").selectOption("April");
+    await pickValue(b, "Month value", "April");
     await note(b, 1);
     expect(await readChart(b)).toEqual(ALL.slice(3));
     await attachScreenshot(b, testInfo, "viewer my view");
@@ -160,7 +212,7 @@ test("My view filters one browser; Apply for everyone shows a chip in the other"
 
     // No matching rows: the filters stay, and clearing them brings the chart back.
     await from.press("End");
-    await filters(b).getByLabel("Month value").selectOption("January");
+    await pickValue(b, "Month value", "January");
     await expect(b.getByRole("heading", { name: "No matching rows" })).toBeVisible();
     await expect(myView(b).getByRole("listitem")).toHaveCount(2);
     await b.getByRole("button", { name: "Clear my filters" }).last().click();
@@ -186,7 +238,7 @@ test("My view filters one browser; Apply for everyone shows a chip in the other"
     // It is saved with the chart, and the viewer's own filter narrows what it leaves.
     await b.reload();
     await expect(everyone(b)).toHaveText(/Visits ≥ 145/);
-    await filters(b).getByLabel("Month value").selectOption("March");
+    await pickValue(b, "Month value", "March");
     expect(await readChart(b)).toEqual(ALL.slice(2, 3));
 
     // The editor removes it for everyone; the viewer's own stays.
@@ -256,7 +308,7 @@ test("the filters fit a phone and work by touch", async ({ browser }, testInfo) 
     await expect(from).toHaveAttribute("aria-valuetext", "145");
     await note(page, 3);
 
-    for (const control of await filters(page).locator("button, select").all()) {
+    for (const control of await filters(page).locator("button, select, input[type=text]").all()) {
       const size = await control.boundingBox();
       expect(size?.height ?? 0).toBeGreaterThanOrEqual(43.9);
     }
@@ -268,5 +320,195 @@ test("the filters fit a phone and work by touch", async ({ browser }, testInfo) 
     await expectNoAxeViolations(page);
   } finally {
     await phone.close();
+  }
+});
+
+test("two editors applying filters at the same time never overwrite each other", async ({
+  browser,
+}, testInfo) => {
+  const admin = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  const other = await browser.newContext({
+    storageState: await newMember(browser, admin, "editor"),
+  });
+  try {
+    const created = await post(admin.request, `/api/workspaces/${workspaceId()}/charts`, {
+      type: "bar",
+    });
+    const { chart } = (await created.json()) as { chart: { id: string } };
+    const [a, b] = [await admin.newPage(), await other.newPage()];
+    // Holds what the server sends to A, so that A applies without having seen B's change.
+    let holding = false;
+    const held: (() => void)[] = [];
+    await a.routeWebSocket(/socket\.io/, (socket) => {
+      const server = socket.connectToServer();
+      server.onMessage((message) => {
+        if (holding) held.push(() => socket.send(message));
+        else socket.send(message);
+      });
+    });
+    const release = () => {
+      holding = false;
+      for (const send of held.splice(0)) send();
+    };
+    for (const page of [a, b]) {
+      await page.goto(`${sharedWorkspacePath()}/c/${chart.id}`);
+      await expect(page.getByRole("img", { name: /^Bar chart/ })).toBeVisible();
+    }
+
+    // Both choose their own filter, with no shared ones on screen.
+    await filters(a).getByRole("slider", { name: "Visits from" }).press("ArrowRight");
+    await pickValue(a, "Month value", "April");
+    await filters(b).getByRole("slider", { name: "Visits to" }).press("ArrowLeft");
+    holding = true;
+    await button(b, "Apply for everyone").click();
+    await expect(everyone(b)).toHaveText(/Visits ≤ 155/);
+    await button(a, "Apply for everyone").click();
+
+    // Until A's save is answered, A's filters stay and nothing can be applied again.
+    await expect(button(a, "Saving for everyone…")).toHaveAttribute("aria-disabled", "true");
+    await expect(myView(a).getByRole("listitem")).toHaveCount(2);
+    await expect(everyone(a)).toHaveCount(0);
+
+    // Refused: A sees B's filter and why, and still has both of their own to review.
+    release();
+    await expect(filters(a).getByRole("alert")).toContainText("yours were not applied");
+    await expect(everyone(a)).toHaveText(/Visits ≤ 155/);
+    await expect(myView(a).getByRole("listitem")).toHaveText([/Visits ≥ 145/, /Month is “April”/]);
+    await expect(everyone(b).getByRole("listitem")).toHaveCount(1);
+    await attachScreenshot(a, testInfo, "conflict");
+    await expectNoAxeViolations(a);
+
+    // After the review, A applies again, and everyone has both editors' filters.
+    await button(a, "Apply for everyone").click();
+    for (const page of [a, b]) {
+      await expect(everyone(page).getByRole("listitem")).toHaveText([
+        /Visits ≤ 155/,
+        /Visits ≥ 145/,
+        /Month is “April”/,
+      ]);
+      expect(await readChart(page)).toEqual(ALL.slice(3));
+    }
+    await expect(myView(a)).toHaveCount(0);
+    await expect(filters(a).getByRole("alert")).toHaveCount(0);
+
+    // Removing one is checked the same way.
+    holding = true;
+    await everyone(b)
+      .getByRole("button", { name: /Month is/ })
+      .click();
+    await expect(everyone(b).getByRole("listitem")).toHaveCount(2);
+    await everyone(a)
+      .getByRole("button", { name: /Visits ≥ 145/ })
+      .click();
+    release();
+    await expect(filters(a).getByRole("alert")).toContainText("nothing was removed");
+    await expect(everyone(a).getByRole("listitem")).toHaveText([/Visits ≤ 155/, /Visits ≥ 145/]);
+    await expect(everyone(b).getByRole("listitem")).toHaveCount(2);
+  } finally {
+    await Promise.all([admin.close(), other.close()]);
+  }
+});
+
+test("any value can be found and chosen, also outside the first 200", async ({
+  browser,
+}, testInfo) => {
+  const context = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  try {
+    const csv = ["City,Visits"];
+    for (let index = 1; index <= 450; index += 1) {
+      csv.push(`City ${String(index).padStart(3, "0")},${index}`);
+    }
+    const url = await csvChart(context.request, csv.join("\n"));
+    const page = await context.newPage();
+    await openWithFields(page, url, "City", "Visits");
+
+    // 200 at once; City 399 is not among them, and the search finds it.
+    const field = filters(page).getByRole("combobox", { name: "City value" });
+    const options = page.getByRole("listbox", { name: "City value" }).getByRole("option");
+    await field.click();
+    await expect(options).toHaveCount(201); // "All values" and 200 of them.
+    await expect(options.filter({ hasText: "City 399" })).toHaveCount(0);
+    await expect(filters(page)).toContainText("200 of 450 values shown. Type to find any of them.");
+    await page.keyboard.type("399");
+    await expect(options).toHaveText(["City 399"]);
+    await attachScreenshot(page, testInfo, "value search");
+    await page.keyboard.press("Enter");
+    await expect(field).toHaveValue("City 399");
+    await note(page, 1, 450);
+    expect(await readChart(page)).toEqual(["City: City 399. Visits: 399"]);
+
+    // The selected value stays first in the list, whatever is searched; Escape changes nothing.
+    await field.click();
+    await expect(options).toHaveCount(201);
+    await expect(options.nth(1)).toHaveText("City 399");
+    await expect(options.nth(1)).toHaveAttribute("aria-selected", "true");
+    await field.fill("City 00");
+    await expect(options.first()).toHaveText("City 399");
+    await expect(options).toHaveCount(10);
+    await attachScreenshot(page, testInfo, "value selected");
+    await field.fill("nowhere");
+    await expect(filters(page)).toContainText("No values match.");
+    await field.press("Escape");
+    await expect(options).toHaveCount(0);
+    await expect(field).toHaveValue("City 399");
+    await field.press("ArrowDown");
+    await field.press("ArrowUp");
+    await field.press("Enter");
+    await expect(field).toHaveValue("All values");
+    await expect(myView(page)).toHaveCount(0);
+
+    // On a phone the list stays inside the page.
+    await page.setViewportSize({ width: 390, height: 844 });
+    await field.click();
+    await field.fill("City 44");
+    await page.getByRole("option", { name: "City 445" }).scrollIntoViewIfNeeded();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth),
+    ).toBe(true);
+    await attachScreenshot(page, testInfo, "value search phone");
+    await page.getByRole("option", { name: "City 445" }).click();
+    await expect(field).toHaveValue("City 445");
+  } finally {
+    await context.close();
+  }
+});
+
+test("more than 20 filters for everyone are refused with the reason, and can be revised", async ({
+  browser,
+}, testInfo) => {
+  test.slow();
+  const context = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  try {
+    const names = Array.from({ length: 21 }, (_, index) => `Tag ${index + 1}`);
+    const row = (tag: string, visits: number) => [...names.map(() => tag), visits].join(",");
+    const csv = [[...names, "Visits"].join(","), row("red", 1), row("blue", 2)].join("\n");
+    const url = await csvChart(context.request, csv);
+    const page = await context.newPage();
+    await openWithFields(page, url, "Tag 1", "Visits");
+    for (const name of names) {
+      await filters(page).getByLabel("Filter by").selectOption(name);
+      await pickValue(page, `${name} value`, "red");
+    }
+
+    await filters(page).getByRole("combobox", { name: "Tag 21 value" }).click();
+    await expect(page.getByRole("listbox", { name: "Tag 21 value" })).toBeVisible();
+    await expectNoAxeViolations(page);
+    await page.keyboard.press("Escape");
+
+    await button(page, "Apply for everyone").click();
+    await expect(filters(page).getByRole("alert")).toContainText(
+      "at most 20 filters for everyone, and this would make 21. Nothing was applied. Remove at least 1 ",
+    );
+    await expect(myView(page).getByRole("listitem")).toHaveCount(21);
+    await expect(everyone(page)).toHaveCount(0);
+    await attachScreenshot(page, testInfo, "filter limit");
+
+    await myView(page).getByRole("button").last().click();
+    await expect(filters(page).getByRole("alert")).toHaveCount(0);
+    await button(page, "Apply for everyone").click();
+    await expect(everyone(page).getByRole("listitem")).toHaveCount(20);
+    await expect(myView(page)).toHaveCount(0);
+  } finally {
+    await context.close();
   }
 });

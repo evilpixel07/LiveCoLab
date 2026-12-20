@@ -16,6 +16,7 @@ import {
   chartData,
   type ChartChannel,
   type ChartChannelHandlers,
+  type EditOutcome,
   type PendingStorage,
   type RawRows,
 } from "./store";
@@ -403,6 +404,78 @@ describe("ChartStore", () => {
     // This chart now uses another dataset.
     updated({ datasetId: randomUUID(), datasetRevision: 1, reason: "switch", chartId });
     expect(channel.joins).toHaveLength(3);
+  });
+
+  describe("shared filters", () => {
+    const filter = (value: number) => [{ columnId: visits, op: "gte", value }];
+    const edit = (value: number) =>
+      ({ kind: "setField", target: "filters.shared", value: filter(value) }) as const;
+    const filtersOf = (store: ChartStore) =>
+      (store.getView().chart?.config.filters as { shared?: unknown } | undefined)?.shared;
+    const filtersApplied = (revision: number, value: number, opId: string = randomUUID()) =>
+      ({
+        opId,
+        scope: "chart",
+        scopeId: chartId,
+        revision,
+        kind: "setField",
+        target: "filters.shared",
+        value: filter(value),
+        authorId: otherUser,
+      }) as OpAppliedPayload;
+
+    it("saves against the reviewed revision, and shows the filters only once saved", () => {
+      const store = readyStore();
+      const outcomes: EditOutcome[] = [];
+      const onOutcome = (outcome: EditOutcome) => outcomes.push(outcome);
+      channel.applied(titleApplied(1, "Renamed"));
+      expect(store.edit(edit(5), { reviewed: 0, onOutcome })).toEqual({ ok: true });
+      const { op, ack } = channel.lastSubmit();
+      expect(op).toMatchObject({ target: "filters.shared", baseRevision: 0 });
+      expect(filtersOf(store)).toBeUndefined();
+      expect(store.getView()).toMatchObject({ savingFilters: true, pendingCount: 1, revision: 1 });
+      // One at a time: the next one would not be based on this one's result.
+      expect(store.edit(edit(6))).toMatchObject({ ok: false });
+
+      ack({ ok: true, opId: op.opId, revision: 2 });
+      channel.applied(filtersApplied(2, 5, op.opId));
+      expect(outcomes).toEqual([{ ok: true }]);
+      expect(filtersOf(store)).toEqual(filter(5));
+      expect(store.getView()).toMatchObject({ savingFilters: false, revision: 2 });
+      expect(store.edit(edit(6))).toEqual({ ok: true });
+      expect(channel.lastSubmit().op.baseRevision).toBe(2);
+    });
+
+    it("reports a conflict to the caller, with the other editor's filters in place", () => {
+      const store = readyStore();
+      const outcomes: EditOutcome[] = [];
+      store.edit(edit(5), { onOutcome: (outcome) => outcomes.push(outcome) });
+      const { op, ack } = channel.lastSubmit();
+      channel.applied(filtersApplied(1, 9));
+      ack({ ok: false, opId: op.opId, code: "conflict" });
+      channel.handlers?.rejected({ opId: op.opId, code: "conflict" });
+      expect(outcomes).toHaveLength(1);
+      expect(outcomes[0]).toMatchObject({ ok: false, conflict: true });
+      expect(filtersOf(store)).toEqual(filter(9));
+      expect(store.getView()).toMatchObject({ savingFilters: false, message: null });
+    });
+
+    it("keeps the reviewed revision over a reload, and then says itself what was not saved", () => {
+      const store = readyStore();
+      store.edit(edit(5));
+      const { op } = channel.lastSubmit();
+      store.stop();
+      channel = new FakeChannel();
+      const reloaded = openStore();
+      channel.answerJoin(snapshot({ revision: 3 }));
+      const resent = channel.lastSubmit();
+      expect(resent.op).toEqual(op);
+      expect(filtersOf(reloaded)).toBeUndefined();
+      resent.ack({ ok: false, opId: op.opId, code: "conflict" });
+      expect(reloaded.getView().message).toBe(
+        "Couldn’t save the shared filters: another editor changed them first.",
+      );
+    });
   });
 
   describe("a dataset with transformation steps", () => {

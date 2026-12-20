@@ -1,4 +1,4 @@
-import { MAX_SHARED_FILTERS, type CellValue, type FilterCondition } from "@livecolab/shared";
+import { type CellValue, type FilterCondition } from "@livecolab/shared";
 import { describe, expect, it } from "vitest";
 import { renderChart } from "../render/chart";
 import type { ChartData, ChartTheme } from "../render/common";
@@ -6,12 +6,13 @@ import {
   MAX_CHOICES,
   applyForEveryone,
   choiceCondition,
-  filterChoices,
+  columnValues,
   filterProblem,
   filterRows,
   rangeCondition,
   rangeStops,
   rangeThumbs,
+  searchChoices,
   sharedFilters,
   withFilter,
 } from "./filters";
@@ -138,17 +139,41 @@ describe("the range slider", () => {
 });
 
 describe("the filter drop-down", () => {
-  it("lists each value once in order, then empty cells, and says how many it left out", () => {
-    expect(filterChoices(DATA.rows, REGION)).toEqual({
-      values: ["East", "North", "South", null],
-      more: 0,
+  it("offers each value once in order, then empty cells", () => {
+    expect(columnValues(DATA.rows, REGION)).toEqual(["East", "North", "South", null]);
+  });
+
+  const many = Array.from({ length: 1500 }, (_, index) => `city ${String(index).padStart(4, "0")}`);
+
+  it("shows 200 at once, and finds any of the others", () => {
+    const first = searchChoices(many, "", undefined);
+    expect([first.shown.length, first.total]).toEqual([MAX_CHOICES, 1500]);
+    expect(first.shown).not.toContain("city 1234");
+    expect(searchChoices(many, " CITY 1234 ", undefined)).toEqual({
+      shown: ["city 1234"],
+      total: 1,
     });
-    const many = Array.from({ length: MAX_CHOICES + 5 }, (_, index) => ({
-      id: String(index),
-      data: { [REGION]: `r${index}` },
-    }));
-    const { values, more } = filterChoices(many, REGION);
-    expect([values.length, more]).toEqual([MAX_CHOICES, 5]);
+    // A value that equals the search is shown even when over 200 earlier ones contain it.
+    const short = [...many.map((city) => `${city} z`), "z", "zoo"];
+    const { shown, total } = searchChoices(short, "Z", undefined);
+    expect(shown.slice(0, 3)).toEqual(["z", "zoo", "city 0000 z"]);
+    expect([shown.length, total]).toEqual([MAX_CHOICES, 1502]);
+    for (const city of many) expect(searchChoices(many, city, undefined).shown[0]).toBe(city);
+  });
+
+  it("finds empty cells and true or false by their text, and nothing for no match", () => {
+    expect(searchChoices(["a", null], "blank", undefined).shown).toEqual([null]);
+    expect(searchChoices([false, true], "tr", undefined).shown).toEqual([true]);
+    expect(searchChoices(many, "nowhere", undefined)).toEqual({ shown: [], total: 0 });
+  });
+
+  it("keeps the selected value on top, within the 200 and whatever the search", () => {
+    const { shown } = searchChoices(many, "", "city 1234");
+    expect(shown).toHaveLength(MAX_CHOICES);
+    expect(shown.slice(0, 2)).toEqual(["city 1234", "city 0000"]);
+    expect(searchChoices(many, "0007", "city 1234").shown).toEqual(["city 1234", "city 0007"]);
+    // Also when a live update removed its last row.
+    expect(searchChoices(["a"], "", "gone").shown).toEqual(["gone", "a"]);
   });
 
   it("keeps one filter for each column, in place", () => {
@@ -162,31 +187,53 @@ describe("the filter drop-down", () => {
 });
 
 describe("apply for everyone", () => {
-  it("shows everyone what the editor sees, without filters that became redundant", () => {
-    const north = choiceCondition(REGION, "North");
+  const apply = (shared: FilterCondition[], mine: FilterCondition[]) =>
+    applyForEveryone(DATA.columns, shared, mine);
+  const north = choiceCondition(REGION, "North");
+  const visitsIs = (op: "gt" | "lt" | "lte" | "eq" | "neq", value: number): FilterCondition => ({
+    columnId: VISITS,
+    op,
+    value,
+  });
+
+  it("shows everyone what the editor sees, without the filters that became redundant", () => {
+    const regions: FilterCondition = { columnId: REGION, op: "in", value: ["North", "South"] };
+    const contains = (value: string): FilterCondition => ({
+      columnId: REGION,
+      op: "contains",
+      value,
+    });
     const cases: [shared: FilterCondition[], mine: FilterCondition[], next: FilterCondition[]][] = [
       [[], [atLeast(130)], [atLeast(130)]],
-      // Narrower on the same column: the wider one goes.
+      // Narrower on the same column: the wider one goes, also when it is the new one.
       [[atLeast(120), north], [between(130, 150)], [north, between(130, 150)]],
-      // Changed by someone else meanwhile, so neither holds the other: both stay.
+      [[between(130, 150)], [atLeast(120)], [between(130, 150)]],
+      [[visitsIs("gt", 120)], [atLeast(120)], [visitsIs("gt", 120)]],
+      [[atLeast(120)], [visitsIs("gt", 120)], [visitsIs("gt", 120)]],
+      [[visitsIs("gt", 100), visitsIs("neq", 5)], [between(145, 145)], [between(145, 145)]],
+      // One value says more than a list, a text, or an exclusion it fits.
+      [[regions, contains("or"), choiceCondition(REGION, "North")], [], [north]],
+      [[contains("o")], [contains("ORT")], [contains("ORT")]],
+      // Neither holds the other: both stay.
       [[between(100, 145)], [atLeast(130)], [between(100, 145), atLeast(130)]],
+      [[visitsIs("neq", 120)], [atLeast(100)], [visitsIs("neq", 120), atLeast(100)]],
+      [[regions], [contains("Nor")], [regions, contains("Nor")]],
+      // Both listed values contain it, so it adds nothing.
+      [[contains("th")], [regions], [regions]],
       // Already there, with the key order the database gives back.
       [[{ op: "eq", value: "North", columnId: REGION }], [north], [north]],
     ];
     for (const [shared, mine, next] of cases) {
-      const applied = applyForEveryone(shared, mine);
+      const applied = apply(shared, mine);
       expect(applied).toEqual(next);
-      expect(shown(...(applied ?? []))).toEqual(shown(...shared, ...mine));
+      expect(shown(...applied)).toEqual(shown(...shared, ...mine));
     }
   });
 
-  it("refuses more filters than a chart can hold", () => {
-    const full = Array.from({ length: MAX_SHARED_FILTERS }, (_, index) =>
-      choiceCondition(REGION, `r${index}`),
-    );
-    expect(applyForEveryone(full, [atLeast(1)])).toBeNull();
-    expect(applyForEveryone([...full.slice(1), atLeast(0)], [atLeast(1)])).toHaveLength(
-      MAX_SHARED_FILTERS,
-    );
+  it("never drops a filter because of one that does not apply, and does not add one", () => {
+    const text: FilterCondition = { columnId: VISITS, op: "eq", value: "150" };
+    const gone = choiceCondition(GONE, "x");
+    expect(apply([visitsIs("neq", 5), gone], [text, gone])).toEqual([visitsIs("neq", 5), gone]);
+    expect(apply([text], [atLeast(1)])).toEqual([text, atLeast(1)]);
   });
 });

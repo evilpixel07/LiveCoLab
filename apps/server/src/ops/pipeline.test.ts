@@ -705,6 +705,77 @@ describe("rejections", () => {
     await expect.poll(() => observer.applied.length).toBe(forBars.length);
   });
 
+  describe("shared filters saved by two editors", () => {
+    type Filters = { columnId: string; op: string; value: number }[];
+    const save = (chartId: string, filters: Filters, baseRevision: number) => ({
+      ...setField(chartId, "filters.shared", filters),
+      baseRevision,
+    });
+    const filtersOf = async (chartId: string) =>
+      ((await storedChart(chartId)).config as { filters?: { shared?: Filters } }).filters?.shared;
+
+    it("saves one of two saves made at the same time, and refuses the other", async () => {
+      const { admin, editor, chartId, visitsColumn } = await team();
+      const a = await joined(admin.session, chartId, "manage");
+      const b = await joined(editor.session, chartId, "edit");
+      let revision = 0;
+      for (let round = 0; round < 8; round += 1) {
+        const mine = [0, 1].map((who) => [
+          { columnId: visitsColumn, op: "gte", value: round * 2 + who },
+        ]);
+        const ops = mine.map((filters) => save(chartId, filters, revision));
+        const acks = await Promise.all([submit(a, ops[0]), submit(b, ops[1])]);
+        const won = acks.findIndex((ack) => ack.ok);
+        const lost = acks[1 - won];
+        expect(lost).toEqual({ ok: false, opId: ops[1 - won]?.opId, code: "conflict" });
+        // Exactly one was applied, whole, and the refused one left nothing behind.
+        revision += 1;
+        expect(await filtersOf(chartId)).toEqual(mine[won]);
+        expect((await storedChart(chartId)).revision).toBe(revision);
+        expect(await db.operation.count({ where: { opId: ops[1 - won]?.opId ?? "" } })).toBe(0);
+      }
+      await expect.poll(() => a.applied.length + b.applied.length).toBe(16);
+    });
+
+    it("sends the change that won before the refusal, and takes a retry based on it", async () => {
+      const { admin, editor, chartId, visitsColumn } = await team();
+      const a = await joined(admin.session, chartId, "manage");
+      const b = await joined(editor.session, chartId, "edit");
+      const order: string[] = [];
+      for (const event of ["op:applied", "op:rejected"]) {
+        b.socket.on(event, () => order.push(event));
+      }
+      const first = { columnId: visitsColumn, op: "gte", value: 100 };
+      const second = { columnId: visitsColumn, op: "lte", value: 160 };
+      const [won, lost] = await Promise.all([
+        submit(a, save(chartId, [first], 0)),
+        submit(a, setField(chartId, "legend.visible", false)).then(() =>
+          submit(b, save(chartId, [second], 0)),
+        ),
+      ]);
+      expect([won.ok, lost.ok]).toEqual([true, false]);
+      await expect.poll(() => order).toEqual(["op:applied", "op:applied", "op:rejected"]);
+
+      const retry = save(chartId, [first, second], 2);
+      expect(await submit(b, retry)).toEqual({ ok: true, opId: retry.opId, revision: 3 });
+      expect(await filtersOf(chartId)).toEqual([first, second]);
+      // Sent again after a lost ack, it is the same save, not a conflict with itself.
+      expect(await submit(b, retry)).toEqual({ ok: true, opId: retry.opId, revision: 3 });
+    });
+
+    it("does not count changes to other settings as a conflict", async () => {
+      const { editor, chartId, visitsColumn } = await team();
+      const client = await joined(editor.session, chartId, "edit");
+      for (const op of [setField(chartId, "title", "New"), setField(chartId, "type", "line")]) {
+        expect((await submit(client, op)).ok).toBe(true);
+      }
+      const op = save(chartId, [{ columnId: visitsColumn, op: "gte", value: 1 }], 0);
+      expect(await submit(client, op)).toEqual({ ok: true, opId: op.opId, revision: 3 });
+      // Other settings are still last-save-wins, whatever they are based on.
+      expect((await submit(client, setField(chartId, "title", "Newer"))).ok).toBe(true);
+    });
+  });
+
   it("rejects setCell on a row that does not exist with target_missing", async () => {
     const { editor, chartId, datasetId, visitsColumn } = await team();
     const client = await joined(editor.session, chartId, "edit");

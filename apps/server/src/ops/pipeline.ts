@@ -181,7 +181,8 @@ function withPath(
  * Applies a chart setting under the chart's revision lock; returns the new revision. A config
  * change must leave a config that is valid for the chart's type (PRD decision D27), otherwise
  * nothing is applied (`invalid`). A type switch also keeps or clears settings as
- * `switchChartType` says.
+ * `switchChartType` says. Shared filters are saved as a whole, so a save based on a revision
+ * before their last change is refused with `conflict` instead of dropping that change.
  */
 async function applyChartOp(
   tx: Prisma.TransactionClient,
@@ -191,14 +192,16 @@ async function applyChartOp(
 ): Promise<number> {
   // The row lock serializes every operation on this chart until commit.
   const [locked] = await tx.$queryRaw<
-    { revision: number; type: ChartType; config: Prisma.JsonValue }[]
+    { revision: number; type: ChartType; config: Prisma.JsonValue; filters_revision: number }[]
   >`
     UPDATE charts SET revision = revision + 1, updated_at = now()
     WHERE id = ${op.chartId}::uuid AND workspace_id = ${workspaceId}::uuid
-    RETURNING revision, type::text AS type, config`;
+    RETURNING revision, type::text AS type, config, shared_filters_revision AS filters_revision`;
   // Deleted since the permission check.
   if (locked === undefined) throw new OpRejected("forbidden");
   await afterLock();
+  const changesFilters = op.target === "filters.shared";
+  if (changesFilters && op.baseRevision < locked.filters_revision) throw new OpRejected("conflict");
   const where = { id: op.chartId };
   if (op.target === "title") {
     await tx.chart.update({ where, data: { title: op.value } });
@@ -211,7 +214,14 @@ async function applyChartOp(
       ? switchChartType(stored, op.value)
       : withPath(stored, op.target.split("."), op.value);
   if (!isValidChartConfig(type, config)) throw new OpRejected("invalid");
-  await tx.chart.update({ where, data: { type, config: config as Prisma.InputJsonObject } });
+  await tx.chart.update({
+    where,
+    data: {
+      type,
+      config: config as Prisma.InputJsonObject,
+      ...(changesFilters ? { sharedFiltersRevision: locked.revision } : {}),
+    },
+  });
   return locked.revision;
 }
 
@@ -441,7 +451,15 @@ async function commitOperation(
   } catch (err) {
     // Rolled back: release the place in the delivery order without sending anything.
     held.ended = true;
-    if (held.slot !== undefined) delivery.settle(scopeKey, held.slot, null);
+    const { slot } = held;
+    if (slot !== undefined) {
+      if (err instanceof OpRejected && err.code === "conflict") {
+        // The refusal follows the change that caused it, so the editor already has the latest.
+        await new Promise<void>((turn) => delivery.settle(scopeKey, slot, turn));
+      } else {
+        delivery.settle(scopeKey, slot, null);
+      }
+    }
     throw err;
   }
 }

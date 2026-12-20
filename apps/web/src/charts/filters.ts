@@ -1,5 +1,4 @@
 import {
-  MAX_SHARED_FILTERS,
   checkPipeline,
   compareCells,
   matchesFilter,
@@ -7,7 +6,7 @@ import {
   type DatasetColumn,
   type FilterCondition,
 } from "@livecolab/shared";
-import type { ChartData } from "../render/common";
+import { label, type ChartData } from "../render/common";
 
 // The chart's filters (EXP-03): the shared ones everyone sees (`filters.shared`), and one
 // viewer's own, kept in their page as "My view". Both apply after the dataset's steps, all
@@ -100,21 +99,42 @@ export function rangeCondition(
   return null;
 }
 
-/** Most values one drop-down lists (PROPOSAL, D50). */
+/** Most values a drop-down shows at once (D50); its search reaches all of them. */
 export const MAX_CHOICES = 200;
 
-/** The distinct values of a column in order, at most `MAX_CHOICES`; null stands for empty cells. */
-export function filterChoices(
-  rows: ChartData["rows"],
-  columnId: string,
-): { values: CellValue[]; more: number } {
+/** Every distinct value of a column in order; null, last, stands for empty cells. */
+export function columnValues(rows: ChartData["rows"], columnId: string): CellValue[] {
   const found = new Set<CellValue>(rows.map(({ data }) => data[columnId] ?? null));
   const filled = [...found].filter((value) => value !== null).sort(compareCells);
-  const values = filled.slice(0, MAX_CHOICES);
-  return {
-    values: found.has(null) ? [...values, null] : values,
-    more: filled.length - values.length,
-  };
+  return found.has(null) ? [...filled, null] : filled;
+}
+
+export function choiceText(value: CellValue): string {
+  return label(value);
+}
+
+/**
+ * The values to show for a search, at most `MAX_CHOICES`, and how many match. Every value can be
+ * found: one that equals the search comes first, then those that start with it, then the rest
+ * that contain it. The selected value is always shown, on top, whatever the search.
+ */
+export function searchChoices(
+  values: readonly CellValue[],
+  search: string,
+  selected: CellValue | undefined,
+): { shown: CellValue[]; total: number } {
+  const wanted = search.trim().toLowerCase();
+  const ranked: [equal: CellValue[], starts: CellValue[], contains: CellValue[]] = [[], [], []];
+  for (const value of values) {
+    const at = choiceText(value).toLowerCase().indexOf(wanted);
+    if (at === -1) continue;
+    const equal = choiceText(value).trim().length === wanted.length;
+    ranked[at > 0 ? 2 : equal ? 0 : 1].push(value);
+  }
+  const matches = ranked.flat();
+  const shown =
+    selected === undefined ? matches : [selected, ...matches.filter((value) => value !== selected)];
+  return { shown: shown.slice(0, MAX_CHOICES), total: matches.length };
 }
 
 /** The filter for one value of a drop-down. */
@@ -135,34 +155,67 @@ export function withFilter(
   );
 }
 
-/** Whether every cell that passes `narrow` also passes `wide`. */
+/** A range with open or closed ends, for any condition that is one. */
+function rangeOf(condition: FilterCondition) {
+  if (condition.op === "gt") return { low: condition.value, high: null, open: true };
+  if (condition.op === "lt") return { low: null, high: condition.value, open: true };
+  const bounds = boundsOf(condition);
+  return bounds === null ? null : { low: bounds[0], high: bounds[1], open: false };
+}
+
+/**
+ * Whether every cell that passes `narrow` surely also passes `wide`. Both must apply to their
+ * column, so their values are of one kind. When in doubt it is false, and both filters stay.
+ */
 function implies(narrow: FilterCondition, wide: FilterCondition): boolean {
   if (narrow.columnId !== wide.columnId) return false;
-  // Compared part by part: the database does not keep the order of an object's keys.
-  const valueOf = (filter: FilterCondition) => ("value" in filter ? filter.value : null);
-  if (narrow.op === wide.op && JSON.stringify(valueOf(narrow)) === JSON.stringify(valueOf(wide))) {
-    return true;
+  // The values that pass `narrow`, where they can be listed.
+  if (narrow.op === "eq") return matchesFilter(narrow.value, wide);
+  if (narrow.op === "in") return narrow.value.every((value) => matchesFilter(value, wide));
+  if (narrow.op === "isEmpty") return matchesFilter(null, wide);
+  if (narrow.op === "neq") return wide.op === "neq" && narrow.value === wide.value;
+  if (narrow.op === "contains") {
+    return wide.op === "contains" && narrow.value.toLowerCase().includes(wide.value.toLowerCase());
   }
-  const [inner, outer] = [boundsOf(narrow), boundsOf(wide)];
-  if (inner === null || outer === null) return false;
-  const [low, high] = outer;
+  const [inner, outer] = [rangeOf(narrow), rangeOf(wide)];
+  if (inner === null) return false;
+  if (inner.low !== null && inner.low === inner.high) return matchesFilter(inner.low, wide);
+  if (outer === null) return false;
+  // At the same bound, an open end lets less through than a closed one.
+  const atBound = inner.open || !outer.open;
   return (
-    (low === null || (inner[0] !== null && compareCells(inner[0], low) >= 0)) &&
-    (high === null || (inner[1] !== null && compareCells(inner[1], high) <= 0))
+    (outer.low === null ||
+      (inner.low !== null && (inner.low > outer.low || (inner.low === outer.low && atBound)))) &&
+    (outer.high === null ||
+      (inner.high !== null && (inner.high < outer.high || (inner.high === outer.high && atBound))))
   );
 }
 
 /**
  * The shared filters after "Apply for everyone", which show everyone exactly what the editor
- * sees: the editor's own filters join the shared ones, and a shared one that a new one makes
- * redundant, such as a wider range on the same column, is dropped. Null when there are too many.
+ * sees: the editor's own filters join the shared ones, and each filter that another one makes
+ * redundant, such as a wider range on the same column, is dropped. Filters that do not apply to
+ * the columns there are now are never dropped, and never added. There may be more than a chart
+ * can hold (`MAX_SHARED_FILTERS`).
  */
 export function applyForEveryone(
+  columns: readonly DatasetColumn[],
   shared: readonly FilterCondition[],
   mine: readonly FilterCondition[],
-): FilterCondition[] | null {
-  const kept = shared.filter((filter) => !mine.some((own) => implies(own, filter)));
-  const added = mine.filter((own) => !kept.some((filter) => implies(filter, own)));
-  const next = [...kept, ...added];
-  return next.length > MAX_SHARED_FILTERS ? null : next;
+): FilterCondition[] {
+  const applies = (filter: FilterCondition) => filterProblem(columns, filter) === null;
+  const all = [...shared, ...mine.filter(applies)];
+  const working = all.map(applies);
+  return all.filter(
+    (filter, index) =>
+      !all.some(
+        (other, at) =>
+          at !== index &&
+          working[at] === true &&
+          working[index] === true &&
+          implies(other, filter) &&
+          // Of two that let the same through, the first stays.
+          (at < index || !implies(filter, other)),
+      ),
+  );
 }
