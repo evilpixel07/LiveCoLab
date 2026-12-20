@@ -25,9 +25,12 @@ import {
   FULL_RANGES,
   canZoomIn,
   isZoomed,
+  rangesOf,
+  viewOf,
   zoomBy,
   type ZoomAxis,
   type ZoomRanges,
+  type ZoomView,
 } from "../render/explore";
 import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
@@ -122,11 +125,13 @@ function ChartDrawing({
   theme,
   ranges,
   onRanges,
+  wheelZoom,
 }: {
   result: DrawResult;
   theme: ChartTheme;
   ranges: ZoomRanges;
   onRanges: (ranges: ZoomRanges) => void;
+  wheelZoom: boolean;
 }) {
   if (result.kind === "steps") {
     return (
@@ -150,37 +155,60 @@ function ChartDrawing({
       theme={theme}
       ranges={ranges}
       onRanges={onRanges}
+      wheelZoom={wheelZoom}
     />
   );
 }
 
 /**
- * This viewer's own zoom (AC-EXP-01-2): kept in the page only, never sent or stored. It stays
- * when the data changes and starts over when the axes show something else.
+ * This viewer's own zoom (AC-EXP-01-2): kept in the page only, never sent or stored. It is kept
+ * as the data in view, so the same dates, numbers, or categories stay there when the data
+ * changes. It starts over when none of them is left, or when the axes show something else.
+ * `zoomAxes` is null while there is no chart to zoom.
  */
-function useZoom({ type, config }: ChartState): [ZoomRanges, (ranges: ZoomRanges) => void] {
+function useZoom(
+  { type, config }: ChartState,
+  zoomAxes: readonly ZoomAxis[] | null,
+): [ZoomRanges, (ranges: ZoomRanges) => void] {
   const { encoding } = config as { encoding?: { x?: unknown; y?: unknown } };
   // A bar or line chart zooms its x axis only, so another y field keeps the view.
   const zoomsY = type === "scatter" || type === "heatmap";
   const axes = JSON.stringify([type, encoding?.x, zoomsY ? encoding?.y : null]);
-  const [zoom, setZoom] = useState({ axes, ranges: FULL_RANGES });
+  const [zoom, setZoom] = useState<{ axes: string; view: ZoomView } | null>(null);
+  const ranges = useMemo(() => {
+    if (zoom === null) return FULL_RANGES;
+    if (zoom.axes !== axes) return null;
+    return zoomAxes === null ? FULL_RANGES : rangesOf(zoom.view, zoomAxes);
+  }, [zoom, axes, zoomAxes]);
+  // Forgotten for good, so data that comes back later does not zoom the chart by itself.
+  if (ranges === null) setZoom(null);
   return [
-    zoom.axes === axes ? zoom.ranges : FULL_RANGES,
-    (ranges: ZoomRanges) => setZoom({ axes, ranges }),
+    ranges ?? FULL_RANGES,
+    (next: ZoomRanges) => {
+      const view = viewOf(next, zoomAxes ?? []);
+      setZoom(view === null ? null : { axes, view });
+    },
   ];
 }
 
-/** Zoom in, zoom out, and reset, for everyone who can see the chart. */
+/**
+ * Zoom in, zoom out, and reset, for everyone who can see the chart, and the choice to zoom with
+ * the mouse wheel, which otherwise scrolls the page.
+ */
 function ZoomControls({
   axes,
   ranges,
   onRanges,
+  wheelZoom,
+  onWheelZoom,
 }: {
   axes: readonly ZoomAxis[];
   ranges: ZoomRanges;
   onRanges: (ranges: ZoomRanges) => void;
+  wheelZoom: boolean;
+  onWheelZoom: (on: boolean) => void;
 }) {
-  const zoomed = isZoomed(ranges, axes);
+  const zoomed = isZoomed(ranges);
   // `aria-disabled`, so a button keeps the keyboard focus when it reaches its limit.
   const button = (enabled: boolean, next: () => ZoomRanges) => ({
     type: "button" as const,
@@ -191,6 +219,14 @@ function ZoomControls({
   });
   return (
     <div className="chart-zoom" role="group" aria-label="Zoom, only in your view">
+      <button
+        type="button"
+        className="button chart-wheel-zoom"
+        aria-pressed={wheelZoom}
+        onClick={() => onWheelZoom(!wheelZoom)}
+      >
+        Zoom with wheel
+      </button>
       <button
         {...button(zoomed, () => zoomBy(ranges, axes, 2))}
         className="icon-button"
@@ -311,7 +347,11 @@ function ChartCanvas({
 }) {
   const titleId = useId();
   const titleHintId = useId();
-  const [ranges, setRanges] = useZoom(chart);
+  const [ranges, setRanges] = useZoom(
+    chart,
+    result.kind === "chart" ? result.exploration.zoomAxes : null,
+  );
+  const [wheelZoom, setWheelZoom] = useState(false);
 
   return (
     <div className="chart-editor">
@@ -339,7 +379,13 @@ function ChartCanvas({
       </div>
       <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit}>
         {result.kind === "chart" ? (
-          <ZoomControls axes={result.exploration.zoomAxes} ranges={ranges} onRanges={setRanges} />
+          <ZoomControls
+            axes={result.exploration.zoomAxes}
+            ranges={ranges}
+            onRanges={setRanges}
+            wheelZoom={wheelZoom}
+            onWheelZoom={setWheelZoom}
+          />
         ) : null}
       </ChartToolbar>
       {chart.datasetSource === null ? null : (
@@ -350,7 +396,13 @@ function ChartCanvas({
           canRefresh={canRefresh}
         />
       )}
-      <ChartDrawing result={result} theme={theme} ranges={ranges} onRanges={setRanges} />
+      <ChartDrawing
+        result={result}
+        theme={theme}
+        ranges={ranges}
+        onRanges={setRanges}
+        wheelZoom={wheelZoom}
+      />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
     </div>

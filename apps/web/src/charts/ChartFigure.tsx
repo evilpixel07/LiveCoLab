@@ -15,9 +15,11 @@ import {
   dragPansOption,
   isZoomed,
   pointText,
+  sameRanges,
+  shownRanges,
   withExploration,
+  zoomWindow,
   type Exploration,
-  type ZoomAxisName,
   type ZoomRanges,
 } from "../render/explore";
 
@@ -66,31 +68,6 @@ export function readChartTheme(element: Element = document.documentElement): Cha
   };
 }
 
-/** The zoom components' IDs, as `withExploration` names them, for each axis. */
-const ZOOM_IDS: readonly (readonly [string, ZoomAxisName])[] = [
-  ["x-inside", "x"],
-  ["x-slider", "x"],
-  ["y-inside", "y"],
-  ["y-slider", "y"],
-];
-
-/** The ranges after a `datazoom` event, which names the components it moved. */
-function rangesAfter(ranges: ZoomRanges, event: unknown): ZoomRanges {
-  const { batch } = event as { batch?: unknown[] };
-  const next = { ...ranges };
-  for (const change of batch ?? [event]) {
-    const { dataZoomId, start, end } = change as Record<string, unknown>;
-    const axis = ZOOM_IDS.find(([id]) => id === dataZoomId)?.[1];
-    if (axis !== undefined && typeof start === "number" && typeof end === "number") {
-      next[axis] = [start, end];
-    }
-  }
-  return next;
-}
-
-const sameRanges = (a: ZoomRanges, b: ZoomRanges) =>
-  (["x", "y"] as const).every((axis) => a[axis][0] === b[axis][0] && a[axis][1] === b[axis][1]);
-
 /** Whether a point is in the part of the chart shown. */
 function inView(chart: ECharts, option: ChartOption, seriesIndex: number, dataIndex: number) {
   const series = Array.isArray(option.series) ? option.series[seriesIndex] : undefined;
@@ -116,6 +93,7 @@ export function ChartFigure({
   theme,
   ranges,
   onRanges,
+  wheelZoom,
 }: {
   option: ChartOption;
   label: string;
@@ -123,41 +101,49 @@ export function ChartFigure({
   theme: ChartTheme;
   ranges: ZoomRanges;
   onRanges: (ranges: ZoomRanges) => void;
+  /** Whether the wheel zooms the chart instead of scrolling the page. */
+  wheelZoom: boolean;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const hintId = useId();
   // What the chart shows now, which a gesture changes before `ranges` does.
   const shown = useRef(ranges);
-  const wanted = useRef({ ranges, onRanges });
+  const wanted = useRef({ ranges, onRanges, exploration, wheelZoom });
   useEffect(() => {
-    wanted.current = { ranges, onRanges };
+    wanted.current = { ranges, onRanges, exploration, wheelZoom };
   });
   // The point the arrow keys are on, the series the legend hides, and the point as text.
   const point = useRef<{ series: number; index: number } | null>(null);
   const hidden = useRef<ReadonlySet<string>>(new Set());
   const [spoken, setSpoken] = useState("");
-  const zoomed = isZoomed(ranges, exploration.zoomAxes);
+  const zoomed = isZoomed(ranges);
 
   useEffect(() => {
     const element = container.current;
     if (element === null) return;
     const instance = init(element, undefined, { renderer: "canvas" });
     chart.current = instance;
-    instance.on("datazoom", (event) => {
-      shown.current = rangesAfter(shown.current, event);
-      if (!sameRanges(shown.current, wanted.current.ranges)) {
-        wanted.current.onRanges(shown.current);
-      }
+    instance.on("datazoom", () => {
+      const { ranges: known, onRanges: report, exploration: drawn } = wanted.current;
+      shown.current = shownRanges(instance.getOption().dataZoom, drawn.zoomAxes);
+      if (!sameRanges(shown.current, known)) report(shown.current);
     });
     instance.on("legendselectchanged", (event) => {
       const { selected } = event as { selected: Record<string, boolean> };
       hidden.current = new Set(Object.keys(selected).filter((name) => selected[name] === false));
     });
+    // ECharts keeps the page from scrolling under a chart that can be zoomed, even with its own
+    // wheel zoom off, so it gets the wheel only when the viewer chose to zoom with it.
+    const onWheel = (event: WheelEvent) => {
+      if (!wanted.current.wheelZoom) event.stopPropagation();
+    };
+    element.addEventListener("wheel", onWheel, { capture: true, passive: true });
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(element);
     return () => {
       observer.disconnect();
+      element.removeEventListener("wheel", onWheel, { capture: true });
       instance.dispose();
       chart.current = null;
     };
@@ -181,13 +167,10 @@ export function ChartFigure({
     if (sameRanges(ranges, shown.current)) return;
     chart.current?.dispatchAction({
       type: "dataZoom",
-      batch: exploration.zoomAxes
-        .filter(({ minSpan }) => minSpan < 100)
-        .map(({ axis }) => ({
-          dataZoomId: `${axis}-slider`,
-          start: ranges[axis][0],
-          end: ranges[axis][1],
-        })),
+      batch: exploration.zoomAxes.map(({ axis }) => ({
+        dataZoomId: `${axis}-slider`,
+        ...zoomWindow(ranges[axis]),
+      })),
     });
     shown.current = ranges;
   }, [ranges, exploration]);

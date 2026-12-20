@@ -1,3 +1,4 @@
+import { randomInt } from "node:crypto";
 import { createServer, type Server } from "node:http";
 import type { BrowserContext, Page, TestInfo } from "@playwright/test";
 import { expectNoAxeViolations } from "./a11y";
@@ -16,6 +17,8 @@ test.use({
 });
 
 const DAYS = 31;
+/** How many days of October the provider has so far. */
+let served = DAYS;
 const START = Date.UTC(2026, 9, 1);
 const date = (index: number) => new Date(START + index * 86_400_000).toISOString().slice(0, 10);
 let server: Server;
@@ -24,7 +27,7 @@ test.beforeAll(async () => {
   server = createServer((req, res) => {
     const url = new URL(req.url ?? "/", "http://mock");
     const variables = (url.searchParams.get("daily") ?? "").split(",");
-    const time = Array.from({ length: DAYS }, (_, index) => date(index));
+    const time = Array.from({ length: served }, (_, index) => date(index));
     res.writeHead(200, { "content-type": "application/json" });
     res.end(
       JSON.stringify({
@@ -60,11 +63,13 @@ const workspaceApi = () => `/api/workspaces/${sharedWorkspacePath().split("/").a
 
 /** Opens a new chart of October's maximum temperatures, one bar, point, or line per day. */
 async function openWeather(page: Page, type: "bar" | "line"): Promise<string> {
+  // The response cache outlives a test run, so each chart asks for a place no earlier one did.
+  const longitude = randomInt(-17_900, 17_900) / 100;
   const { dataset } = await post(page, `${workspaceApi()}/api-sources`, {
     provider: "open_meteo",
     params: {
       latitude: 51.51,
-      longitude: -0.13,
+      longitude,
       place: "London",
       startDate: date(0),
       endDate: date(DAYS - 1),
@@ -94,6 +99,20 @@ async function firstDay(page: Page): Promise<number> {
   const day = /^Date: 2026-10-(\d\d)\. Max temperature: /.exec(text ?? "")?.[1];
   return Number(day);
 }
+
+/** Every day in view, read with the arrow keys. */
+async function daysInView(page: Page): Promise<number[]> {
+  const days = [await firstDay(page)];
+  for (;;) {
+    await plot(page).press("ArrowRight");
+    const text = await plot(page).locator("[aria-live]").textContent();
+    const day = Number(/^Date: 2026-10-(\d\d)\./.exec(text ?? "")?.[1]);
+    if (day === days.at(-1)) return days;
+    days.push(day);
+  }
+}
+
+const scrollTop = (page: Page) => page.evaluate(() => document.documentElement.scrollTop);
 
 /** The chart as drawn, once its tooltip, which closes after a short delay, is gone. */
 async function picture(page: Page): Promise<Buffer> {
@@ -157,11 +176,28 @@ test("zoom and pan stay in one browser, and survive a collaborator's edit", asyn
     await expect(button(page, "Reset zoom")).toHaveAttribute("aria-disabled", "true");
     await expect(button(page, "Zoom out")).toHaveAttribute("aria-disabled", "true");
 
-    // The wheel zooms in around the pointer, and a drag to the left shows later days.
-    const middle = await at(page, 0.5, 0.4);
+    // The wheel scrolls the page past the chart, until the viewer chooses to zoom with it.
+    await page.evaluate(() => window.scrollTo(0, 0));
+    let middle = await at(page, 0.5, 0.4);
+    await page.mouse.move(middle.x, middle.y);
+    await page.mouse.wheel(0, 150);
+    await expect.poll(() => scrollTop(page)).toBe(150);
+    await page.mouse.wheel(0, -100);
+    await expect.poll(() => scrollTop(page)).toBe(50);
+    await expect(button(page, "Reset zoom")).toHaveAttribute("aria-disabled", "true");
+
+    // With it on, the wheel zooms in around the pointer and the page stays; a drag to the left
+    // then shows later days.
+    const wheel = button(page, "Zoom with wheel");
+    await expect(wheel).toHaveAttribute("aria-pressed", "false");
+    await wheel.press("Space");
+    await expect(wheel).toHaveAttribute("aria-pressed", "true");
+    const stays = await scrollTop(page);
+    middle = await at(page, 0.5, 0.4);
     await page.mouse.move(middle.x, middle.y);
     for (let turn = 0; turn < 6; turn += 1) await page.mouse.wheel(0, -200);
     await expect(button(page, "Reset zoom")).not.toHaveAttribute("aria-disabled", "true");
+    expect(await scrollTop(page)).toBe(stays);
     const wheeled = await firstDay(page);
     expect(wheeled).toBeGreaterThan(1);
     await drag(page, middle, await at(page, 0.3, 0.4));
@@ -176,18 +212,16 @@ test("zoom and pan stay in one browser, and survive a collaborator's edit", asyn
     await b.getByLabel("Show legend").check();
     await expect(page.getByLabel("Show legend")).toBeChecked();
 
-    await button(page, "Reset zoom").click();
+    // The keyboard: reset, in twice to the middle of the month, out twice to all of it.
+    await button(page, "Reset zoom").press("Enter");
     await expect(button(page, "Reset zoom")).toBeFocused();
     expect(await firstDay(page)).toBe(1);
-
-    // The toolbar: in twice shows the middle quarter, out twice everything.
-    await button(page, "Zoom in").click();
-    await button(page, "Zoom in").click();
-    const quarter = await firstDay(page);
-    expect(quarter).toBeGreaterThanOrEqual(11);
-    expect(quarter).toBeLessThanOrEqual(13);
-    await button(page, "Zoom out").click();
-    await button(page, "Zoom out").click();
+    await button(page, "Zoom in").press("Enter");
+    await button(page, "Zoom in").press("Enter");
+    expect(await daysInView(page)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
+    await button(page, "Zoom out").press("Enter");
+    await button(page, "Zoom out").press("Enter");
+    await expect(button(page, "Zoom out")).toHaveAttribute("aria-disabled", "true");
     expect(await firstDay(page)).toBe(1);
 
     // The slider's right handle, at the end of the plot, dragged to the middle: the last day in
@@ -215,6 +249,72 @@ test("zoom and pan stay in one browser, and survive a collaborator's edit", asyn
     expect(await firstDay(page)).toBe(1);
     expect(errors).toEqual([]);
   } finally {
+    await other.close();
+  }
+});
+
+test("the same data stays in view when a refresh or a collaborator adds more", async ({
+  page,
+  browser,
+}) => {
+  served = 20;
+  const other = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  try {
+    const url = await openWeather(page, "bar");
+    const b = await other.newPage();
+    await b.goto(url);
+
+    // Zoomed into some days of the twenty there are; then the provider has the whole month.
+    await button(page, "Zoom in").press("Enter");
+    const days = await daysInView(page);
+    expect(days.length).toBeGreaterThan(5);
+    expect(days.length).toBeLessThan(15);
+    served = DAYS;
+    await b.getByRole("button", { name: "Refresh", exact: true }).click();
+    const lastDate = page.getByRole("textbox", { name: /^Date, / }).last();
+    await expect(lastDate).toHaveValue("2026-10-31");
+    expect(await daysInView(page)).toEqual(days);
+
+    // The provider takes back the later days: cut to what is left, then reset with none left.
+    served = (days[0] ?? 0) + 2;
+    await b.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(lastDate).toHaveValue(date(served - 1));
+    expect(await daysInView(page)).toEqual(days.slice(0, 3));
+    served = (days[0] ?? 0) - 1;
+    await b.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(lastDate).toHaveValue(date(served - 1));
+    await expect(button(page, "Reset zoom")).toHaveAttribute("aria-disabled", "true");
+    expect(await firstDay(page)).toBe(1);
+    served = DAYS;
+    await b.getByRole("button", { name: "Refresh", exact: true }).click();
+    await expect(lastDate).toHaveValue("2026-10-31");
+    expect(await daysInView(page)).toHaveLength(DAYS);
+
+    // A collaborator's new row before the months in view moves them along the axis, not away.
+    const { chart } = await post(page, `${workspaceApi()}/charts`, { type: "bar" });
+    for (const each of [page, b]) {
+      await each.goto(`${sharedWorkspacePath()}/c/${chart.id}`);
+      await expect(each.getByRole("img", { name: /^Bar chart/ })).toBeVisible();
+    }
+    const spoken = plot(page).locator("[aria-live]");
+    await button(page, "Zoom in").press("Enter");
+    await plot(page).press("Escape");
+    await plot(page).press("ArrowRight");
+    await expect(spoken).toHaveText(/^Month: February\./);
+    await b
+      .getByRole("button", { name: /^Insert (a )?row (below|after)/ })
+      .first()
+      .click();
+    await expect(page.getByRole("textbox", { name: /^Month, / })).toHaveCount(5);
+    await plot(page).press("Escape");
+    await plot(page).press("ArrowRight");
+    await expect(spoken).toHaveText(/^Month: February\./);
+    await plot(page).press("ArrowRight");
+    await expect(spoken).toHaveText(/^Month: March\./);
+    await plot(page).press("ArrowRight");
+    await expect(spoken).toHaveText(/^Month: March\./);
+  } finally {
+    served = DAYS;
     await other.close();
   }
 });

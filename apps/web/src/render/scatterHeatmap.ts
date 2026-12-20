@@ -20,7 +20,7 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
-import { categoryZoom, valueZoom } from "./explore";
+import { AXIS_MARGIN, numberAxis } from "./explore";
 
 // Scatter plots and heatmaps (RTV-01, PRD decision D29): a chart's config and rows become an
 // ECharts option, or the list of mappings that are still missing.
@@ -90,6 +90,7 @@ export function renderScatter(
   );
 
   const axis = axisStyle(theme);
+  const margin = `${AXIS_MARGIN * 100}%`;
   const option: ScatterOption = {
     animation: options.animation,
     textStyle: { fontFamily: theme.font, color: theme.text },
@@ -105,7 +106,7 @@ export function renderScatter(
     xAxis: {
       type: "value",
       scale: true,
-      boundaryGap: ["5%", "5%"],
+      boundaryGap: [margin, margin],
       name: xName,
       nameLocation: "middle",
       nameGap: 32,
@@ -115,7 +116,7 @@ export function renderScatter(
     yAxis: {
       type: "value",
       scale: true,
-      boundaryGap: ["5%", "5%"],
+      boundaryGap: [margin, margin],
       name: yName,
       nameLocation: "middle",
       nameGap: 48,
@@ -136,7 +137,12 @@ export function renderScatter(
     option,
     label: `Scatter plot of ${yName} by ${xName}`,
     exploration: {
-      zoomAxes: [valueZoom("x"), valueZoom("y")],
+      zoomAxes: ([0, 1] as const).map((index) =>
+        numberAxis(
+          index === 0 ? "x" : "y",
+          series.flatMap(({ points }) => points.map((point) => point[index])),
+        ),
+      ),
       describe: (seriesIndex, dataIndex) => {
         const plotted = series[seriesIndex];
         const point = plotted?.points[dataIndex];
@@ -290,7 +296,16 @@ export function renderHeatmap(
     option,
     label: `Heatmap of ${valueColumn.name} by ${xName} and ${yName}, ${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`,
     exploration: {
-      zoomAxes: [categoryZoom("x", xCategories.length), categoryZoom("y", yCategories.length)],
+      zoomAxes: (
+        [
+          ["x", xCategories],
+          ["y", yCategories],
+        ] as const
+      ).map(([axis, names]) => ({
+        axis,
+        kind: "category",
+        categories: names.map((name) => ({ id: name, label: name })),
+      })),
       describe: (_seriesIndex, dataIndex) => {
         const cell = cells[dataIndex];
         if (cell === undefined) return null;

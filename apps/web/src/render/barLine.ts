@@ -16,7 +16,6 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
-import { categoryZoom } from "./explore";
 
 // Bar and line charts (RTV-01, PRD decision D28): a chart's config and rows become an ECharts
 // option, or the list of mappings that are still missing. Pure, so the server-free tests can
@@ -173,7 +172,17 @@ export function renderBarLine(
     option,
     label: `${kind} of ${yName} by ${xName}`,
     exploration: {
-      zoomAxes: [categoryZoom("x", categories.length)],
+      zoomAxes: [
+        {
+          axis: "x",
+          kind: "category",
+          // Without aggregation each row is a category of its own, known by the row's ID.
+          categories: categories.map((name, index) => ({
+            id: aggregate === "none" ? (rows[index]?.id ?? name) : name,
+            label: name,
+          })),
+        },
+      ],
       describe: (seriesIndex, dataIndex) => {
         const point = series[seriesIndex];
         const value = point?.points[dataIndex] ?? null;

@@ -9,29 +9,32 @@ import type { ChartTheme } from "./common";
 // Looking closer at a drawn chart (EXP-01, EXP-02): the zoomed part of each axis, and what a
 // point's tooltip says. All of it belongs to one viewer; nothing here reaches the server.
 
-/** The part of an axis shown, as percentages of its full length. */
-export type ZoomRange = readonly [start: number, end: number];
-export type ZoomRanges = Readonly<Record<ZoomAxisName, ZoomRange>>;
+/** A category as data: its ID stays when its label or its place on the axis changes. */
+export interface CategoryKey {
+  id: string;
+  label: string;
+}
+
 export type ZoomAxisName = "x" | "y";
 
-export const FULL_RANGES: ZoomRanges = { x: [0, 100], y: [0, 100] };
+/** An axis that can be zoomed: its categories in order, or its lowest and highest number. */
+export type ZoomAxis =
+  | { axis: ZoomAxisName; kind: "category"; categories: readonly CategoryKey[] }
+  | { axis: ZoomAxisName; kind: "number"; data: readonly [low: number, high: number] | null };
 
-/** An axis that can be zoomed, and the smallest part of it that can be shown. */
-export interface ZoomAxis {
-  axis: ZoomAxisName;
-  /** A percentage; 100 when there is nothing to zoom into, such as a single category. */
-  minSpan: number;
+export function numberAxis(axis: ZoomAxisName, values: readonly number[]): ZoomAxis {
+  let data: [number, number] | null = null;
+  for (const value of values) {
+    data = data === null ? [value, value] : [Math.min(data[0], value), Math.max(data[1], value)];
+  }
+  return { axis, kind: "number", data };
 }
 
-/** A category axis zooms in until two neighboring categories are left. */
-export function categoryZoom(axis: ZoomAxisName, count: number): ZoomAxis {
-  return { axis, minSpan: count <= 2 ? 100 : 100 / (count - 1) };
-}
+/** The part of an axis shown: category positions, both included, or numbers; null is all of it. */
+export type ZoomRange = readonly [from: number, to: number] | null;
+export type ZoomRanges = Readonly<Record<ZoomAxisName, ZoomRange>>;
 
-/** A number axis zooms in up to 100 times. */
-export function valueZoom(axis: ZoomAxisName): ZoomAxis {
-  return { axis, minSpan: 1 };
-}
+export const FULL_RANGES: ZoomRanges = { x: null, y: null };
 
 /** One value of a point, with the series or field it belongs to. */
 export interface PointValue {
@@ -53,27 +56,141 @@ export interface Exploration {
   describe: (seriesIndex: number, dataIndex: number) => PointInfo | null;
 }
 
-/** Rounding left over from arithmetic still counts as the end of the axis. */
-const NEAR = 0.01;
+/** The margin a number axis keeps at both ends, as a part of its data (`boundaryGap`). */
+export const AXIS_MARGIN = 0.05;
 
-export function isZoomed(ranges: ZoomRanges, axes: readonly ZoomAxis[]): boolean {
-  return axes.some(({ axis }) => ranges[axis][0] > NEAR || ranges[axis][1] < 100 - NEAR);
+/** The whole axis and the smallest part of it to show; null when there is nothing to zoom into. */
+function limits(axis: ZoomAxis): { low: number; high: number; minSpan: number } | null {
+  if (axis.kind === "category") {
+    // Two neighboring categories are the closest view.
+    const last = axis.categories.length - 1;
+    return last < 2 ? null : { low: 0, high: last, minSpan: 1 };
+  }
+  if (axis.data === null || axis.data[0] === axis.data[1]) return null;
+  const margin = (axis.data[1] - axis.data[0]) * AXIS_MARGIN;
+  const [low, high] = [axis.data[0] - margin, axis.data[1] + margin];
+  // Up to 100 times closer.
+  return { low, high, minSpan: (high - low) / 100 };
+}
+
+/** Rounding left over from arithmetic still counts as the end of the axis. */
+const NEAR = 1e-4;
+
+/** `range` moved inside the axis and widened to the smallest view; null when it is all of it. */
+function fit(axis: ZoomAxis, [from, to]: readonly [number, number]): ZoomRange {
+  const whole = limits(axis);
+  if (whole === null) return null;
+  const { low, high, minSpan } = whole;
+  const span = Math.min(high - low, Math.max(minSpan, to - from));
+  const start = Math.min(high - span, Math.max(low, from));
+  const near = (high - low) * NEAR;
+  if (start <= low + near && start + span >= high - near) return null;
+  return [start, start + span];
+}
+
+export function isZoomed(ranges: ZoomRanges): boolean {
+  return ranges.x !== null || ranges.y !== null;
 }
 
 export function canZoomIn(ranges: ZoomRanges, axes: readonly ZoomAxis[]): boolean {
-  return axes.some(({ axis, minSpan }) => ranges[axis][1] - ranges[axis][0] > minSpan + NEAR);
+  return axes.some((axis) => {
+    const whole = limits(axis);
+    if (whole === null) return false;
+    const [from, to] = ranges[axis.axis] ?? [whole.low, whole.high];
+    return to - from > whole.minSpan * (1 + NEAR);
+  });
 }
 
 /** Shows `factor` times as much of every axis, around the middle of what is shown now. */
 export function zoomBy(ranges: ZoomRanges, axes: readonly ZoomAxis[], factor: number): ZoomRanges {
   const next: Record<ZoomAxisName, ZoomRange> = { ...ranges };
-  for (const { axis, minSpan } of axes) {
-    const [start, end] = ranges[axis];
-    const span = Math.min(100, Math.max(minSpan, (end - start) * factor));
-    const from = Math.min(100 - span, Math.max(0, (start + end - span) / 2));
-    next[axis] = [from, from + span];
+  for (const axis of axes) {
+    const whole = limits(axis);
+    if (whole === null) continue;
+    const [from, to] = ranges[axis.axis] ?? [whole.low, whole.high];
+    const half = Math.max(whole.minSpan, (to - from) * factor) / 2;
+    let [start, end] = [(from + to) / 2 - half, (from + to) / 2 + half];
+    if (axis.kind === "category") {
+      // Outward when zooming out, so as many steps out as in show the whole axis again.
+      [start, end] =
+        factor > 1 ? [Math.floor(start), Math.ceil(end)] : [Math.round(start), Math.round(end)];
+    }
+    next[axis.axis] = fit(axis, [start, end]);
   }
   return next;
+}
+
+/** Whether two views show the same, apart from rounding. */
+export function sameRanges(a: ZoomRanges, b: ZoomRanges): boolean {
+  return (["x", "y"] as const).every((axis) => {
+    const [one, other] = [a[axis], b[axis]];
+    if (one === null || other === null) return one === other;
+    const near = (one[1] - one[0]) * NEAR;
+    return Math.abs(one[0] - other[0]) <= near && Math.abs(one[1] - other[1]) <= near;
+  });
+}
+
+/**
+ * What a zoomed chart shows, as data instead of positions, so the same categories, dates, or
+ * numbers stay in view when a live update adds, moves, or removes others.
+ */
+export type ZoomView = Partial<
+  Record<
+    ZoomAxisName,
+    { categories: readonly CategoryKey[] } | { numbers: readonly [from: number, to: number] }
+  >
+>;
+
+/** The data in view, to find again after an update; null when everything is shown. */
+export function viewOf(ranges: ZoomRanges, axes: readonly ZoomAxis[]): ZoomView | null {
+  const view: ZoomView = {};
+  for (const axis of axes) {
+    const range = ranges[axis.axis];
+    if (range === null) continue;
+    view[axis.axis] =
+      axis.kind === "category"
+        ? { categories: axis.categories.slice(range[0], range[1] + 1) }
+        : { numbers: range };
+  }
+  return Object.keys(view).length === 0 ? null : view;
+}
+
+/** Where the categories of a view are now: by ID, or by label when every ID was replaced. */
+function findCategories(
+  wanted: readonly CategoryKey[],
+  categories: readonly CategoryKey[],
+): [number, number] | null {
+  for (const key of ["id", "label"] as const) {
+    const keys = new Set(wanted.map((category) => category[key]));
+    const from = categories.findIndex((category) => keys.has(category[key]));
+    if (from !== -1) return [from, categories.findLastIndex((c) => keys.has(c[key]))];
+  }
+  return null;
+}
+
+/**
+ * The ranges that keep `view` on screen with the axes as they are now. A view that lost some of
+ * its data is cut to what is left; null when nothing is left on an axis.
+ */
+export function rangesOf(view: ZoomView, axes: readonly ZoomAxis[]): ZoomRanges | null {
+  const ranges: Record<ZoomAxisName, ZoomRange> = { ...FULL_RANGES };
+  for (const axis of axes) {
+    const wanted = view[axis.axis];
+    if (wanted === undefined) continue;
+    let found: readonly [number, number] | null = null;
+    if ("categories" in wanted && axis.kind === "category") {
+      found = findCategories(wanted.categories, axis.categories);
+    } else if ("numbers" in wanted && axis.kind === "number" && axis.data !== null) {
+      const [from, to] = wanted.numbers;
+      const whole = limits(axis);
+      if (from <= axis.data[1] && to >= axis.data[0]) {
+        found = whole === null ? axis.data : [Math.max(from, whole.low), Math.min(to, whole.high)];
+      }
+    }
+    if (found === null) return null;
+    ranges[axis.axis] = fit(axis, found);
+  }
+  return ranges;
 }
 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 12 });
@@ -145,6 +262,11 @@ function tooltipElement(
 /** Room for the slider below the x axis, or right of the y axis. */
 const SLIDER_ROOM = 36;
 
+/** A range for ECharts, which takes positions and numbers as values and the whole as percents. */
+export function zoomWindow(range: ZoomRange) {
+  return range === null ? { start: 0, end: 100 } : { startValue: range[0], endValue: range[1] };
+}
+
 /** The zoom components for `ranges`: wheel, pinch, and drag on the plot, and a slider per axis. */
 function zoomOption(
   option: ChartOption,
@@ -153,45 +275,38 @@ function zoomOption(
   theme: ChartTheme,
 ): DataZoomComponentOption[] {
   const accent = theme.palette[0] ?? theme.text;
-  return zoomAxes
-    .filter(({ minSpan }) => minSpan < 100)
-    .flatMap(({ axis, minSpan }): DataZoomComponentOption[] => {
-      const axisOption = axis === "x" ? option.xAxis : option.yAxis;
-      const category = !Array.isArray(axisOption) && axisOption?.type === "category";
-      const shared = {
-        [axis === "x" ? "xAxisIndex" : "yAxisIndex"]: 0,
-        start: ranges[axis][0],
-        end: ranges[axis][1],
-        minSpan,
-        // Categories out of view are not drawn. Number axes keep their points, so that zooming
-        // one axis never changes the other.
-        filterMode: category ? ("filter" as const) : ("none" as const),
-      };
-      return [
-        {
-          type: "inside",
-          id: `${axis}-inside`,
-          ...shared,
-          ...dragPans(isZoomed(ranges, zoomAxes)),
-        },
-        {
-          type: "slider",
-          id: `${axis}-slider`,
-          ...shared,
-          ...(axis === "x"
-            ? { height: 20, bottom: "visualMap" in option ? 48 : 8 }
-            : { width: 20, right: 8 }),
-          brushSelect: false,
-          showDataShadow: false,
-          showDetail: false,
-          borderColor: theme.gridline,
-          fillerColor: `${accent}26`,
-          handleStyle: { color: theme.surface, borderColor: accent },
-          moveHandleStyle: { color: theme.text },
-          emphasis: { handleStyle: { borderColor: accent }, moveHandleStyle: { color: accent } },
-        },
-      ];
-    });
+  return zoomAxes.flatMap((zoomAxis): DataZoomComponentOption[] => {
+    const whole = limits(zoomAxis);
+    if (whole === null) return [];
+    const { axis, kind } = zoomAxis;
+    const shared = {
+      [axis === "x" ? "xAxisIndex" : "yAxisIndex"]: 0,
+      ...zoomWindow(ranges[axis]),
+      minSpan: (whole.minSpan / (whole.high - whole.low)) * 100,
+      // Categories out of view are not drawn. Number axes keep their points, so that zooming
+      // one axis never changes the other.
+      filterMode: kind === "category" ? ("filter" as const) : ("none" as const),
+    };
+    return [
+      { type: "inside", id: `${axis}-inside`, ...shared, ...dragPans(isZoomed(ranges)) },
+      {
+        type: "slider",
+        id: `${axis}-slider`,
+        ...shared,
+        ...(axis === "x"
+          ? { height: 20, bottom: "visualMap" in option ? 48 : 8 }
+          : { width: 20, right: 8 }),
+        brushSelect: false,
+        showDataShadow: false,
+        showDetail: false,
+        borderColor: theme.gridline,
+        fillerColor: `${accent}26`,
+        handleStyle: { color: theme.surface, borderColor: accent },
+        moveHandleStyle: { color: theme.text },
+        emphasis: { handleStyle: { borderColor: accent }, moveHandleStyle: { color: accent } },
+      },
+    ];
+  });
 }
 
 /** Dragging pans only a zoomed chart; otherwise a swipe on a phone scrolls the page. */
@@ -203,9 +318,23 @@ function dragPans(zoomed: boolean) {
 export function dragPansOption({ zoomAxes }: Exploration, zoomed: boolean) {
   return {
     dataZoom: zoomAxes
-      .filter(({ minSpan }) => minSpan < 100)
+      .filter((axis) => limits(axis) !== null)
       .map(({ axis }) => ({ type: "inside", id: `${axis}-inside`, ...dragPans(zoomed) })),
   };
+}
+
+/** The ranges a drawn chart shows, from the zoom components in its current option. */
+export function shownRanges(dataZoom: unknown, axes: readonly ZoomAxis[]): ZoomRanges {
+  const components = (Array.isArray(dataZoom) ? dataZoom : []) as Record<string, unknown>[];
+  const ranges: Record<ZoomAxisName, ZoomRange> = { ...FULL_RANGES };
+  for (const axis of axes) {
+    const shown = components.find(({ id }) => id === `${axis.axis}-slider`);
+    if (shown === undefined) continue;
+    const { start, end, startValue, endValue } = shown;
+    if (Number(start) <= NEAR * 100 && Number(end) >= 100 - NEAR * 100) continue;
+    ranges[axis.axis] = fit(axis, [Number(startValue), Number(endValue)]);
+  }
+  return ranges;
 }
 
 /** The parts `withExploration` sets; the rest of the chart's option passes through. */

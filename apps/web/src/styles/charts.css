@@ -187,6 +187,19 @@
   margin-left: auto;
 }
 
+.chart-wheel-zoom[aria-pressed="true"] {
+  border-color: var(--color-primary);
+  background: var(--color-surface-selected);
+  color: var(--color-primary);
+}
+
+/* Without a mouse there is no wheel; pinching zooms. */
+@media not (any-pointer: fine) {
+  .chart-wheel-zoom {
+    display: none;
+  }
+}
+
 .chart-zoom [aria-disabled="true"] {
   color: var(--color-text-muted);
   cursor: not-allowed;
