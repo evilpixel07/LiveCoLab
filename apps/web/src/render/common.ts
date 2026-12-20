@@ -1,4 +1,5 @@
 import type { CellValue, DatasetColumn } from "@livecolab/shared";
+import type { Exploration } from "./explore";
 
 // What every chart renderer shares (PRD D28 and D29): the theme from the design tokens, the
 // data shape, missing-mapping names, and small helpers for labels, numbers, and aggregation.
@@ -31,7 +32,8 @@ export interface ChartData {
 export type MissingMapping = "x" | "numericX" | "y" | "category" | "value" | "series";
 
 export type RenderResult<Option> =
-  { kind: "empty"; missing: MissingMapping[] } | { kind: "chart"; option: Option; label: string };
+  | { kind: "empty"; missing: MissingMapping[] }
+  | { kind: "chart"; option: Option; label: string; exploration: Exploration };
 
 /** Shown for an empty category or series value. */
 export const BLANK_LABEL = "(blank)";

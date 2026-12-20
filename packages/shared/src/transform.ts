@@ -129,6 +129,8 @@ export interface TableColumn {
   name: string;
   /** `number`, `boolean`, `date`, or `string`; any other type is treated as `string`. */
   type: string;
+  /** What the values are measured in, when the source says, such as °C. */
+  unit?: string | undefined;
 }
 
 export interface TableRow {
@@ -458,7 +460,15 @@ function planStep(step: PipelineStep, columns: TableColumn[]): Planned {
           id: aggregate.id,
           op: aggregate.op,
           ...(source === undefined ? {} : { source }),
-          column: { id: aggregate.id, name, type },
+          column: {
+            id: aggregate.id,
+            name,
+            type,
+            // A count is a number of rows, whatever the column measures.
+            ...(aggregate.op === "count" || source?.unit === undefined
+              ? {}
+              : { unit: source.unit }),
+          },
         });
       }
       const outputColumns = [...by, ...outputs.map((output) => output.column)];

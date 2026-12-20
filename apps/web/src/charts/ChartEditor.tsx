@@ -4,9 +4,9 @@ import {
   type ChartType,
   type DatasetColumn,
 } from "@livecolab/shared";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore } from "react";
+import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Link } from "react-router";
-import { AlertIcon, CloseIcon, LockIcon } from "../components/icons";
+import { AlertIcon, CloseIcon, LockIcon, ZoomInIcon, ZoomOutIcon } from "../components/icons";
 import {
   AccessDenied,
   EmptyState,
@@ -20,7 +20,15 @@ import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
 import { renderChart, type ChartOption } from "../render/chart";
-import type { RenderResult } from "../render/common";
+import type { ChartTheme, RenderResult } from "../render/common";
+import {
+  FULL_RANGES,
+  canZoomIn,
+  isZoomed,
+  zoomBy,
+  type ZoomAxis,
+  type ZoomRanges,
+} from "../render/explore";
 import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { ChartAccessDialog } from "./ChartAccessDialog";
@@ -79,6 +87,7 @@ type DrawResult = RenderResult<ChartOption> | { kind: "steps"; message: string }
 
 interface Drawing {
   result: DrawResult;
+  theme: ChartTheme;
   /** The columns the chart can map: the dataset's, after its transformation steps. */
   columns: readonly DatasetColumn[];
 }
@@ -96,17 +105,29 @@ function useDrawing(chart: ChartState | null): Drawing | null {
           kind: "steps",
           message: stepId === "" ? message : `Step ${stepIndex + 1}: ${message}`,
         },
+        theme,
         columns: chart.columns,
       };
     }
     const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const { type, config } = chart;
-    return { result: renderChart(type, config, data, theme, { animation }), columns: data.columns };
+    const result = renderChart(type, config, data, theme, { animation });
+    return { result, theme, columns: data.columns };
   }, [chart, theme]);
 }
 
 /** The chart, or an empty state naming the mappings it still needs or the step that failed. */
-function ChartDrawing({ result }: { result: DrawResult }) {
+function ChartDrawing({
+  result,
+  theme,
+  ranges,
+  onRanges,
+}: {
+  result: DrawResult;
+  theme: ChartTheme;
+  ranges: ZoomRanges;
+  onRanges: (ranges: ZoomRanges) => void;
+}) {
   if (result.kind === "steps") {
     return (
       <EmptyState title="The data steps cannot run" headingLevel={3}>
@@ -121,18 +142,87 @@ function ChartDrawing({ result }: { result: DrawResult }) {
       </EmptyState>
     );
   }
-  return <ChartFigure option={result.option} label={result.label} />;
+  return (
+    <ChartFigure
+      option={result.option}
+      label={result.label}
+      exploration={result.exploration}
+      theme={theme}
+      ranges={ranges}
+      onRanges={onRanges}
+    />
+  );
 }
 
-/** The compact chart toolbar: the chart type, changed with one `setField` operation. */
+/**
+ * This viewer's own zoom (AC-EXP-01-2): kept in the page only, never sent or stored. It stays
+ * when the data changes and starts over when the axes show something else.
+ */
+function useZoom({ type, config }: ChartState): [ZoomRanges, (ranges: ZoomRanges) => void] {
+  const { encoding } = config as { encoding?: { x?: unknown; y?: unknown } };
+  // A bar or line chart zooms its x axis only, so another y field keeps the view.
+  const zoomsY = type === "scatter" || type === "heatmap";
+  const axes = JSON.stringify([type, encoding?.x, zoomsY ? encoding?.y : null]);
+  const [zoom, setZoom] = useState({ axes, ranges: FULL_RANGES });
+  return [
+    zoom.axes === axes ? zoom.ranges : FULL_RANGES,
+    (ranges: ZoomRanges) => setZoom({ axes, ranges }),
+  ];
+}
+
+/** Zoom in, zoom out, and reset, for everyone who can see the chart. */
+function ZoomControls({
+  axes,
+  ranges,
+  onRanges,
+}: {
+  axes: readonly ZoomAxis[];
+  ranges: ZoomRanges;
+  onRanges: (ranges: ZoomRanges) => void;
+}) {
+  const zoomed = isZoomed(ranges, axes);
+  // `aria-disabled`, so a button keeps the keyboard focus when it reaches its limit.
+  const button = (enabled: boolean, next: () => ZoomRanges) => ({
+    type: "button" as const,
+    "aria-disabled": enabled ? undefined : true,
+    onClick: () => {
+      if (enabled) onRanges(next());
+    },
+  });
+  return (
+    <div className="chart-zoom" role="group" aria-label="Zoom, only in your view">
+      <button
+        {...button(zoomed, () => zoomBy(ranges, axes, 2))}
+        className="icon-button"
+        aria-label="Zoom out"
+      >
+        <ZoomOutIcon />
+      </button>
+      <button
+        {...button(canZoomIn(ranges, axes), () => zoomBy(ranges, axes, 0.5))}
+        className="icon-button"
+        aria-label="Zoom in"
+      >
+        <ZoomInIcon />
+      </button>
+      <button {...button(zoomed, () => FULL_RANGES)} className="button">
+        Reset zoom
+      </button>
+    </div>
+  );
+}
+
+/** The compact chart toolbar: the chart type, changed with one `setField` operation, and zoom. */
 function ChartToolbar({
   type,
   editable,
   onEdit,
+  children,
 }: {
   type: ChartType;
   editable: boolean;
   onEdit: (edit: ChartEdit) => string | null;
+  children: ReactNode;
 }) {
   const id = useId();
   return (
@@ -155,6 +245,7 @@ function ChartToolbar({
           </option>
         ))}
       </select>
+      {children}
     </div>
   );
 }
@@ -207,19 +298,20 @@ function DatasetSteps({ chart }: { chart: ChartState }) {
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
-  result,
+  drawing: { result, theme },
   editable,
   canRefresh,
   onEdit,
 }: {
   chart: ChartState;
-  result: DrawResult;
+  drawing: Drawing;
   editable: boolean;
   canRefresh: boolean;
   onEdit: (edit: ChartEdit) => string | null;
 }) {
   const titleId = useId();
   const titleHintId = useId();
+  const [ranges, setRanges] = useZoom(chart);
 
   return (
     <div className="chart-editor">
@@ -245,7 +337,11 @@ function ChartCanvas({
           Up to 80 characters. Press Enter to save.
         </span>
       </div>
-      <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit} />
+      <ChartToolbar type={chart.type} editable={editable} onEdit={onEdit}>
+        {result.kind === "chart" ? (
+          <ZoomControls axes={result.exploration.zoomAxes} ranges={ranges} onRanges={setRanges} />
+        ) : null}
+      </ChartToolbar>
       {chart.datasetSource === null ? null : (
         <SourceStatus
           key={chart.datasetId}
@@ -254,7 +350,7 @@ function ChartCanvas({
           canRefresh={canRefresh}
         />
       )}
-      <ChartDrawing result={result} />
+      <ChartDrawing result={result} theme={theme} ranges={ranges} onRanges={setRanges} />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
     </div>
@@ -337,7 +433,6 @@ export function ChartEditorPage({
 
   const chart = view.status === "ready" ? view.chart : null;
   const drawing = useDrawing(chart);
-  const result = drawing?.result ?? null;
   const onEdit = (edit: ChartEdit) => {
     if (store === null) return null;
     const outcome = store.edit(edit);
@@ -390,7 +485,7 @@ export function ChartEditorPage({
         Check your connection and try again.
       </FailedState>
     );
-  } else if (view.chart === null || store === null || result === null) {
+  } else if (view.chart === null || store === null || drawing === null) {
     content = <LoadingSkeleton shape="chart" label="Loading the chart" />;
   } else {
     content = (
@@ -407,7 +502,7 @@ export function ChartEditorPage({
         ) : null}
         <ChartCanvas
           chart={view.chart}
-          result={result}
+          drawing={drawing}
           editable={editable}
           canRefresh={canRefresh}
           onEdit={onEdit}

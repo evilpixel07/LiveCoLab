@@ -20,6 +20,7 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
+import { categoryZoom, valueZoom } from "./explore";
 
 // Scatter plots and heatmaps (RTV-01, PRD decision D29): a chart's config and rows become an
 // ECharts option, or the list of mappings that are still missing.
@@ -78,11 +79,12 @@ export function renderScatter(
   const series = values.flatMap((y) =>
     splits.map((split) => ({
       name: split === null ? y.name : values.length > 1 ? `${y.name} · ${split}` : split,
+      column: y,
       points: rows.flatMap((row) => {
         if (split !== null && seriesOf(row) !== split) return [];
         const px = numeric(row.data[xColumn.id]);
         const py = numeric(row.data[y.id]);
-        return px === null || py === null ? [] : [[px, py]];
+        return px === null || py === null ? [] : [[px, py] as [number, number]];
       }),
     })),
   );
@@ -129,7 +131,26 @@ export function renderScatter(
       itemStyle: { color: colors[index % colors.length] ?? theme.text },
     })),
   };
-  return { kind: "chart", option, label: `Scatter plot of ${yName} by ${xName}` };
+  return {
+    kind: "chart",
+    option,
+    label: `Scatter plot of ${yName} by ${xName}`,
+    exploration: {
+      zoomAxes: [valueZoom("x"), valueZoom("y")],
+      describe: (seriesIndex, dataIndex) => {
+        const plotted = series[seriesIndex];
+        const point = plotted?.points[dataIndex];
+        if (plotted === undefined || point === undefined) return null;
+        return {
+          title: plotted.name,
+          values: [
+            { name: xColumn.name, value: point[0], unit: xColumn.unit },
+            { name: plotted.column.name, value: point[1], unit: plotted.column.unit },
+          ],
+        };
+      },
+    },
+  };
 }
 
 /**
@@ -268,5 +289,23 @@ export function renderHeatmap(
     kind: "chart",
     option,
     label: `Heatmap of ${valueColumn.name} by ${xName} and ${yName}, ${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`,
+    exploration: {
+      zoomAxes: [categoryZoom("x", xCategories.length), categoryZoom("y", yCategories.length)],
+      describe: (_seriesIndex, dataIndex) => {
+        const cell = cells[dataIndex];
+        if (cell === undefined) return null;
+        const [x, y, value] = cell;
+        return {
+          title: `${xCategories[x] ?? ""} · ${yCategories[y] ?? ""}`,
+          values: [
+            {
+              name: valueColumn.name,
+              value,
+              unit: aggregate === "count" ? undefined : valueColumn.unit,
+            },
+          ],
+        };
+      },
+    },
   };
 }

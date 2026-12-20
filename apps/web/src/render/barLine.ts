@@ -16,6 +16,7 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
+import { categoryZoom } from "./explore";
 
 // Bar and line charts (RTV-01, PRD decision D28): a chart's config and rows become an ECharts
 // option, or the list of mappings that are still missing. Pure, so the server-free tests can
@@ -88,7 +89,8 @@ export function renderBarLine(
                 aggregate,
               ),
             );
-      return { name, points };
+      // A count is a number of rows, whatever the column measures.
+      return { name, points, unit: aggregate === "count" ? undefined : y.unit };
     }),
   );
 
@@ -166,5 +168,21 @@ export function renderBarLine(
   };
 
   const kind = type === "bar" ? (stacked ? "Stacked bar chart" : "Bar chart") : "Line chart";
-  return { kind: "chart", option, label: `${kind} of ${yName} by ${xName}` };
+  return {
+    kind: "chart",
+    option,
+    label: `${kind} of ${yName} by ${xName}`,
+    exploration: {
+      zoomAxes: [categoryZoom("x", categories.length)],
+      describe: (seriesIndex, dataIndex) => {
+        const point = series[seriesIndex];
+        const value = point?.points[dataIndex] ?? null;
+        if (point === undefined || value === null) return null;
+        return {
+          title: `${xColumn.name}: ${categories[dataIndex] ?? ""}`,
+          values: [{ name: point.name, value, unit: point.unit }],
+        };
+      },
+    },
+  };
 }

@@ -342,6 +342,36 @@ describe("rename, cast, and computed columns (V-DATA-10-1)", () => {
 });
 
 describe("group by (V-DATA-10-1)", () => {
+  it("keeps the unit of aggregated values, but not of counts", () => {
+    const [place, high] = [id(), id()];
+    const result = applyPipeline(
+      {
+        columns: [
+          { id: place, name: "Place", type: "string" },
+          { id: high, name: "High", type: "number", unit: "°C" },
+        ],
+        rows: [{ id: id(), data: { [place]: "Paris", [high]: 11 } }],
+      },
+      [
+        {
+          type: "groupBy",
+          id: id(),
+          by: [place],
+          aggregates: [
+            { id: id(), op: "avg", columnId: high },
+            { id: id(), op: "count", columnId: high },
+          ],
+        },
+      ],
+    );
+    if (!result.ok) throw new Error(result.error.message);
+    expect(result.table.columns.map((c) => [c.name, c.unit])).toEqual([
+      ["Place", undefined],
+      ["Average of High", "°C"],
+      ["Count of High", undefined],
+    ]);
+  });
+
   it("groups in order of first appearance with each aggregate, skipping empty cells", () => {
     const [sum, avg, min, max, count, filled, first] = [id(), id(), id(), id(), id(), id(), id()];
     const result = apply([
