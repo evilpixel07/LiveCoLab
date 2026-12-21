@@ -13,6 +13,7 @@ import { AlertIcon } from "../components/icons";
 import { ViewOnlyBadge } from "../components/states";
 import type { MissingMapping } from "../render/common";
 import { CommitInput } from "./CommitInput";
+import { savedComparison } from "./comparison";
 import {
   AGGREGATE_LABELS,
   COLOR_SCHEME_LABELS,
@@ -123,6 +124,9 @@ export function ConfigurePanel({
   const values = configValues(chart.config);
   const fields = visibleFields(chart.type, values);
   const disabled = !editable;
+  const joinId = savedComparison(chart.config)?.joinColumnId ?? values.x;
+  const matchName =
+    joinId === values.x ? null : (columns.find(({ id }) => id === joinId)?.name ?? null);
 
   const set: SetField = (target, value) => {
     const result = onEdit(target, value);
@@ -139,7 +143,7 @@ export function ConfigurePanel({
     const id = `${prefix}-${field}`;
     switch (field) {
       case "x":
-        return (
+        return [
           <Field key={field} id={id} label="X field" prompt={prompt(field)}>
             {(describedBy) => (
               <ColumnSelect
@@ -152,8 +156,13 @@ export function ConfigurePanel({
                 onChange={(value) => set("encoding.x", value)}
               />
             )}
-          </Field>
-        );
+          </Field>,
+          matchName === null ? null : (
+            <p key="match" className="meta configure-note">
+              {`While comparing, the x axis shows the match field, ${matchName}.`}
+            </p>
+          ),
+        ];
       case "category":
         return (
           <Field key={field} id={id} label="Y field" prompt={prompt(field)}>

@@ -12,6 +12,9 @@ async function openWorkspace(page: Page) {
   await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
 }
 
+/** A moving drawer can measure 43.99998 px for a 44 px control, so hundredths are enough. */
+const measured = (length: number | undefined) => Math.round((length ?? 0) * 100) / 100;
+
 async function expectTouchTargets(scope: Locator) {
   const controls = scope.locator("a:visible, button:visible");
   const count = await controls.count();
@@ -19,8 +22,8 @@ async function expectTouchTargets(scope: Locator) {
   for (let index = 0; index < count; index += 1) {
     const box = await controls.nth(index).boundingBox();
     expect(box, `control ${index}`).not.toBeNull();
-    expect(box?.height ?? 0).toBeGreaterThanOrEqual(44);
-    expect(box?.width ?? 0).toBeGreaterThanOrEqual(44);
+    expect(measured(box?.height)).toBeGreaterThanOrEqual(44);
+    expect(measured(box?.width)).toBeGreaterThanOrEqual(44);
   }
 }
 

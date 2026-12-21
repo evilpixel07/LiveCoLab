@@ -126,10 +126,12 @@ export interface ChartView {
   paused: boolean;
   /** A short notice about edits that were not saved: which field and why, or how many. */
   message: string | null;
-  /** The chart revision `chart` shows: what a save of the shared filters was reviewed at. */
+  /** The chart revision `chart` shows: what a save of a reviewed setting is based on. */
   revision: number;
   /** Shared filters are being saved. Until then `chart` shows the ones everyone has. */
   savingFilters: boolean;
+  /** The same for the comparison. */
+  savingComparison: boolean;
 }
 
 /** An edit as the editor asks for it; the store adds the IDs and the base revision. */
@@ -141,8 +143,12 @@ export type ChartEdit =
 
 export type EditResult = { ok: true } | { ok: false; error: string };
 
-/** How an edit ended on the server. `conflict`: someone else changed the same setting first. */
-export type EditOutcome = { ok: true } | { ok: false; conflict: boolean; message: string };
+/**
+ * How an edit ended on the server. `conflict`: someone else changed the same setting first;
+ * `revision` is the chart's now, to base the next try on once its settings were reviewed.
+ */
+export type EditOutcome =
+  { ok: true } | { ok: false; conflict: boolean; message: string; revision: number };
 
 export interface EditOptions {
   /** The revision the editor reviewed; the last confirmed one when left out. */
@@ -154,8 +160,12 @@ export interface EditOptions {
   onOutcome?: (outcome: EditOutcome) => void;
 }
 
-/** Shared filters are saved as a whole and against a version, so only one save at a time. */
-const savesFilters = (op: OpSubmitPayload) => op.target === "filters.shared";
+/**
+ * Settings saved as a whole and against the version the editor reviewed. The server may refuse
+ * them, so they are shown only once saved, and each has one save at a time.
+ */
+const isReviewed = (target: OpSubmitPayload["target"]) =>
+  target === "filters.shared" || target === "comparison";
 
 /** The socket events the store uses, so tests can drive it without a server. */
 export interface ChartChannel {
@@ -260,7 +270,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
   invalid: "the value isn’t allowed",
   stale_after_restore: "the chart was restored to an earlier version",
   target_missing: "the row no longer exists",
-  conflict: "another editor changed them first",
+  conflict: "another editor changed this setting first",
   rate_limited: "too many edits at once, so try again in a moment",
   unauthenticated: "your session ended",
   unavailable: "the server couldn’t save it, so try again",
@@ -269,7 +279,7 @@ const REJECTION_REASONS: Record<OpRejectionCode, string> = {
 const VIEW_ONLY = "You can only view this chart.";
 const READ_ONLY_DATASET = "This dataset comes from a public source and can’t be edited.";
 const PAUSED = "Editing is paused until your waiting edits are saved.";
-const FILTERS_SAVING = "The last change to the filters for everyone is still being saved.";
+const STILL_SAVING = "The last change to this setting is still being saved.";
 const ROWS_LOADING = "The rows are still loading. Try again in a moment.";
 const NOW_VIEW_ONLY = "you can now only view this chart";
 const NO_ACCESS = "you no longer have access to this chart";
@@ -545,8 +555,9 @@ export class ChartStore {
   /**
    * Validates the edit with the shared operation schema (the server uses the same one), applies
    * it optimistically, queues it, and sends it when connected. An empty text cell becomes
-   * `null`. Refused at `PENDING_LIMIT` pending edits. Shared filters are not applied
-   * optimistically, since the server may refuse them, and wait for the previous save to end.
+   * `null`. Refused at `PENDING_LIMIT` pending edits. Shared filters and
+   * the comparison are not applied optimistically, since the server may refuse them, and wait
+   * for their previous save to end.
    */
   edit(edit: ChartEdit, { reviewed, onOutcome }: EditOptions = {}): EditResult {
     const confirmed = this.confirmed;
@@ -562,10 +573,10 @@ export class ChartStore {
     }
     if (
       edit.kind === "setField" &&
-      edit.target === "filters.shared" &&
-      this.pending.some(savesFilters)
+      isReviewed(edit.target) &&
+      this.pending.some((op) => op.target === edit.target)
     ) {
-      return { ok: false, error: FILTERS_SAVING };
+      return { ok: false, error: STILL_SAVING };
     }
     const base = { opId: this.newOpId(), chartId: this.chartId };
     const dataset = {
@@ -1012,7 +1023,8 @@ export class ChartStore {
     const detail = `Couldn’t save ${what}: ${reason}.`;
     if (this.waiting.has(op.opId)) {
       this.update();
-      this.settle(op.opId, { ok: false, conflict: code === "conflict", message: detail });
+      const { revision } = this;
+      this.settle(op.opId, { ok: false, conflict: code === "conflict", message: detail, revision });
       return;
     }
     this.unsaved += 1;
@@ -1061,13 +1073,14 @@ export class ChartStore {
       chart:
         confirmed === null
           ? null
-          : this.pending.filter((op) => !savesFilters(op)).reduce(applyChange, confirmed),
+          : this.pending.filter((op) => !isReviewed(op.target)).reduce(applyChange, confirmed),
       pendingCount: this.pending.length,
       connection: this.online && !this.serverStopping ? "online" : "reconnecting",
       paused: this.pending.length >= PENDING_LIMIT,
       message: this.message,
       revision: this.revision,
-      savingFilters: this.pending.some(savesFilters),
+      savingFilters: this.pending.some((op) => op.target === "filters.shared"),
+      savingComparison: this.pending.some((op) => op.target === "comparison"),
     };
   }
 

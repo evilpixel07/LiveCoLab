@@ -12,6 +12,7 @@ import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
 import { SOURCE_STATUS_SELECT, sourceStatus } from "../connectors/status.js";
+import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 import type { DeliverySlot } from "../ops/ordered-delivery.js";
@@ -243,6 +244,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
           datasetRevision: number;
           columns: z.infer<typeof storedColumnsSchema>;
           rooms: string[];
+          comparing: string[];
         };
         try {
           result = await db.$transaction(async (tx) => {
@@ -295,6 +297,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
               datasetRevision: updated.revision,
               columns: check.columns,
               rooms: charts.map((chart) => chartRoom(chart.id)),
+              comparing: await comparisonRooms(tx, datasetId),
             };
           }, PIPELINE_TRANSACTION_LIMITS);
         } catch (err) {
@@ -305,7 +308,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
           throw err;
         }
 
-        const { rooms, datasetRevision, pipelineVersion, columns } = result;
+        const { rooms, comparing, datasetRevision, pipelineVersion, columns } = result;
         if (held.slot !== undefined) {
           app.delivery.settle(scopeKey, held.slot, () => {
             if (rooms.length > 0) {
@@ -313,6 +316,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
                 .to(rooms)
                 .emit("dataset:updated", { datasetId, datasetRevision, reason: "pipeline" });
             }
+            sendComparisonUpdated(app.io, comparing, { datasetId, datasetRevision });
           });
         }
         return { pipeline: steps, pipelineVersion, datasetRevision, columns };

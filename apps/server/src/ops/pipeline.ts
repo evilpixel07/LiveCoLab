@@ -17,6 +17,7 @@ import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { ActiveSession } from "../auth/session.js";
 import { loadChartResource } from "../charts/access.js";
+import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import { SOCKET_EVENT_ACCESS } from "../socket/events.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
@@ -181,27 +182,45 @@ function withPath(
  * Applies a chart setting under the chart's revision lock; returns the new revision. A config
  * change must leave a config that is valid for the chart's type (PRD decision D27), otherwise
  * nothing is applied (`invalid`). A type switch also keeps or clears settings as
- * `switchChartType` says. Shared filters are saved as a whole, so a save based on a revision
- * before their last change is refused with `conflict` instead of dropping that change.
+ * `switchChartType` says. Shared filters and the comparison are each saved as a whole, so a save
+ * based on a revision before their last change is refused with `conflict` instead of dropping
+ * that change. A comparison may only name a dataset of the chart's workspace that the author can
+ * read (`invalid`).
  */
 async function applyChartOp(
   tx: Prisma.TransactionClient,
   op: ChartOp,
+  userId: string,
   workspaceId: string,
   afterLock: () => Promise<void>,
 ): Promise<number> {
   // The row lock serializes every operation on this chart until commit.
   const [locked] = await tx.$queryRaw<
-    { revision: number; type: ChartType; config: Prisma.JsonValue; filters_revision: number }[]
+    {
+      revision: number;
+      type: ChartType;
+      config: Prisma.JsonValue;
+      filters_revision: number;
+      comparison_revision: number;
+    }[]
   >`
     UPDATE charts SET revision = revision + 1, updated_at = now()
     WHERE id = ${op.chartId}::uuid AND workspace_id = ${workspaceId}::uuid
-    RETURNING revision, type::text AS type, config, shared_filters_revision AS filters_revision`;
+    RETURNING revision, type::text AS type, config, shared_filters_revision AS filters_revision,
+      comparison_revision`;
   // Deleted since the permission check.
   if (locked === undefined) throw new OpRejected("forbidden");
   await afterLock();
   const changesFilters = op.target === "filters.shared";
-  if (changesFilters && op.baseRevision < locked.filters_revision) throw new OpRejected("conflict");
+  if (
+    (changesFilters && op.baseRevision < locked.filters_revision) ||
+    (op.target === "comparison" && op.baseRevision < locked.comparison_revision)
+  ) {
+    throw new OpRejected("conflict");
+  }
+  if (op.target === "comparison" && op.value !== null) {
+    await assertComparable(tx, op.value.datasetId, userId, workspaceId);
+  }
   const where = { id: op.chartId };
   if (op.target === "title") {
     await tx.chart.update({ where, data: { title: op.value } });
@@ -220,9 +239,32 @@ async function applyChartOp(
       type,
       config: config as Prisma.InputJsonObject,
       ...(changesFilters ? { sharedFiltersRevision: locked.revision } : {}),
+      // A type switch can change the comparison too.
+      ...(config.comparison === stored.comparison ? {} : { comparisonRevision: locked.revision }),
     },
   });
   return locked.revision;
+}
+
+/**
+ * Refuses a comparison dataset that is not in the chart's workspace or that the author cannot
+ * read. The shared lock waits for a change to the dataset that is being saved, and the next one
+ * waits for this comparison, so the chart is told about every change after the one it loads.
+ */
+async function assertComparable(
+  tx: Prisma.TransactionClient,
+  datasetId: string,
+  userId: string,
+  workspaceId: string,
+): Promise<void> {
+  const found = await tx.$queryRaw<unknown[]>`
+    SELECT 1 FROM datasets
+    WHERE id = ${datasetId}::uuid AND workspace_id = ${workspaceId}::uuid
+    FOR SHARE`;
+  const resource = { kind: "dataset", workspaceId, datasetId } as const;
+  if (found.length === 0 || !(await authorize(tx, userId, "dataset.read", resource)).ok) {
+    throw new OpRejected("invalid");
+  }
 }
 
 function isJsonObject(value: Prisma.JsonValue): value is Prisma.JsonObject {
@@ -346,7 +388,8 @@ async function deleteRow(
 
 /**
  * Applies a cell or row operation under the dataset's revision lock; returns the new revision
- * and the rooms of every chart bound to the dataset, so viewers of each of those charts get it.
+ * and the rooms of every chart bound to the dataset, so viewers of each of those charts get it,
+ * and of every chart comparing with it.
  * The lock statement also re-checks that the chart still uses the dataset. Read-only datasets
  * (public API sources) refuse every operation with `invalid`.
  */
@@ -355,7 +398,7 @@ async function applyDatasetOp(
   op: DatasetOp,
   workspaceId: string,
   afterLock: () => Promise<void>,
-): Promise<{ revision: number; rooms: string[] }> {
+): Promise<{ revision: number; rooms: string[]; comparing: string[] }> {
   const { datasetId } = op.target;
   const [locked] = await tx.$queryRaw<
     { revision: number; columns: Prisma.JsonValue; read_only: boolean; row_count: number }[]
@@ -373,12 +416,23 @@ async function applyDatasetOp(
   else if (op.kind === "insertRow") await insertRow(tx, op, columns, locked.row_count);
   else await deleteRow(tx, op);
   const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
-  return { revision: locked.revision, rooms: charts.map((chart) => chartRoom(chart.id)) };
+  return {
+    revision: locked.revision,
+    rooms: charts.map((chart) => chartRoom(chart.id)),
+    comparing: await comparisonRooms(tx, datasetId),
+  };
 }
 
 type Committed =
   | { duplicate: true; revision: number }
-  | { duplicate: false; revision: number; rooms: string[]; slot: DeliverySlot };
+  | {
+      duplicate: false;
+      revision: number;
+      rooms: string[];
+      /** Charts comparing with the changed dataset. */
+      comparing: string[];
+      slot: DeliverySlot;
+    };
 
 /**
  * One transaction (ARCHITECTURE.md section 4.3, step 5): record the operation by `opId`, take
@@ -436,17 +490,18 @@ async function commitOperation(
         }
         return { duplicate: true, revision: original.revision };
       }
-      const { revision, rooms } =
+      const { revision, rooms, comparing } =
         op.scope === "chart"
           ? {
-              revision: await applyChartOp(tx, op, workspaceId, afterLock),
+              revision: await applyChartOp(tx, op, userId, workspaceId, afterLock),
               rooms: [chartRoom(op.chartId)],
+              comparing: [],
             }
           : await applyDatasetOp(tx, op, workspaceId, afterLock);
       await tx.operation.update({ where: { opId: op.opId }, data: { revision } });
       // Reserved by the lock statement, which every path to here ran.
       const slot = held.slot as DeliverySlot;
-      return { duplicate: false, revision, rooms, slot };
+      return { duplicate: false, revision, rooms, comparing, slot };
     }, limits);
   } catch (err) {
     // Rolled back: release the place in the delivery order without sending anything.
@@ -547,6 +602,10 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         delivery.settle(`${op.scope}:${applied.scopeId}`, committed.slot, () => {
           reply({ ok: true, opId: op.opId, revision });
           io.to(committed.rooms).emit("op:applied", applied);
+          sendComparisonUpdated(io, committed.comparing, {
+            datasetId: applied.scopeId,
+            datasetRevision: revision,
+          });
           acked();
         });
       });

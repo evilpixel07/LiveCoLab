@@ -202,6 +202,8 @@ model Chart {
   /// The revision that last changed the shared filters. Set by everything that changes them; a
   /// save based on an earlier revision is refused.
   sharedFiltersRevision Int           @default(0) @map("shared_filters_revision")
+  /// The same for the dataset comparison.
+  comparisonRevision    Int           @default(0) @map("comparison_revision")
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
   restricted            Boolean       @default(false)
   createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)

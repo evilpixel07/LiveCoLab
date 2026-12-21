@@ -71,6 +71,7 @@ const EXPECTED: Record<string, string> = {
   "POST /api/workspaces/:id/charts": "chart.create",
   "GET /api/charts/:id": "chart.view",
   "PATCH /api/charts/:id": "chart.edit",
+  "GET /api/charts/:id/comparison": "chart.view",
   "GET /api/charts/:id/access": "chart.manageAccess",
   "PUT /api/charts/:id/access": "chart.manageAccess",
   "GET /api/datasets/:id": "dataset.read",

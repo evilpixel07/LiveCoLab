@@ -24,6 +24,7 @@ import { authorize, permissionGuard, workspaceLoader } from "../permissions/guar
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
 import { chartLoader, chartOverrides, loadChartResource } from "./access.js";
+import { readChartComparison } from "./comparison.js";
 import { readChartSnapshot } from "./snapshot.js";
 import { positionKey } from "../datasets/rows.js";
 
@@ -235,6 +236,16 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
       // Deleted between the guard and this read.
       if (snapshot === null) return reply.code(404).send(NOT_FOUND);
       return snapshot;
+    });
+
+    // The dataset the chart compares with, if any. `chart.view` on the chart and `dataset.read` on
+    // that dataset, both as stored; the client names only the chart.
+    app.get("/charts/:id/comparison", { preHandler: viewChart.preHandler }, async (request) => {
+      const { session, resource } = viewChart.access(request);
+      const { user } = session;
+      return {
+        comparison: await readChartComparison(db, app.outputCache, resource, user.id),
+      };
     });
 
     // Switches the chart to another dataset of its workspace (AC-COL-03-3). Under the chart's

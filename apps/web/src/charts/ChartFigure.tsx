@@ -94,9 +94,12 @@ export function ChartFigure({
   ranges,
   onRanges,
   wheelZoom,
+  name = "Chart values",
 }: {
   option: ChartOption;
   label: string;
+  /** Tells two charts side by side apart. */
+  name?: string;
   exploration: Exploration;
   theme: ChartTheme;
   ranges: ZoomRanges;
@@ -227,7 +230,7 @@ export function ChartFigure({
       className="chart-plot"
       role="application"
       tabIndex={0}
-      aria-label="Chart values"
+      aria-label={name}
       aria-describedby={hintId}
       onKeyDown={onKeyDown}
       // A click reads the point under it; only the keyboard starts at the first one.

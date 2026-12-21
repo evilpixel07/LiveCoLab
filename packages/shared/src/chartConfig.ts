@@ -94,18 +94,31 @@ export const COMPARISON_LAYOUTS = ["overlay", "side-by-side"] as const;
 
 /**
  * A comparison with a second dataset in the same workspace (EXP-04): the columns that join the
- * two, the comparison dataset's value columns, and the layout. The dataset is authorized when
- * its rows are read, never by this schema.
+ * two, which become the x axis, the comparison dataset's value columns, and the layout. The
+ * dataset is authorized when the comparison is saved and whenever its rows are read, never by
+ * this schema.
  */
-function comparisonSchema<const L extends readonly [string, ...string[]]>(layouts: L) {
-  return z.strictObject({
-    datasetId: z.uuid(),
-    joinColumnId: columnIdSchema,
-    comparisonJoinColumnId: columnIdSchema,
-    y: yColumnsSchema,
-    layout: z.enum(layouts),
-  });
-}
+const comparisonShape = {
+  datasetId: z.uuid(),
+  joinColumnId: columnIdSchema,
+  comparisonJoinColumnId: columnIdSchema,
+  y: yColumnsSchema,
+  layout: z.enum(COMPARISON_LAYOUTS),
+};
+const comparisonSchema = z.strictObject(comparisonShape);
+
+/**
+ * Two heatmaps cannot overlay, so they are side by side. `y` holds the one value column, and
+ * `category` is the comparison dataset's y axis.
+ */
+const heatmapComparisonSchema = z.strictObject({
+  ...comparisonShape,
+  y: columnListSchema(1),
+  category: columnIdSchema.nullable().optional(),
+  layout: z.literal("side-by-side"),
+});
+
+export type Comparison = z.infer<typeof comparisonSchema> & { category?: string | null };
 
 /** Settings every chart type has. */
 const commonConfig = {
@@ -135,7 +148,7 @@ const seriesChartConfig = {
       aggregate: aggregateSchema.optional(),
     })
     .optional(),
-  comparison: comparisonSchema(COMPARISON_LAYOUTS).nullable().optional(),
+  comparison: comparisonSchema.nullable().optional(),
 };
 
 /** Bar charts: grouped by default, or stacked. */
@@ -152,12 +165,11 @@ const scatterChartConfigSchema = z.strictObject({
   encoding: z
     .strictObject({ x: mappingSchema, y: yColumnsSchema.optional(), series: mappingSchema })
     .optional(),
-  comparison: comparisonSchema(COMPARISON_LAYOUTS).nullable().optional(),
+  comparison: comparisonSchema.nullable().optional(),
 });
 
 /**
  * Heatmaps: x and y categories (one y column), a value column, and its color scale. No series.
- * Two heatmaps cannot overlay, so a comparison is side by side.
  */
 const heatmapChartConfigSchema = z.strictObject({
   ...commonConfig,
@@ -175,7 +187,7 @@ const heatmapChartConfigSchema = z.strictObject({
       midpoint: z.number().nullable().optional(),
     })
     .optional(),
-  comparison: comparisonSchema(["side-by-side"]).nullable().optional(),
+  comparison: heatmapComparisonSchema.nullable().optional(),
 });
 
 /** The config schema for each chart type; a config with a setting its type lacks is invalid. */
@@ -206,7 +218,7 @@ export const SET_FIELD_SCHEMAS = {
   "heatmap.midpoint": z.number().nullable(),
   "legend.visible": z.boolean(),
   "filters.shared": sharedFiltersSchema,
-  comparison: comparisonSchema(COMPARISON_LAYOUTS).nullable(),
+  comparison: z.union([comparisonSchema, heatmapComparisonSchema]).nullable(),
 } as const;
 
 /** The chart settings `setField` may change. */
@@ -228,7 +240,8 @@ function isObject(value: unknown): value is Record<string, unknown> {
  * treat those as missing. Settings the new type lacks are removed: `encoding.value` and
  * `heatmap` outside heatmaps, `bar` (stacking) outside bar charts, `encoding.series` in
  * heatmaps, and `encoding.aggregate` in scatter plots. A heatmap keeps only the first y
- * column, and an overlay comparison becomes side by side.
+ * column; a comparison becomes side by side with its first value column, and loses the y
+ * category again outside heatmaps.
  */
 export function switchChartType(
   config: Readonly<Record<string, unknown>>,
@@ -248,8 +261,17 @@ export function switchChartType(
     if (type === "scatter") delete encoding.aggregate;
     next.encoding = encoding;
   }
-  if (type === "heatmap" && isObject(config.comparison) && config.comparison.layout === "overlay") {
-    next.comparison = { ...config.comparison, layout: "side-by-side" };
+  const { comparison } = config;
+  if (isObject(comparison)) {
+    if (type !== "heatmap" && "category" in comparison) {
+      const rest = { ...comparison };
+      delete rest.category;
+      next.comparison = rest;
+    }
+    const y = Array.isArray(comparison.y) ? comparison.y : [];
+    if (type === "heatmap" && (comparison.layout === "overlay" || y.length > 1)) {
+      next.comparison = { ...comparison, y: y.slice(0, 1), layout: "side-by-side" };
+    }
   }
   return next;
 }

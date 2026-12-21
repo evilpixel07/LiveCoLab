@@ -20,11 +20,27 @@ export interface ChartTheme {
 /** The DESIGN.md series colors, in palette order; `default` starts with the first. */
 export const SERIES_COLORS = ["indigo", "teal", "orange", "raspberry", "blue"] as const;
 
+/** A second dataset drawn with the chart's own (EXP-04); its fields were checked already. */
+export interface ComparisonLayer {
+  /** What to call the chart's own dataset and the other one; never the same. */
+  names: readonly [own: string, other: string];
+  layout: "overlay" | "side-by-side";
+  /** The match field in each dataset: the x axis of both. */
+  join: DatasetColumn;
+  otherJoin: DatasetColumn;
+  /** The other dataset's value columns. */
+  y: readonly DatasetColumn[];
+  /** The other dataset's y axis, for a heatmap. */
+  category?: DatasetColumn | undefined;
+  rows: ChartData["rows"];
+}
+
 export interface ChartData {
   columns: readonly DatasetColumn[];
   rows: readonly { id: string; data: Readonly<Record<string, CellValue>> }[];
   /** The rows before any filter, when some are hidden: a series keeps its color and marker. */
   allRows?: ChartData["rows"];
+  comparison?: ComparisonLayer | undefined;
 }
 
 /**
@@ -33,9 +49,16 @@ export interface ChartData {
  */
 export type MissingMapping = "x" | "numericX" | "y" | "category" | "value" | "series";
 
+interface Drawn<Option> {
+  option: Option;
+  label: string;
+  exploration: Exploration;
+}
+
 export type RenderResult<Option> =
   | { kind: "empty"; missing: MissingMapping[] }
-  | { kind: "chart"; option: Option; label: string; exploration: Exploration };
+  /** `beside` is the comparison dataset's own chart, on the same scales, when side by side. */
+  | ({ kind: "chart"; beside?: Drawn<Option> } & Drawn<Option>);
 
 /** Shown for an empty category or series value. */
 export const BLANK_LABEL = "(blank)";
@@ -93,6 +116,19 @@ export function seriesSplits(
   return all.flatMap((split, place) =>
     present.has(split) ? [{ split, place, places: all.length }] : [],
   );
+}
+
+/** The label of a chart that shows two datasets, or one of two charts side by side. */
+export function comparedLabel(
+  text: string,
+  comparison: ComparisonLayer | undefined,
+  side: 0 | 1 = 0,
+): string {
+  if (comparison === undefined) return text;
+  const { names, layout } = comparison;
+  return layout === "overlay"
+    ? `${text}, comparing ${names[0]} with ${names[1]}`
+    : `${text}, ${names[side]}`;
 }
 
 /** Looks a column up by ID; undefined when unset or not in the data. */

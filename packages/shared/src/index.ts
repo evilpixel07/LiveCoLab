@@ -66,6 +66,7 @@ export {
   switchChartType,
   type FilterCondition,
   type SetFieldPath,
+  type Comparison,
 } from "./chartConfig.js";
 export {
   CELL_TEXT_MAX_LENGTH,
@@ -148,6 +149,10 @@ export {
   type PipelineOutput,
   type DatasetColumn,
   type ReplayedOp,
+  chartComparisonResponseSchema,
+  comparisonUpdatedPayloadSchema,
+  type ChartComparison,
+  type ComparisonUpdatedPayload,
 } from "./realtime.js";
 export {
   memberListResponseSchema,

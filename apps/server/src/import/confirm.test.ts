@@ -418,6 +418,18 @@ describe("Replace data", () => {
     const second = await chartOn(session, workspaceId, original.id);
     const viewer = await member(workspaceId, "viewer");
     const watchers = [await watch(viewer.session, first), await watch(session, second)];
+    // A chart on other data that compares with this dataset.
+    const sample = await call(session, "POST", `/api/workspaces/${workspaceId}/charts`, {
+      type: "bar",
+    });
+    const comparing = sample.json<{ chart: { id: string } }>().chart.id;
+    await db.chart.update({
+      where: { id: comparing },
+      data: { config: { comparison: { datasetId: original.id } } },
+    });
+    const compared: unknown[] = [];
+    const beside = await watch(viewer.session, comparing);
+    beside.socket.on("comparison:updated", (payload: unknown) => compared.push(payload));
     const calls = hookCalls.length;
 
     const { dataset, report } = await imported(
@@ -455,6 +467,10 @@ describe("Replace data", () => {
       await vi.waitFor(() => expect(updates).toHaveLength(1));
       expect(updates[0]).toEqual({ datasetId: original.id, datasetRevision: 2, reason: "import" });
     }
+    await vi.waitFor(() =>
+      expect(compared).toEqual([{ datasetId: original.id, datasetRevision: 2 }]),
+    );
+    expect(beside.updates).toEqual([]);
     expect((await rowsOf(original.id)).map((row) => byName(dataset.columns, row))).toEqual([
       { visits: 5, region: "Far North", notes: "first" },
       { visits: 6, region: "Far South", notes: "second" },

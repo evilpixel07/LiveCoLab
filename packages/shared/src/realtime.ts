@@ -80,6 +80,16 @@ export const datasetCheckedPayloadSchema = z.object({
 });
 export type DatasetCheckedPayload = z.infer<typeof datasetCheckedPayloadSchema>;
 
+/**
+ * `comparison:updated`: the data of the dataset a chart compares with changed, in any way. Sent
+ * after commit to the rooms of the charts comparing with it; clients load the comparison again.
+ */
+export const comparisonUpdatedPayloadSchema = z.object({
+  datasetId: z.string(),
+  datasetRevision: z.int().positive(),
+});
+export type ComparisonUpdatedPayload = z.infer<typeof comparisonUpdatedPayloadSchema>;
+
 /** A dataset column. `unit` is set for API columns whose provider reports one, such as °C. */
 export const datasetColumnSchema = z.object({
   id: z.string(),
@@ -120,6 +130,28 @@ export const pipelineOutputSchema = z.discriminatedUnion("ok", [
   }),
 ]);
 export type PipelineOutput = z.infer<typeof pipelineOutputSchema>;
+
+/**
+ * `GET /api/charts/:id/comparison`: the dataset the chart compares with, after its steps; null
+ * when the chart has no comparison. `unavailable` says only that the caller cannot read it.
+ */
+export const chartComparisonResponseSchema = z.object({
+  comparison: z
+    .discriminatedUnion("status", [
+      z.object({ status: z.literal("unavailable"), datasetId: z.string() }),
+      z.object({
+        status: z.literal("ok"),
+        datasetId: z.string(),
+        name: z.string(),
+        revision: z.int().nonnegative(),
+        output: pipelineOutputSchema,
+      }),
+    ])
+    .nullable(),
+});
+export type ChartComparison = NonNullable<
+  z.infer<typeof chartComparisonResponseSchema>["comparison"]
+>;
 
 export const chartSnapshotPayloadSchema = z.object({
   chartId: z.string(),

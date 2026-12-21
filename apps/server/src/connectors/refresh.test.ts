@@ -277,6 +277,38 @@ describe("a refresh that succeeds", () => {
     expect(requests).toBe(1);
   });
 
+  it("tells charts that compare with the dataset, only when its data changed", async () => {
+    const s = await scene();
+    const created = await call(
+      s.owner.session,
+      "POST",
+      `/api/workspaces/${s.owner.workspaceId}/charts`,
+      { type: "line" },
+    );
+    const chartId = created.json<{ chart: { id: string } }>().chart.id;
+    await db.chart.update({
+      where: { id: chartId },
+      data: { config: { comparison: { datasetId: s.dataset.id } } },
+    });
+    const socket = await openSocket(url, { session: s.viewer.session });
+    sockets.push(socket);
+    const events: unknown[][] = [];
+    socket.onAny((...event: unknown[]) => events.push(event));
+    expect(await socket.emitWithAck("chart:join", { chartId })).toMatchObject({ ok: true });
+    events.length = 0;
+
+    const same = await refresh(s.owner.session, s.dataset.id);
+    expect(apiSourceRefreshedSchema.parse(same.json()).changed).toBe(false);
+    await waitOut(s.dataset.id);
+    published["2026-12-17"] = { USD: 1.07, GBP: 0.832 };
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
+    await vi.waitFor(() =>
+      expect(events).toEqual([
+        ["comparison:updated", { datasetId: s.dataset.id, datasetRevision: 2 }],
+      ]),
+    );
+  });
+
   it("names a currency that has no rates any more, keeping the others", async () => {
     const s = await scene();
     published = { "2026-12-15": { USD: 1.075 }, "2026-12-16": { USD: 1.0738 } };

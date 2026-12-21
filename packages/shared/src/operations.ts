@@ -38,8 +38,8 @@ const opBase = {
   chartId: z.uuid(),
   /**
    * The client's last confirmed revision for the scope. Never used to order. For
-   * `filters.shared` it is the revision whose filters the editor reviewed: when they changed
-   * after it, the operation is refused with `conflict`. Otherwise informational.
+   * `filters.shared` and `comparison` it is the revision whose setting the editor reviewed: when
+   * it changed after that, the operation is refused with `conflict`. Otherwise informational.
    */
   baseRevision: z.int().nonnegative(),
 };
@@ -111,7 +111,7 @@ export type OpSubmitPayload = z.infer<typeof opSubmitPayloadSchema>;
  * Why an operation was not applied (ARCHITECTURE.md section 4.4). `unauthenticated` means the
  * session ended (the server also sends `session:revoked` and disconnects); `unavailable` is a
  * server-side failure, after which nothing was applied. `conflict` means the shared filters
- * changed after the revision the editor reviewed.
+ * or the comparison changed after the revision the editor reviewed.
  */
 export type OpRejectionCode =
   | "forbidden"

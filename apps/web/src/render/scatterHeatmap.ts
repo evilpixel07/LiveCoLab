@@ -11,6 +11,7 @@ import {
   axisStyle,
   columnFinder,
   combine,
+  comparedLabel,
   distinct,
   label,
   numeric,
@@ -21,6 +22,7 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
+import { alignSlots, isOrdered, sharedAxis, slotsOf } from "./compare";
 import { AXIS_MARGIN, numberAxis } from "./explore";
 
 // Scatter plots and heatmaps (RTV-01, PRD decision D29): a chart's config and rows become an
@@ -43,7 +45,7 @@ interface Options {
 /**
  * A scatter plot: one point per row with a number in both the x column and the y column. Each
  * y column is a series, split by the series column's values when one is set; series differ in
- * color and marker shape.
+ * color and marker shape. A comparison dataset's points follow, against its own match field.
  */
 export function renderScatter(
   config: unknown,
@@ -55,7 +57,8 @@ export function renderScatter(
   const settings: ScatterConfig = parsed.success ? parsed.data : {};
   const encoding = settings.encoding ?? {};
   const column = columnFinder(data);
-  const xColumn = column(encoding.x);
+  const { comparison } = data;
+  const xColumn = comparison?.join ?? column(encoding.x);
   const yIds = encoding.y ?? [];
   const yColumns = yIds.map(column);
   const seriesColumn = column(encoding.series);
@@ -79,89 +82,123 @@ export function renderScatter(
   const colors = schemeColors(theme, settings.colorScheme);
   const legendVisible = settings.legend?.visible !== false;
   const xName = settings.axes?.x?.label || xColumn.name;
-  const yName = settings.axes?.y?.label || values.map((y) => y.name).join(", ");
-  const series = values.flatMap((y, yIndex) =>
+  const pointsOf = (from: typeof rows, x: DatasetColumn, y: DatasetColumn) =>
+    from.flatMap((row) => {
+      const px = numeric(row.data[x.id]);
+      const py = numeric(row.data[y.id]);
+      return px === null || py === null ? [] : [[px, py] as [number, number]];
+    });
+  const ofDataset = (name: string, index: 0 | 1) =>
+    comparison === undefined ? name : `${name} · ${comparison.names[index]}`;
+  const ownSeries = values.flatMap((y, yIndex) =>
     splits.map(({ split, place, places }) => ({
       place: yIndex * places + place,
-      name: split === null ? y.name : values.length > 1 ? `${y.name} · ${split}` : split,
+      name: ofDataset(
+        split === null ? y.name : values.length > 1 ? `${y.name} · ${split}` : split,
+        0,
+      ),
       column: y,
-      points: rows.flatMap((row) => {
-        if (split !== null && seriesOf(row) !== split) return [];
-        const px = numeric(row.data[xColumn.id]);
-        const py = numeric(row.data[y.id]);
-        return px === null || py === null ? [] : [[px, py] as [number, number]];
-      }),
+      points: pointsOf(
+        split === null ? rows : rows.filter((row) => seriesOf(row) === split),
+        xColumn,
+        y,
+      ),
     })),
   );
+  const ownPlaces = values.length * (splits[0]?.places ?? 1);
+  const otherSeries =
+    comparison === undefined
+      ? []
+      : comparison.y.map((y, index) => ({
+          place: ownPlaces + index,
+          name: ofDataset(y.name, 1),
+          column: y,
+          points: pointsOf(comparison.rows, comparison.otherJoin, y),
+        }));
+  type Series = (typeof ownSeries)[number];
+  const all = [...ownSeries, ...otherSeries];
+  const valuesOn = (index: 0 | 1) =>
+    all.flatMap(({ points }) => points.map((point) => point[index]));
 
   const axis = axisStyle(theme);
   const margin = `${AXIS_MARGIN * 100}%`;
-  const option: ScatterOption = {
-    animation: options.animation,
-    textStyle: { fontFamily: theme.font, color: theme.text },
-    legend: {
-      show: legendVisible,
-      type: "scroll",
-      top: 0,
-      textStyle: axis.axisLabel,
-      pageTextStyle: axis.axisLabel,
-    },
-    grid: { left: 64, right: 24, top: legendVisible ? 48 : 24, bottom: 56 },
-    // Fitted to the data with a margin, so points at the extremes are not cut by the axes.
-    xAxis: {
-      type: "value",
-      scale: true,
-      boundaryGap: [margin, margin],
-      name: xName,
-      nameLocation: "middle",
-      nameGap: 32,
-      splitLine: { lineStyle: { color: theme.gridline } },
-      ...axis,
-    },
-    yAxis: {
-      type: "value",
-      scale: true,
-      boundaryGap: [margin, margin],
-      name: yName,
-      nameLocation: "middle",
-      nameGap: 48,
-      splitLine: { lineStyle: { color: theme.gridline } },
-      ...axis,
-    },
-    series: series.map(({ name, points, place: index }) => ({
-      type: "scatter",
-      name,
-      data: points,
-      symbol: SYMBOLS[index % SYMBOLS.length],
-      symbolSize: 10,
-      itemStyle: { color: colors[index % colors.length] ?? theme.text },
-    })),
-  };
-  return {
-    kind: "chart",
-    option,
-    label: `Scatter plot of ${yName} by ${xName}`,
-    exploration: {
-      zoomAxes: ([0, 1] as const).map((index) =>
-        numberAxis(
-          index === 0 ? "x" : "y",
-          series.flatMap(({ points }) => points.map((point) => point[index])),
-        ),
-      ),
-      describe: (seriesIndex, dataIndex) => {
-        const plotted = series[seriesIndex];
-        const point = plotted?.points[dataIndex];
-        if (plotted === undefined || point === undefined) return null;
-        return {
-          title: plotted.name,
-          values: [
-            { name: xColumn.name, value: point[0], unit: xColumn.unit },
-            { name: plotted.column.name, value: point[1], unit: plotted.column.unit },
-          ],
-        };
+  const scales =
+    comparison?.layout === "side-by-side"
+      ? ([0, 1] as const).map((index) =>
+          sharedAxis(valuesOn(index), { zero: false, margin: AXIS_MARGIN }),
+        )
+      : null;
+  const zoomAxes = ([0, 1] as const).map((index) =>
+    numberAxis(index === 0 ? "x" : "y", valuesOn(index)),
+  );
+  const draw = (series: readonly Series[], fields: readonly DatasetColumn[], side: 0 | 1 = 0) => {
+    const yName = settings.axes?.y?.label || distinct(fields.map((y) => y.name)).join(", ");
+    const option: ScatterOption = {
+      animation: options.animation,
+      textStyle: { fontFamily: theme.font, color: theme.text },
+      legend: {
+        show: legendVisible,
+        type: "scroll",
+        top: 0,
+        textStyle: axis.axisLabel,
+        pageTextStyle: axis.axisLabel,
       },
-    },
+      grid: { left: 64, right: 24, top: legendVisible ? 48 : 24, bottom: 56 },
+      // Fitted to the data with a margin, so points at the extremes are not cut by the axes.
+      xAxis: {
+        type: "value",
+        scale: true,
+        boundaryGap: [margin, margin],
+        name: xName,
+        nameLocation: "middle",
+        nameGap: 32,
+        splitLine: { lineStyle: { color: theme.gridline } },
+        ...axis,
+        ...scales?.[0],
+      },
+      yAxis: {
+        type: "value",
+        scale: true,
+        boundaryGap: [margin, margin],
+        name: yName,
+        nameLocation: "middle",
+        nameGap: 48,
+        splitLine: { lineStyle: { color: theme.gridline } },
+        ...axis,
+        ...scales?.[1],
+      },
+      series: series.map(({ name, points, place: index }) => ({
+        type: "scatter",
+        name,
+        data: points,
+        symbol: SYMBOLS[index % SYMBOLS.length],
+        symbolSize: 10,
+        itemStyle: { color: colors[index % colors.length] ?? theme.text },
+      })),
+    };
+    return {
+      option,
+      label: comparedLabel(`Scatter plot of ${yName} by ${xName}`, comparison, side),
+      exploration: {
+        zoomAxes,
+        describe: (seriesIndex: number, dataIndex: number) => {
+          const plotted = series[seriesIndex];
+          const point = plotted?.points[dataIndex];
+          if (plotted === undefined || point === undefined) return null;
+          return {
+            title: plotted.name,
+            values: [
+              { name: xColumn.name, value: point[0], unit: xColumn.unit },
+              { name: plotted.column.name, value: point[1], unit: plotted.column.unit },
+            ],
+          };
+        },
+      },
+    };
   };
+  return comparison?.layout === "side-by-side"
+    ? { kind: "chart", ...draw(ownSeries, values), beside: draw(otherSeries, comparison.y, 1) }
+    : { kind: "chart", ...draw(all, [...values, ...(comparison?.y ?? [])]) };
 }
 
 /**
@@ -190,7 +227,8 @@ function rangeLabel(value: number): string {
  * combined by the aggregation; with `none` the cell shows the first row's value. The color
  * scale is sequential, from a light tint of the scheme's color to the color itself, or
  * diverging around `heatmap.midpoint` (0 when unset), from the third palette color through the
- * surface color to the scheme's color, centered on the midpoint. Both ends are labeled.
+ * surface color to the scheme's color, centered on the midpoint. Both ends are labeled. A
+ * comparison dataset gets a heatmap of its own with the same categories and color scale.
  */
 export function renderHeatmap(
   config: unknown,
@@ -202,7 +240,8 @@ export function renderHeatmap(
   const settings: HeatmapConfig = parsed.success ? parsed.data : {};
   const encoding = settings.encoding ?? {};
   const column = columnFinder(data);
-  const xColumn = column(encoding.x);
+  const { comparison } = data;
+  const xColumn = comparison?.join ?? column(encoding.x);
   const yColumn = column(encoding.y?.[0]);
   const valueColumn = column(encoding.value);
 
@@ -216,23 +255,47 @@ export function renderHeatmap(
   if (missing.length > 0) return { kind: "empty", missing };
 
   const rows = data.rows;
-  const xOf = (row: (typeof rows)[number]) => label(row.data[xColumn.id]);
-  const yOf = (row: (typeof rows)[number]) => label(row.data[yColumn.id]);
-  const xCategories = distinct(rows.map(xOf));
-  const yCategories = distinct(rows.map(yOf));
+  const otherY = comparison?.category;
+  const otherValue = comparison?.y[0];
+  const slotsWith = (own: DatasetColumn, other: DatasetColumn | undefined) => {
+    const { slots } = slotsOf(rows, own.id, false);
+    if (comparison === undefined || other === undefined) return slots;
+    return alignSlots(
+      slots,
+      slotsOf(comparison.rows, other.id, false).slots,
+      isOrdered(own, other),
+    );
+  };
+  const xCategories = slotsWith(xColumn, comparison?.otherJoin).map((slot) => slot.label);
+  const yCategories = slotsWith(yColumn, otherY).map((slot) => slot.label);
   const aggregate = encoding.aggregate ?? "none";
-  const cells = yCategories.flatMap((y, yIndex) =>
-    xCategories.flatMap((x, xIndex) => {
-      const inCell = rows.filter((row) => xOf(row) === x && yOf(row) === y);
-      const numbers = inCell
-        .map((row) => numeric(row.data[valueColumn.id]))
-        .filter((value): value is number => value !== null);
-      const value = aggregate === "none" ? (numbers[0] ?? null) : combine(numbers, aggregate);
-      return value === null ? [] : [[xIndex, yIndex, value] as [number, number, number]];
-    }),
-  );
+  const cellsOf = (from: typeof rows, xId: string, yId: string, valueId: string) => {
+    const numbersAt = new Map<string, number[]>();
+    for (const { data: cells } of from) {
+      const value = numeric(cells[valueId]);
+      const key = JSON.stringify([label(cells[xId]), label(cells[yId])]);
+      const there = numbersAt.get(key) ?? [];
+      if (value !== null) there.push(value);
+      numbersAt.set(key, there);
+    }
+    return yCategories.flatMap((y, yIndex) =>
+      xCategories.flatMap((x, xIndex) => {
+        const there = numbersAt.get(JSON.stringify([x, y]));
+        // The other dataset may have a category this one lacks: no cell, rather than a count of 0.
+        if (there === undefined && comparison !== undefined) return [];
+        const numbers = there ?? [];
+        const value = aggregate === "none" ? (numbers[0] ?? null) : combine(numbers, aggregate);
+        return value === null ? [] : [[xIndex, yIndex, value] as [number, number, number]];
+      }),
+    );
+  };
+  const ownCells = cellsOf(rows, xColumn.id, yColumn.id, valueColumn.id);
+  const otherCells =
+    comparison === undefined || otherY === undefined || otherValue === undefined
+      ? []
+      : cellsOf(comparison.rows, comparison.otherJoin.id, otherY.id, otherValue.id);
 
-  const found = cells.map(([, , value]) => value);
+  const found = [...ownCells, ...otherCells].map(([, , value]) => value);
   let min = found.length === 0 ? 0 : Math.min(...found);
   let max = found.length === 0 ? 1 : Math.max(...found);
   const colors = schemeColors(theme, settings.colorScheme);
@@ -252,80 +315,97 @@ export function renderHeatmap(
 
   const axis = axisStyle(theme);
   const xName = settings.axes?.x?.label || xColumn.name;
-  const yName = settings.axes?.y?.label || yColumn.name;
-  const option: HeatmapOption = {
-    animation: options.animation,
-    textStyle: { fontFamily: theme.font, color: theme.text },
-    grid: { left: 96, right: 24, top: 24, bottom: 104 },
-    xAxis: {
-      type: "category",
-      data: xCategories,
-      name: xName,
-      nameLocation: "middle",
-      nameGap: 32,
-      ...axis,
-    },
-    yAxis: {
-      type: "category",
-      data: yCategories,
-      name: yName,
-      nameLocation: "middle",
-      nameGap: 72,
-      ...axis,
-    },
-    visualMap: {
-      type: "continuous",
-      dimension: 2,
-      min,
-      max,
-      calculable: false,
-      orient: "horizontal",
-      left: "center",
-      bottom: 0,
-      text: [rangeLabel(max), rangeLabel(min)],
-      textStyle: axis.axisLabel,
-      inRange: { color: inRange },
-    },
-    series: [
-      {
-        type: "heatmap",
-        name: valueColumn.name,
-        data: cells,
-        itemStyle: { borderColor: theme.surface, borderWidth: 2 },
-      },
-    ],
-  };
   const scale = diverging ? "diverging" : "sequential";
+  const draw = (
+    cells: readonly [number, number, number][],
+    yField: DatasetColumn,
+    valueField: DatasetColumn,
+    side: 0 | 1 = 0,
+  ) => {
+    const yName = settings.axes?.y?.label || yField.name;
+    const option: HeatmapOption = {
+      animation: options.animation,
+      textStyle: { fontFamily: theme.font, color: theme.text },
+      grid: { left: 96, right: 24, top: 24, bottom: 104 },
+      xAxis: {
+        type: "category",
+        data: xCategories,
+        name: xName,
+        nameLocation: "middle",
+        nameGap: 32,
+        ...axis,
+      },
+      yAxis: {
+        type: "category",
+        data: yCategories,
+        name: yName,
+        nameLocation: "middle",
+        nameGap: 72,
+        ...axis,
+      },
+      visualMap: {
+        type: "continuous",
+        dimension: 2,
+        min,
+        max,
+        calculable: false,
+        orient: "horizontal",
+        left: "center",
+        bottom: 0,
+        text: [rangeLabel(max), rangeLabel(min)],
+        textStyle: axis.axisLabel,
+        inRange: { color: inRange },
+      },
+      series: [
+        {
+          type: "heatmap",
+          name: valueField.name,
+          data: [...cells],
+          itemStyle: { borderColor: theme.surface, borderWidth: 2 },
+        },
+      ],
+    };
+    return {
+      option,
+      label: comparedLabel(
+        `Heatmap of ${valueField.name} by ${xName} and ${yName}, ${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`,
+        comparison,
+        side,
+      ),
+      exploration: {
+        zoomAxes: (
+          [
+            ["x", xCategories],
+            ["y", yCategories],
+          ] as const
+        ).map(([name, names]) => ({
+          axis: name,
+          kind: "category" as const,
+          categories: names.map((category) => ({ id: category, label: category })),
+        })),
+        describe: (_seriesIndex: number, dataIndex: number) => {
+          const cell = cells[dataIndex];
+          if (cell === undefined) return null;
+          const [x, y, value] = cell;
+          return {
+            title: `${xCategories[x] ?? ""} · ${yCategories[y] ?? ""}`,
+            values: [
+              {
+                name: valueField.name,
+                value,
+                unit: aggregate === "count" ? undefined : valueField.unit,
+              },
+            ],
+          };
+        },
+      },
+    };
+  };
   return {
     kind: "chart",
-    option,
-    label: `Heatmap of ${valueColumn.name} by ${xName} and ${yName}, ${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`,
-    exploration: {
-      zoomAxes: (
-        [
-          ["x", xCategories],
-          ["y", yCategories],
-        ] as const
-      ).map(([axis, names]) => ({
-        axis,
-        kind: "category",
-        categories: names.map((name) => ({ id: name, label: name })),
-      })),
-      describe: (_seriesIndex, dataIndex) => {
-        const cell = cells[dataIndex];
-        if (cell === undefined) return null;
-        const [x, y, value] = cell;
-        return {
-          title: `${xCategories[x] ?? ""} · ${yCategories[y] ?? ""}`,
-          values: [
-            {
-              name: valueColumn.name,
-              value,
-              unit: aggregate === "count" ? undefined : valueColumn.unit,
-            },
-          ],
-        };
-      },
-    },
+    ...draw(ownCells, yColumn, valueColumn),
+    ...(otherY === undefined || otherValue === undefined
+      ? {}
+      : { beside: draw(otherCells, otherY, otherValue, 1) }),
   };
 }

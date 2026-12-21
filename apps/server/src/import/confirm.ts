@@ -23,6 +23,7 @@ import {
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
+import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
@@ -313,7 +314,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
         const replaceId = body.replaceDatasetId;
         const scopeKey = `dataset:${replaceId ?? ""}`;
         const held: { slot?: DeliverySlot; ended?: boolean } = {};
-        let result: { receipt: Receipt; rooms: string[] };
+        let result: { receipt: Receipt; rooms: string[]; comparing: string[] };
         try {
           result = await db.$transaction(async (tx) => {
             // The upload's lock: a concurrent confirm of it waits here, then finds the receipt.
@@ -457,7 +458,11 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 expiresAt: new Date(Date.now() + RECEIPT_TTL_MS),
               },
             });
-            return { receipt, rooms: charts.map((chart) => chartRoom(chart.id)) };
+            return {
+              receipt,
+              rooms: charts.map((chart) => chartRoom(chart.id)),
+              comparing: replaceId === undefined ? [] : await comparisonRooms(tx, datasetId),
+            };
           }, CONFIRM_TRANSACTION_LIMITS);
         } catch (err) {
           // Rolled back: release the place in the delivery order without sending anything.
@@ -470,7 +475,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
           throw err;
         }
 
-        const { receipt, rooms } = result;
+        const { receipt, rooms, comparing } = result;
         if (held.slot !== undefined) {
           const { id, revision } = receipt.body.dataset;
           app.delivery.settle(scopeKey, held.slot, () => {
@@ -481,6 +486,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 reason: "import",
               });
             }
+            sendComparisonUpdated(app.io, comparing, { datasetId: id, datasetRevision: revision });
           });
         }
         return reply.code(receipt.status).send(receipt.body);

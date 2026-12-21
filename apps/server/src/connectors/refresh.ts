@@ -7,6 +7,7 @@ import {
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
@@ -207,6 +208,7 @@ async function store(
     dataset: RefreshedDataset;
     source: ApiSourceStatus;
     rooms: string[];
+    comparing: string[];
   };
   try {
     result = await db.$transaction(async (tx) => {
@@ -272,6 +274,7 @@ async function store(
         dataset,
         source: sourceStatus(apiSource),
         rooms: charts.map((chart) => chartRoom(chart.id)),
+        comparing: changed ? await comparisonRooms(tx, datasetId) : [],
       };
     }, REFRESH_TRANSACTION_LIMITS);
   } catch (err) {
@@ -284,9 +287,10 @@ async function store(
     throw err;
   }
 
-  const { changed, dataset, source, rooms } = result;
+  const { changed, dataset, source, rooms, comparing } = result;
   if (held.slot !== undefined) {
     app.delivery.settle(scopeKey, held.slot, () => {
+      sendComparisonUpdated(app.io, comparing, { datasetId, datasetRevision: dataset.revision });
       if (rooms.length === 0) return;
       if (changed) {
         app.io.to(rooms).emit("dataset:updated", {

@@ -473,7 +473,7 @@ describe("ChartStore", () => {
       expect(filtersOf(reloaded)).toBeUndefined();
       resent.ack({ ok: false, opId: op.opId, code: "conflict" });
       expect(reloaded.getView().message).toBe(
-        "Couldn’t save the shared filters: another editor changed them first.",
+        "Couldn’t save the shared filters: another editor changed this setting first.",
       );
     });
   });

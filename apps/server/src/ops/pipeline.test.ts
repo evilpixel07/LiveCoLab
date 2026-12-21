@@ -224,7 +224,7 @@ describe("ordering", () => {
       ),
     );
 
-    expect(acks.every((ack) => ack.ok)).toBe(true);
+    expect(acks.filter((ack) => !ack.ok)).toEqual([]);
     expect(revisionsOf(acks)).toEqual(range(1, 200));
     const stored = await db.operation.findMany({
       where: { scope: "chart", scopeId: chartId },
@@ -240,6 +240,16 @@ describe("ordering", () => {
       expect(sender.applied.map((op) => op.revision)).toEqual(range(1, 200));
     }
   }, 60_000);
+
+  it("waits past 5 s for a database connection, within the 10 s it may take", async () => {
+    const { editor, chartId } = await team();
+    const sender = await joined(editor.session, chartId, "edit");
+    // Every connection of the pool the server uses, which has 10.
+    const busy = Promise.all(range(1, 10).map(() => db.$queryRaw`SELECT pg_sleep(6)::text`));
+    expect(await submit(sender, setField(chartId, "title", "Waited"))).toMatchObject({ ok: true });
+    await busy;
+    expect((await storedChart(chartId)).title).toBe("Waited");
+  }, 20_000);
 
   it("ends a field and a cell on the value of the operation that committed last", async () => {
     const { editor, admin, workspaceId, chartId, datasetId, visitsColumn, rowIds } = await team();

@@ -5,7 +5,15 @@ import {
   type DatasetColumn,
   type FilterCondition,
 } from "@livecolab/shared";
-import { useEffect, useId, useMemo, useState, useSyncExternalStore, type ReactNode } from "react";
+import {
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { Link } from "react-router";
 import { AlertIcon, CloseIcon, LockIcon, ZoomInIcon, ZoomOutIcon } from "../components/icons";
 import {
@@ -22,7 +30,8 @@ import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent } from "../shell/Inspector";
 import { renderChart, type ChartOption } from "../render/chart";
-import type { ChartData, ChartTheme, RenderResult } from "../render/common";
+import type { ChartData, ChartTheme, ComparisonLayer, RenderResult } from "../render/common";
+import { matchCounts } from "../render/compare";
 import {
   FULL_RANGES,
   canZoomIn,
@@ -38,6 +47,14 @@ import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { ChartAccessDialog } from "./ChartAccessDialog";
 import { ChartFilters } from "./ChartFilters";
+import {
+  ComparisonForm,
+  ComparisonSummary,
+  type ComparedState,
+  type SaveComparison,
+} from "./ComparisonPanel";
+import { comparisonLayer, filterLayer, savedComparison } from "./comparison";
+import { useComparison, type ComparisonView } from "./comparisonStore";
 import { CommitInput } from "./CommitInput";
 import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
@@ -81,6 +98,7 @@ const LOADING_VIEW: ChartView = {
   message: null,
   revision: 0,
   savingFilters: false,
+  savingComparison: false,
 };
 
 const NO_FILTERS: readonly FilterCondition[] = [];
@@ -110,22 +128,53 @@ interface Drawing {
   rows: ChartData["rows"];
   /** Rows in the chart, and before any filter. */
   counts: { shown: number; all: number };
+  /** The comparison as drawn, or why its saved fields no longer fit; both null without one. */
+  compared: ComparedState | null;
+  comparisonProblem: string | null;
 }
 
-const NO_ROWS = { rows: [], counts: { shown: 0, all: 0 } };
+const NO_ROWS = {
+  rows: [],
+  counts: { shown: 0, all: 0 },
+  compared: null,
+  comparisonProblem: null,
+};
 
 /**
  * The chart drawn from its dataset's transformed rows, after the shared filters and this viewer's
- * own (`mine`); shared by the canvas and Configure.
+ * own (`mine`), with the dataset it compares with when that is loaded; shared by the canvas and
+ * Configure.
  */
-function useDrawing(chart: ChartState | null, mine: readonly FilterCondition[]): Drawing | null {
+function useDrawing(
+  chart: ChartState | null,
+  mine: readonly FilterCondition[],
+  comparison: ComparisonView,
+): Drawing | null {
   const theme = useMemo(() => readChartTheme(), []);
   // Apart from the drawing, so that moving a slider does not run the dataset's steps again.
   const base = useMemo(() => {
     if (chart === null) return null;
     const data = chartData(chart);
-    return { data, rows: data.ok ? filterRows(data, sharedFilters(chart.config)) : [] };
-  }, [chart]);
+    const shared = sharedFilters(chart.config);
+    const rows = data.ok ? filterRows(data, shared) : [];
+    const saved = savedComparison(chart.config);
+    const loaded = "data" in comparison ? comparison.data : null;
+    let layer: ComparisonLayer | null = null;
+    let problem: string | null = null;
+    if (data.ok && saved !== null && loaded?.datasetId === saved.datasetId && loaded.output.ok) {
+      const { columns, rows: otherRows } = loaded.output;
+      const fitted = comparisonLayer(
+        chart.type,
+        saved,
+        { name: chart.datasetName, columns: data.columns },
+        { name: loaded.name, columns, rows: otherRows },
+      );
+      if (fitted.ok) layer = filterLayer(fitted.layer, columns, shared);
+      else problem = fitted.needs;
+      return { data, rows, shared, layer, problem, otherColumns: columns };
+    }
+    return { data, rows, shared, layer, problem, otherColumns: [] };
+  }, [chart, comparison]);
   return useMemo(() => {
     if (chart === null || base === null) return null;
     const { data } = base;
@@ -145,14 +194,37 @@ function useDrawing(chart: ChartState | null, mine: readonly FilterCondition[]):
     const { type, config } = chart;
     const { columns, rows: allRows } = data;
     const rows = filterRows({ columns, rows: base.rows }, mine);
-    const drawn = renderChart(type, config, { columns, rows, allRows }, theme, { animation });
-    const hidden = drawn.kind === "chart" && rows.length === 0 && allRows.length > 0;
+    const { layer, problem, shared, otherColumns } = base;
+    const compare = layer === null ? undefined : filterLayer(layer, otherColumns, mine);
+    const drawn = renderChart(
+      type,
+      config,
+      { columns, rows, allRows, comparison: compare },
+      theme,
+      { animation },
+    );
+    const hidden =
+      drawn.kind === "chart" &&
+      rows.length === 0 &&
+      allRows.length > 0 &&
+      (compare === undefined || compare.rows.length === 0);
     return {
       result: hidden ? { kind: "noRows" } : drawn,
       theme,
       columns,
       rows: base.rows,
       counts: { shown: rows.length, all: allRows.length },
+      compared:
+        compare === undefined || drawn.kind !== "chart" || hidden
+          ? null
+          : {
+              counts: matchCounts(rows, compare),
+              names: compare.names,
+              ownFiltersOnly: [...shared, ...mine].some(
+                ({ columnId }) => columnId !== compare.join.id,
+              ),
+            },
+      comparisonProblem: problem,
     };
   }, [chart, base, mine, theme]);
 }
@@ -164,6 +236,7 @@ function ChartDrawing({
   ranges,
   onRanges,
   wheelZoom,
+  names,
   clear,
 }: {
   result: DrawResult;
@@ -171,6 +244,8 @@ function ChartDrawing({
   ranges: ZoomRanges;
   onRanges: (ranges: ZoomRanges) => void;
   wheelZoom: boolean;
+  /** The two datasets of a comparison. */
+  names: readonly [own: string, other: string] | null;
   /** What this person can clear when the filters hide every row. */
   clear: { label: string; onClear: () => void } | null;
 }) {
@@ -193,16 +268,21 @@ function ChartDrawing({
       </EmptyState>
     );
   }
+  const shared = { theme, ranges, onRanges, wheelZoom };
+  const { option, label, exploration, beside } = result;
+  if (beside === undefined || names === null) {
+    return <ChartFigure option={option} label={label} exploration={exploration} {...shared} />;
+  }
+  // The same zoom in both, so they keep showing the same part of the shared scale.
   return (
-    <ChartFigure
-      option={result.option}
-      label={result.label}
-      exploration={result.exploration}
-      theme={theme}
-      ranges={ranges}
-      onRanges={onRanges}
-      wheelZoom={wheelZoom}
-    />
+    <div className="chart-pair">
+      {[{ option, label, exploration }, beside].map((drawn, index) => (
+        <figure key={index}>
+          <figcaption className="field-label">{names[index]}</figcaption>
+          <ChartFigure {...drawn} {...shared} name={`Chart values of ${names[index] ?? ""}`} />
+        </figure>
+      ))}
+    </div>
   );
 }
 
@@ -219,7 +299,9 @@ function useZoom(
   const { encoding } = config as { encoding?: { x?: unknown; y?: unknown } };
   // A bar or line chart zooms its x axis only, so another y field keeps the view.
   const zoomsY = type === "scatter" || type === "heatmap";
-  const axes = JSON.stringify([type, encoding?.x, zoomsY ? encoding?.y : null]);
+  // While comparing, the match field is the x axis.
+  const x = savedComparison(config)?.joinColumnId ?? encoding?.x;
+  const axes = JSON.stringify([type, x, zoomsY ? encoding?.y : null]);
   const [zoom, setZoom] = useState<{ axes: string; view: ZoomView } | null>(null);
   const ranges = useMemo(() => {
     if (zoom === null) return FULL_RANGES;
@@ -435,7 +517,7 @@ function DatasetSteps({ chart }: { chart: ChartState }) {
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
   chart,
-  drawing: { result, theme, columns, rows, counts },
+  drawing: { result, theme, columns, rows, counts, compared, comparisonProblem },
   canEdit,
   editable,
   canRefresh,
@@ -444,6 +526,7 @@ function ChartCanvas({
   onApplied,
   savingFilters,
   onShared,
+  comparison,
   onEdit,
 }: {
   chart: ChartState;
@@ -462,6 +545,14 @@ function ChartCanvas({
     filters: readonly FilterCondition[],
     onOutcome: (outcome: EditOutcome) => void,
   ) => string | null;
+  comparison: {
+    view: ComparisonView;
+    retry: () => void;
+    /** The chart revision on screen. */
+    revision: number;
+    saving: boolean;
+    onSave: SaveComparison;
+  };
   onEdit: (edit: ChartEdit) => string | null;
 }) {
   const titleId = useId();
@@ -471,6 +562,9 @@ function ChartCanvas({
     result.kind === "chart" ? result.exploration.zoomAxes : null,
   );
   const [wheelZoom, setWheelZoom] = useState(false);
+  const compareButton = useRef<HTMLButtonElement>(null);
+  const [comparing, setComparing] = useState(false);
+  const saved = savedComparison(chart.config);
   const [filterError, setFilterError] = useState<string | null>(null);
   const shared = sharedFilters(chart.config);
   /** Saves the shared filters against the ones on screen, or says why they were not saved. */
@@ -524,6 +618,17 @@ function ChartCanvas({
         editable={editable}
         onEdit={onEdit}
       >
+        {canEdit && result.kind !== "steps" ? (
+          <button
+            ref={compareButton}
+            type="button"
+            className="button"
+            aria-expanded={comparing}
+            onClick={() => setComparing(!comparing)}
+          >
+            {saved === null ? "Compare" : "Edit comparison"}
+          </button>
+        ) : null}
         {result.kind === "chart" ? (
           <ZoomControls
             axes={result.exploration.zoomAxes}
@@ -534,6 +639,35 @@ function ChartCanvas({
           />
         ) : null}
       </ChartToolbar>
+      {saved === null ? null : (
+        <section className="comparison" aria-label="Comparison">
+          <ComparisonSummary
+            chart={chart}
+            columns={columns}
+            saved={saved}
+            view={comparison.view}
+            compared={compared}
+            problem={comparisonProblem}
+            onRetry={comparison.retry}
+          />
+        </section>
+      )}
+      {comparing && canEdit && result.kind !== "steps" ? (
+        <ComparisonForm
+          key={chart.datasetId}
+          chart={chart}
+          columns={columns}
+          saved={saved}
+          revision={comparison.revision}
+          saving={comparison.saving}
+          editable={editable}
+          onSave={comparison.onSave}
+          onClose={() => {
+            setComparing(false);
+            compareButton.current?.focus();
+          }}
+        />
+      ) : null}
       {result.kind === "steps" ? null : (
         <ChartFilters
           config={chart.config}
@@ -577,6 +711,7 @@ function ChartCanvas({
         ranges={ranges}
         onRanges={setRanges}
         wheelZoom={wheelZoom}
+        names={compared?.names ?? null}
         clear={clear}
       />
       <DatasetSteps chart={chart} />
@@ -664,7 +799,9 @@ export function ChartEditorPage({
   const viewKey = `${chartId} ${chart?.datasetId ?? ""}`;
   const [myView, setMyView] = useState({ key: "", filters: NO_FILTERS });
   const mine = myView.key === viewKey ? myView.filters : NO_FILTERS;
-  const drawing = useDrawing(chart, mine);
+  const comparedId = chart === null ? null : (savedComparison(chart.config)?.datasetId ?? null);
+  const comparison = useComparison(socket, chartId, comparedId);
+  const drawing = useDrawing(chart, mine, comparison.view);
   const onEdit = (edit: ChartEdit) => {
     if (store === null) return null;
     const outcome = store.edit(edit);
@@ -751,6 +888,16 @@ export function ChartEditorPage({
             const edit = { kind: "setField", target: "filters.shared", value } as const;
             const result = store.edit(edit, { reviewed: view.revision, onOutcome });
             return result.ok ? null : result.error;
+          }}
+          comparison={{
+            ...comparison,
+            revision: view.revision,
+            saving: view.savingComparison,
+            onSave: (value, reviewed, onOutcome) => {
+              const edit = { kind: "setField", target: "comparison", value } as const;
+              const result = store.edit(edit, { reviewed, onOutcome });
+              return result.ok ? null : result.error;
+            },
           }}
           onEdit={onEdit}
         />

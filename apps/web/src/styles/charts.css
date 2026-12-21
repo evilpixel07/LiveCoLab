@@ -235,6 +235,63 @@
   max-width: 200px;
 }
 
+/* A comparison: what it shows, for everyone, and an editor's choices. */
+.comparison {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.comparison-text,
+.configure-note {
+  margin: 0;
+}
+
+.comparison-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-subtle);
+}
+
+.comparison-form h3 {
+  margin: 0;
+  outline: none;
+}
+
+.comparison-fields {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 220px), 1fr));
+  align-items: start;
+  gap: var(--space-4);
+}
+
+.comparison-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+}
+
+/* Two charts on one scale; one above the other where there is no room for both. */
+.chart-pair {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 320px), 1fr));
+  gap: var(--space-4);
+}
+
+.chart-pair figure {
+  min-width: 0;
+  margin: 0;
+}
+
+/* Room for the focus ring around the chart below. */
+.chart-pair figcaption {
+  margin-bottom: var(--space-2);
+}
+
 /* The Configure inspector: Data, Axes, and Appearance groups of settings. */
 .configure {
   display: flex;
