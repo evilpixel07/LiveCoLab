@@ -273,6 +273,7 @@ describe("rejected files", () => {
     }
   });
 
+  // Parses files at every import limit: about 5 s on a slow machine.
   it("accepts files exactly at each limit and rejects them one over", async () => {
     const { session, workspaceId } = await workspace("limits");
     const lines = (count: number, line: (i: number) => string) =>
@@ -335,7 +336,7 @@ describe("rejected files", () => {
     expect(big.rowCount).toBe(full + 1);
     const tooBig = await rejection(session, workspaceId, "big.csv", Buffer.from(`${exact}z`));
     expect(codes(tooBig.report.issues)).toEqual(["file_too_large"]);
-  });
+  }, 20_000);
 
   it("rejects unsupported types, quotes that never close, and header-only files", async () => {
     const { session, workspaceId } = await workspace("unreadable");
