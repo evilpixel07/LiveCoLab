@@ -25,15 +25,24 @@ describe("GET /healthz", () => {
     expect(response.headers["x-request-id"]).toMatch(/^[0-9a-f-]{36}$/);
   });
 
-  it("returns 503 when the database does not answer within 5 s", { timeout: 15_000 }, async () => {
-    // Every connection of the pool, which has 10.
-    const busy = Promise.all(
-      Array.from({ length: 10 }, () => db.$queryRaw`SELECT pg_sleep(6)::text`),
-    );
-    const response = await app.inject({ method: "GET", url: "/healthz" });
-    expect(response.statusCode).toBe(503);
-    await busy;
-  });
+  it(
+    "returns 503 within 5 s when every database connection is busy",
+    { timeout: 15_000 },
+    async () => {
+      // Every connection of the pool, which has 10.
+      const busy = Promise.all(
+        Array.from({ length: 10 }, () => db.$queryRaw`SELECT pg_sleep(6)::text`),
+      );
+      // The pool itself would wait 10 s for a connection; the check gives up after 4 s.
+      const started = performance.now();
+      const response = await app.inject({ method: "GET", url: "/healthz" });
+      const waited = performance.now() - started;
+      expect(response.statusCode).toBe(503);
+      expect(waited).toBeGreaterThanOrEqual(3_900);
+      expect(waited).toBeLessThan(5_000);
+      await busy;
+    },
+  );
 
   it(
     "returns 503 with ok: false when the database is unreachable",

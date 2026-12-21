@@ -17,10 +17,10 @@ export function createDb(databaseUrl: string): Db {
   return new PrismaClient({ adapter });
 }
 
-/** A health check answers sooner than a query gives up. */
-const PING_TIMEOUT_MS = 5_000;
+/** A health check gives up after 4 s, so it answers within 5 s even when every connection is busy. */
+const PING_TIMEOUT_MS = 4_000;
 
-/** Runs `SELECT 1`. Resolves when the database answers within 5 s and rejects otherwise. */
+/** Runs `SELECT 1`. Resolves when the database answers within 4 s and rejects otherwise. */
 export async function pingDb(db: Db): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   const late = new Promise<never>((_, reject) => {
