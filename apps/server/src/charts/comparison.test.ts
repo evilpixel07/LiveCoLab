@@ -204,9 +204,40 @@ describe("a chart's comparison", () => {
         },
       });
       const response = await read(editor, chart.id);
-      expect(response.json()).toEqual({ comparison: { status: "unavailable", datasetId } });
+      expect(response.json()).toEqual({ comparison: { status: "unavailable" } });
       expect(response.body).not.toContain("Secret");
+      expect(response.body).not.toContain(foreign.datasetId);
     }
+  });
+
+  it("checks the chart and its dataset again on every read", async () => {
+    const chart = await sampleChart(editor, workspaceId);
+    const second = await sampleChart(editor, workspaceId);
+    const client = await joined(editor, chart.id);
+    expect((await submit(client, save(chart.id, comparisonWith(chart, second)))).ok).toBe(true);
+    const member = await register("leaving");
+    await db.membership.create({ data: { workspaceId, userId: member.id, role: "viewer" } });
+    const rowsShown = async () => {
+      const response = await read(member, chart.id);
+      return response.statusCode === 200 && response.body.includes('"rows"');
+    };
+    expect(await rowsShown()).toBe(true);
+
+    // A restricted chart is closed to the viewer, though its datasets stay readable (D9).
+    await db.chart.update({ where: { id: chart.id }, data: { restricted: true } });
+    const restricted = await read(member, chart.id);
+    expect([403, 404]).toContain(restricted.statusCode);
+    expect(restricted.body).not.toContain(second.datasetId);
+    await db.chart.update({ where: { id: chart.id }, data: { restricted: false } });
+    expect(await rowsShown()).toBe(true);
+
+    // Removed from the workspace: neither the chart nor the dataset.
+    await db.membership.delete({
+      where: { workspaceId_userId: { workspaceId, userId: member.id } },
+    });
+    const removed = await read(member, chart.id);
+    expect(removed.statusCode).toBe(404);
+    expect(removed.body).not.toContain(second.datasetId);
   });
 
   it("saves one of two changes made at the same time, and refuses the other", async () => {

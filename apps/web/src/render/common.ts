@@ -55,10 +55,22 @@ interface Drawn<Option> {
   exploration: Exploration;
 }
 
+/**
+ * How the two heatmaps of a comparison color their values: one scale when they show the same
+ * measure in the same units, else one each, labeled with its measure (D52).
+ */
+export interface ColorScales {
+  shared: boolean;
+  measures: readonly [own: string, other: string];
+}
+
 export type RenderResult<Option> =
   | { kind: "empty"; missing: MissingMapping[] }
-  /** `beside` is the comparison dataset's own chart, on the same scales, when side by side. */
-  | ({ kind: "chart"; beside?: Drawn<Option> } & Drawn<Option>);
+  /**
+   * `beside` is the comparison dataset's own chart when side by side: on the same axes, and on
+   * the same color scale when `colorScales` says so.
+   */
+  | ({ kind: "chart"; beside?: Drawn<Option>; colorScales?: ColorScales } & Drawn<Option>);
 
 /** Shown for an empty category or series value. */
 export const BLANK_LABEL = "(blank)";

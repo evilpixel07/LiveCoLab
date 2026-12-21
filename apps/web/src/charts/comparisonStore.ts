@@ -127,13 +127,14 @@ export class ComparisonStore {
       return;
     }
     const { comparison } = answer;
+    // Whatever was shown before goes; the chart itself stays.
+    if (comparison?.status === "unavailable") {
+      this.show({ status: "unavailable" });
+      return;
+    }
     // Another dataset was chosen meanwhile: the settings that say so are on their way.
     if (comparison?.datasetId !== this.wanted) return;
-    this.show(
-      comparison.status === "ok"
-        ? { status: "ready", data: comparison }
-        : { status: "unavailable" },
-    );
+    this.show({ status: "ready", data: comparison });
   }
 
   private show(view: ComparisonView): void {
@@ -142,8 +143,13 @@ export class ComparisonStore {
   }
 }
 
-async function loadComparison(chartId: string): Promise<ComparisonAnswer> {
+/** Refusals: the chart or the session is no longer the caller's, so nothing may stay shown. */
+const REFUSED = new Set([401, 403, 404]);
+
+/** One authorized read of the comparison, as the server has it now. */
+export async function loadComparison(chartId: string): Promise<ComparisonAnswer> {
   const { status, body } = await getJson(`/api/charts/${encodeURIComponent(chartId)}/comparison`);
+  if (REFUSED.has(status)) return { ok: true, comparison: { status: "unavailable" } };
   const parsed = chartComparisonResponseSchema.safeParse(body);
   return status === 200 && parsed.success
     ? { ok: true, comparison: parsed.data.comparison }

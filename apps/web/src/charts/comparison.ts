@@ -54,8 +54,40 @@ export function suggestJoin(
 }
 
 /**
+ * Why a heatmap comparison's y field cannot be used, or null when it can: it must be a field of
+ * the comparison dataset, of the same type as the chart's own y field (D52).
+ */
+export function categoryNeeds(
+  category: string | null,
+  otherColumns: readonly DatasetColumn[],
+  ownY: DatasetColumn | undefined,
+): string | null {
+  const chosen = otherColumns.find(({ id }) => id === category);
+  if (category === null) {
+    return ownY === undefined
+      ? "Choose a y field for the comparison heatmap."
+      : `Choose the comparison y field: no field matches ${ownY.name} by name and type.`;
+  }
+  if (chosen === undefined) {
+    return "The comparison y field is gone. Choose a y field for the comparison heatmap.";
+  }
+  if (ownY !== undefined && chosen.type !== ownY.type) {
+    return `The comparison y field must have the same type as ${ownY.name} (${TYPE_NAMES[ownY.type] ?? ownY.type}). Choose another y field.`;
+  }
+  return null;
+}
+
+const TYPE_NAMES: Record<string, string> = {
+  number: "number",
+  string: "text",
+  date: "date",
+  boolean: "true or false",
+};
+
+/**
  * A first choice for comparing the chart with a dataset: its x field matched by name, and the
- * values and y field with the names the chart uses, else the first that fit.
+ * values with the names the chart uses, else the first that fit. A heatmap's y field is taken
+ * only when one has the chart's y field's name and type; otherwise the editor chooses it (D52).
  */
 export function suggestDraft(
   type: ChartType,
@@ -73,27 +105,27 @@ export function suggestDraft(
     ids.flatMap((id) => byName(among, columns.find((column) => column.id === id)?.name)?.id ?? []);
   const heatmap = type === "heatmap";
   const values = named(heatmap ? [encoding.value] : encoding.y, numbers);
-  const rest = other.columns.filter(({ id }) => id !== otherJoin && !values.includes(id));
+  const ownY = columns.find(({ id }) => id === encoding.y[0]);
+  const sameType = other.columns.filter(
+    ({ id, type: kind }) => id !== otherJoin && !values.includes(id) && kind === ownY?.type,
+  );
   return {
     datasetId: other.datasetId,
     join: join?.id ?? null,
     otherJoin,
     y: values.length > 0 ? values : numbers.slice(0, 1).map(({ id }) => id),
-    category: heatmap
-      ? (named(encoding.y.slice(0, 1), rest)[0] ??
-        rest.find(({ type: kind }) => kind !== "number")?.id ??
-        null)
-      : null,
+    category: heatmap ? (byName(sameType, ownY?.name)?.id ?? null) : null,
     layout: heatmap ? "side-by-side" : "overlay",
   };
 }
 
-/** The setting to save for a draft, or what it still needs. */
+/** The setting to save for a draft, or what it still needs. `ownY` is the chart's y field. */
 export function comparisonOf(
   type: ChartType,
   draft: ComparisonDraft,
   columns: readonly DatasetColumn[],
   otherColumns: readonly DatasetColumn[],
+  ownY: string | null = null,
 ): { ok: true; comparison: Comparison } | { ok: false; needs: string } {
   const { datasetId, y, category } = draft;
   const join = columns.find(({ id }) => id === draft.join);
@@ -114,9 +146,14 @@ export function comparisonOf(
       needs: heatmap ? "Choose a number field for the values." : "Choose at least one value field.",
     };
   }
-  if (heatmap && !otherColumns.some(({ id }) => id === category)) {
-    return { ok: false, needs: "Choose a y field for the comparison heatmap." };
-  }
+  const yNeeds = heatmap
+    ? categoryNeeds(
+        category,
+        otherColumns,
+        columns.find(({ id }) => id === ownY),
+      )
+    : null;
+  if (yNeeds !== null) return { ok: false, needs: yNeeds };
   return {
     ok: true,
     comparison: {
@@ -142,10 +179,10 @@ export function comparisonNames(own: string, other: string): readonly [string, s
 export function comparisonLayer(
   type: ChartType,
   saved: Comparison,
-  own: { name: string; columns: readonly DatasetColumn[] },
+  own: { name: string; columns: readonly DatasetColumn[]; y: string | null },
   other: { name: string } & Pick<ChartData, "columns" | "rows">,
 ): { ok: true; layer: ComparisonLayer } | { ok: false; needs: string } {
-  const checked = comparisonOf(type, draftOf(saved), own.columns, other.columns);
+  const checked = comparisonOf(type, draftOf(saved), own.columns, other.columns, own.y);
   if (!checked.ok) return checked;
   const { joinColumnId, comparisonJoinColumnId, y, category, layout } = checked.comparison;
   const find = (columns: readonly DatasetColumn[], id: string | null | undefined) =>

@@ -1,5 +1,5 @@
 import type { CellValue, DatasetColumn } from "@livecolab/shared";
-import { label, type ChartData, type ComparisonLayer } from "./common";
+import { label, type Aggregate, type ChartData, type ComparisonLayer } from "./common";
 
 // Drawing a second dataset with the chart's own (EXP-04): both use the match field as their x
 // axis, with every value of either one at the same place, so a missing value is a gap (D51).
@@ -126,6 +126,26 @@ export function sharedAxis(
     max: round(Math.ceil(high / interval - 1e-9)),
     interval,
   };
+}
+
+/** What a heatmap's colors stand for: a count of rows, or the value field with its unit. */
+export function measureOf(column: DatasetColumn, aggregate: Aggregate): string {
+  if (aggregate === "count") return "count";
+  const unit = column.unit?.trim();
+  const name = column.name.trim();
+  return unit ? `${name} (${unit})` : name;
+}
+
+/**
+ * Whether two heatmaps show the same measure in the same units, so that one color scale serves
+ * both (D52): value fields with the same name, ignoring case and spaces, and the same unit or
+ * none. Counts always are.
+ */
+export function sameMeasure(own: DatasetColumn, other: DatasetColumn, aggregate: Aggregate) {
+  if (aggregate === "count") return true;
+  const name = (column: DatasetColumn) => column.name.replace(/\s+/g, "").toLowerCase();
+  const unit = (column: DatasetColumn) => column.unit?.trim() ?? "";
+  return name(own) === name(other) && unit(own) === unit(other);
 }
 
 /** Distinct values of the match fields that both datasets have, and that only one has. */

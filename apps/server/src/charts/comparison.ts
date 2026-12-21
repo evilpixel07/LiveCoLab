@@ -46,7 +46,8 @@ export function sendComparisonUpdated(
 /**
  * The comparison dataset of a chart the caller may view, after its steps: null when the chart has
  * no comparison, and "unavailable" without any detail when the dataset is gone, is not in the
- * chart's workspace, or the caller may not read it (AC-EXP-04-2).
+ * chart's workspace, or the caller may not read it (AC-EXP-04-2). Checked on every read, against
+ * the records as stored now; the route has checked `chart.view` the same way.
  */
 export async function readChartComparison(
   db: Db,
@@ -69,7 +70,7 @@ export async function readChartComparison(
         select: { id: true, name: true, revision: true, columns: true, pipeline: true },
       });
       if (dataset === null || !(await authorize(tx, userId, "dataset.read", resource)).ok) {
-        return { status: "unavailable", datasetId };
+        return { status: "unavailable" };
       }
       const columns = storedColumnsSchema.parse(dataset.columns);
       const readRows = async () =>

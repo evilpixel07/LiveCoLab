@@ -15,7 +15,7 @@ const workspaceId = () => sharedWorkspacePath().split("/").at(-1) ?? "";
 
 async function send(
   request: APIRequestContext,
-  method: "POST" | "PUT",
+  method: "POST" | "PUT" | "DELETE",
   path: string,
   data: object,
 ) {
@@ -32,19 +32,29 @@ async function newMember(
   admin: BrowserContext,
   role: "viewer" | "editor",
 ): Promise<StorageState> {
+  return (await newMemberWithId(browser, admin, role)).state;
+}
+
+/** A new member of the shared workspace: their signed-in state and user ID. */
+async function newMemberWithId(
+  browser: Browser,
+  admin: BrowserContext,
+  role: "viewer" | "editor",
+): Promise<{ state: StorageState; id: string }> {
   const path = `/api/workspaces/${workspaceId()}/invites`;
   const { token } = (await (await send(admin.request, "POST", path, { role })).json()) as {
     token: string;
   };
   const member = await browser.newContext();
   try {
-    await send(member.request, "POST", "/api/auth/register", {
+    const registered = await send(member.request, "POST", "/api/auth/register", {
       email: `compare-${randomBytes(6).toString("hex")}@example.test`,
       displayName: `Compare ${role}`,
       password: randomBytes(16).toString("base64url"),
     });
+    const { user } = (await registered.json()) as { user: { id: string } };
     await send(member.request, "POST", `/api/invites/${token}/accept`, {});
-    return await member.storageState();
+    return { state: await member.storageState(), id: user.id };
   } finally {
     await member.close();
   }
@@ -98,6 +108,7 @@ async function scene(admin: BrowserContext, type: string, pages: Page[]) {
 const form = (page: Page) => page.getByRole("region", { name: "Compare with another dataset" });
 const summary = (page: Page) => page.getByRole("region", { name: "Comparison", exact: true });
 const save = (page: Page) => form(page).getByRole("button", { name: "Save for everyone" });
+const ACCESS_DENIED = "This chart isn’t available";
 
 async function openForm(page: Page, datasetId: string) {
   await page.getByRole("button", { name: "Compare", exact: true }).click();
@@ -270,7 +281,7 @@ test("a comparison dataset that cannot be read is hidden with a notice", async (
 
     // What the server answers once access is lost; its own tests cover when it does.
     await page.route(`**/api/charts/${chartId}/comparison`, (route) =>
-      route.fulfill({ json: { comparison: { status: "unavailable", datasetId: budget.id } } }),
+      route.fulfill({ json: { comparison: { status: "unavailable" } } }),
     );
     await page.reload();
     await expect(summary(page)).toContainText("the comparison is hidden");
@@ -278,5 +289,149 @@ test("a comparison dataset that cannot be read is hidden with a notice", async (
     await expect(page.getByRole("img", { name: "Bar chart of visits by date" })).toBeVisible();
   } finally {
     await admin.close();
+  }
+});
+
+test("compared heatmaps of different measures get their own labeled color scales", async ({
+  browser,
+}, testInfo) => {
+  const admin = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  // An editor of their own, as uploads are limited per user.
+  const editor = await browser.newContext({
+    storageState: await newMember(browser, admin, "editor"),
+  });
+  try {
+    const page = await editor.newPage();
+    const own = "date,region,visits\n2026-01-01,North,10\n2026-01-02,South,20\n";
+    const other = "date,area,plan\n2026-01-01,North,200\n2026-01-02,South,300\n";
+    const actuals = await importCsv(editor.request, "regional actuals", own);
+    const budget = await importCsv(editor.request, "regional budget", other);
+    const created = await send(editor.request, "POST", `/api/workspaces/${workspaceId()}/charts`, {
+      type: "heatmap",
+      datasetId: actuals.id,
+    });
+    const { chart } = (await created.json()) as { chart: { id: string } };
+    await page.goto(`${sharedWorkspacePath()}/c/${chart.id}`);
+    const inspector = page.getByRole("region", { name: "Data", exact: true });
+    await inspector.getByLabel("X field").selectOption({ label: "date" });
+    await inspector.getByLabel("Y field").selectOption({ label: "region" });
+    await inspector.getByLabel("Value field").selectOption({ label: "visits (number)" });
+    await expect(page.getByRole("img", { name: /^Heatmap of visits/ })).toBeVisible();
+
+    // No field of the comparison is called region: the editor is asked to choose one.
+    await page.getByRole("button", { name: "Compare", exact: true }).click();
+    await form(page).getByLabel("Dataset").selectOption(budget.id);
+    const yField = form(page).getByLabel("Comparison y field");
+    await expect(yField).toHaveAttribute("aria-invalid", "true");
+    await expect(yField).toHaveAccessibleDescription(
+      "Choose the comparison y field: no field matches region by name and type.",
+    );
+    await expectNoAxeViolations(page);
+    await yField.selectOption({ label: "area" });
+    await expect(yField).not.toHaveAttribute("aria-invalid");
+    await save(page).click();
+
+    for (const [measure, name] of [
+      ["visits", "regional actuals"],
+      ["plan", "regional budget"],
+    ]) {
+      await expect(
+        page.getByRole("img", { name: new RegExp(`its own color scale for ${measure}, ${name}$`) }),
+      ).toBeVisible();
+    }
+    await expect(summary(page)).toContainText(
+      "The heatmaps show different measures, visits in regional actuals and plan in regional budget, so each has its own color scale",
+    );
+    await attachScreenshot(page, testInfo, "heatmap-scales");
+    await expectNoAxeViolations(page);
+  } finally {
+    await admin.close();
+    await editor.close();
+  }
+});
+
+test("a viewer who loses access while the chart is open keeps no comparison", async ({
+  browser,
+}) => {
+  test.slow();
+  const admin = await browser.newContext({ storageState: SIGNED_IN_STATE });
+  // The editor uploads, as uploads are limited per user; the admin changes access.
+  const editor = await browser.newContext({
+    storageState: await newMember(browser, admin, "editor"),
+  });
+  const member = await newMemberWithId(browser, admin, "viewer");
+  const viewer = await browser.newContext({ storageState: member.state });
+  try {
+    const [a, b] = [await editor.newPage(), await viewer.newPage()];
+    const { budget, chartId } = await scene(editor, "line", [a, b]);
+    await openForm(a, budget.id);
+    await save(a).click();
+    const compared = (page: Page) =>
+      page.getByRole("img", { name: /comparing actuals with budget/ });
+    await expect(compared(b)).toBeVisible();
+
+    // While the chart stays open, comparison:updated makes a fresh read, which the server
+    // answers as it would for a dataset the viewer cannot read now.
+    const comparisonPath = `**/api/charts/${chartId}/comparison`;
+    let reads = 0;
+    await b.route(comparisonPath, (route) => {
+      reads += 1;
+      return route.fulfill({ json: { comparison: { status: "unavailable" } } });
+    });
+    const plan = budget.columns.find(({ name }) => name === "plan")?.id;
+    const steps = (value: number) => [
+      { id: randomUUID(), type: "filter", condition: { columnId: plan, op: "gte", value } },
+    ];
+    await send(editor.request, "PUT", `/api/datasets/${budget.id}/pipeline`, {
+      steps: steps(0),
+      basePipelineVersion: 0,
+    });
+    await expect(summary(b)).toContainText("the comparison is hidden");
+    expect(reads).toBeGreaterThan(0);
+    await expect(compared(b)).toHaveCount(0);
+    await expect(summary(b)).not.toContainText("budget");
+    await expect(b.getByRole("img", { name: "Line chart of visits by date" })).toBeVisible();
+    await expect(compared(a)).toBeVisible();
+
+    // Readable again: the next change loads it again.
+    await b.unroute(comparisonPath);
+    await send(editor.request, "PUT", `/api/datasets/${budget.id}/pipeline`, {
+      steps: steps(1),
+      basePipelineVersion: 1,
+    });
+    await expect(compared(b)).toBeVisible();
+
+    // The chart is restricted: it closes, and the server refuses the comparison, though the
+    // viewer can still read the dataset itself (D9).
+    const access = `/api/charts/${chartId}/access`;
+    await send(admin.request, "PUT", access, { restricted: true, overrides: [] });
+    await expect(b.getByRole("heading", { name: ACCESS_DENIED })).toBeVisible();
+    await expect(compared(b)).toHaveCount(0);
+    await expect(summary(b)).toHaveCount(0);
+    const refused = await viewer.request.get(`/api/charts/${chartId}/comparison`);
+    expect([403, 404]).toContain(refused.status());
+    expect(await refused.text()).not.toContain(budget.id);
+    expect((await viewer.request.get(`/api/datasets/${budget.id}`)).status()).toBe(200);
+
+    // Open to the viewer again, then removed from the workspace while the chart is open.
+    await send(admin.request, "PUT", access, { restricted: false, overrides: [] });
+    await b.reload();
+    await expect(compared(b)).toBeVisible();
+    await send(
+      admin.request,
+      "DELETE",
+      `/api/workspaces/${workspaceId()}/members/${member.id}`,
+      {},
+    );
+    await expect(b.getByRole("heading", { name: ACCESS_DENIED })).toBeVisible();
+    await expect(compared(b)).toHaveCount(0);
+    await expect(summary(b)).toHaveCount(0);
+    const removed = await viewer.request.get(`/api/charts/${chartId}/comparison`);
+    expect(removed.status()).toBe(404);
+    expect(await removed.text()).not.toContain(budget.id);
+  } finally {
+    await admin.close();
+    await editor.close();
+    await viewer.close();
   }
 });

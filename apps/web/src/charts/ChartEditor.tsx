@@ -166,7 +166,11 @@ function useDrawing(
       const fitted = comparisonLayer(
         chart.type,
         saved,
-        { name: chart.datasetName, columns: data.columns },
+        {
+          name: chart.datasetName,
+          columns: data.columns,
+          y: configValues(chart.config).y[0] ?? null,
+        },
         { name: loaded.name, columns, rows: otherRows },
       );
       if (fitted.ok) layer = filterLayer(fitted.layer, columns, shared);
@@ -220,6 +224,7 @@ function useDrawing(
           : {
               counts: matchCounts(rows, compare),
               names: compare.names,
+              ...(drawn.colorScales && { colorScales: drawn.colorScales }),
               ownFiltersOnly: [...shared, ...mine].some(
                 ({ columnId }) => columnId !== compare.join.id,
               ),
@@ -648,6 +653,7 @@ function ChartCanvas({
             view={comparison.view}
             compared={compared}
             problem={comparisonProblem}
+            canEdit={canEdit}
             onRetry={comparison.retry}
           />
         </section>

@@ -9,10 +9,12 @@ import {
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 import { Link } from "react-router";
 import { AlertIcon } from "../components/icons";
+import type { ColorScales } from "../render/common";
 import { datasetPath, datasetsPath, parseDatasets } from "../datasets/api";
 import { getJson } from "../lib/api";
 import {
   LAYOUT_LABELS,
+  categoryNeeds,
   comparisonOf,
   draftOf,
   joinChoices,
@@ -38,6 +40,17 @@ export interface ComparedState {
   names: readonly [own: string, other: string];
   /** Some filters are on other fields, so they narrow only the chart's own dataset. */
   ownFiltersOnly: boolean;
+  /** Two heatmaps: whether they share one color scale. */
+  colorScales?: ColorScales;
+}
+
+/** Whether the same color means the same value in both heatmaps, in words (D52). */
+function scalesText({ colorScales, names }: ComparedState): string | null {
+  if (colorScales === undefined) return null;
+  const [own, other] = colorScales.measures;
+  return colorScales.shared
+    ? `Both heatmaps use one color scale for ${own}, so the same color means the same value.`
+    : `The heatmaps show different measures, ${own} in ${names[0]} and ${other} in ${names[1]}, so each has its own color scale, labeled under it.`;
 }
 
 function Notice({ children }: { children: ReactNode }) {
@@ -80,9 +93,12 @@ export function ComparisonSummary({
   view,
   compared,
   problem,
+  canEdit,
   onRetry,
 }: {
   chart: ChartState;
+  /** The viewer may change the comparison, so a broken one prompts them to. */
+  canEdit: boolean;
   columns: readonly DatasetColumn[];
   saved: Comparison;
   view: ComparisonView;
@@ -144,7 +160,10 @@ export function ComparisonSummary({
       )}
       {problem === null ? null : (
         <Notice>
-          <p>{`The comparison is hidden because its fields no longer fit. ${problem}`}</p>
+          <p>
+            {`The comparison is hidden because its fields no longer fit. ${problem}`}
+            {canEdit ? " Use Edit comparison to choose them." : ""}
+          </p>
         </Notice>
       )}
       {compared === null ? null : (
@@ -155,6 +174,9 @@ export function ComparisonSummary({
             : ""}
         </p>
       )}
+      {compared === null || scalesText(compared) === null ? null : (
+        <p className="meta comparison-text">{scalesText(compared)}</p>
+      )}
     </>
   );
 }
@@ -164,12 +186,15 @@ function SelectField({
   value,
   empty,
   options,
+  prompt = null,
   onChange,
 }: {
   label: string;
   value: string | null;
   empty?: string;
   options: readonly { id: string; name: string }[];
+  /** What the editor still has to choose here, if anything. */
+  prompt?: string | null;
   onChange: (id: string) => void;
 }) {
   const id = useId();
@@ -183,6 +208,8 @@ function SelectField({
         id={id}
         className="field-input"
         value={known ? (value ?? "") : ""}
+        aria-invalid={prompt === null ? undefined : true}
+        aria-describedby={prompt === null ? undefined : `${id}-prompt`}
         onChange={(event) => onChange(event.target.value)}
       >
         {known && empty === undefined ? null : (
@@ -196,6 +223,11 @@ function SelectField({
           </option>
         ))}
       </select>
+      {prompt === null ? null : (
+        <span className="field-error meta" id={`${id}-prompt`}>
+          {prompt}
+        </span>
+      )}
     </div>
   );
 }
@@ -308,6 +340,12 @@ export function ComparisonForm({
   const join = columns.find(({ id }) => id === draft?.join);
   const numbers = otherColumns?.filter(({ type: kind }) => kind === "number") ?? [];
   const heatmap = type === "heatmap";
+  const ownY = columns.find(({ id }) => id === configValues(chart.config).y[0]);
+  // A y field that was not found, or does not fit, is for the editor to choose (D52).
+  const yPrompt =
+    heatmap && draft !== null && otherColumns !== null
+      ? categoryNeeds(draft.category, otherColumns, ownY)
+      : null;
   const ready = draft !== null && otherColumns !== null && editable && !saving;
   return (
     <section className="comparison-form" aria-labelledby={headingId}>
@@ -368,6 +406,7 @@ export function ComparisonForm({
                     label="Comparison y field"
                     value={draft.category}
                     options={otherColumns}
+                    prompt={yPrompt}
                     onChange={(id) => change({ category: id })}
                   />
                   <SelectField
@@ -426,7 +465,7 @@ export function ComparisonForm({
           aria-disabled={ready ? undefined : true}
           onClick={() => {
             if (!ready) return;
-            const result = comparisonOf(type, draft, columns, otherColumns);
+            const result = comparisonOf(type, draft, columns, otherColumns, ownY?.id ?? null);
             if (result.ok) submit(result.comparison, NOT_SAVED);
             else setError(result.needs);
           }}

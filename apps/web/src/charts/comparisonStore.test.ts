@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
-import { describe, expect, it } from "vitest";
-import { ComparisonStore, type ComparisonAnswer } from "./comparisonStore";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { ComparisonStore, loadComparison, type ComparisonAnswer } from "./comparisonStore";
 
 const A = randomUUID();
 const B = randomUUID();
@@ -111,7 +111,7 @@ describe("ComparisonStore", () => {
     const { store, loads, timers, answer } = setup();
     store.setDataset(A);
     store.onUpdated({ datasetId: A, datasetRevision: 2 });
-    await answer({ ok: true, comparison: { status: "unavailable", datasetId: A } });
+    await answer({ ok: true, comparison: { status: "unavailable" } });
     expect(store.getView()).toEqual({ status: "unavailable" });
     expect(timers.size).toBe(0);
     store.reload();
@@ -121,5 +121,40 @@ describe("ComparisonStore", () => {
     expect(store.getView()).toMatchObject({ status: "failed", data: { revision: 2 } });
     expect(timers.size).toBe(0);
     expect(loads).toHaveLength(3);
+  });
+
+  it("asks again on every update and clears what it showed once access is gone", async () => {
+    const { store, loads, answer, fire } = setup();
+    store.setDataset(A);
+    await answer(ready(A, 1));
+    store.onUpdated({ datasetId: A, datasetRevision: 2 });
+    fire();
+    expect(loads).toHaveLength(2);
+    await answer({ ok: true, comparison: { status: "unavailable" } });
+    expect(store.getView()).toEqual({ status: "unavailable" });
+    // Readable again later: the next update loads it again.
+    store.onUpdated({ datasetId: A, datasetRevision: 3 });
+    fire();
+    await answer(ready(A, 3));
+    expect(store.getView()).toMatchObject({ status: "ready", data: { revision: 3 } });
+  });
+});
+
+describe("loadComparison", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it("treats a refused read as unavailable, and any other failure as a failure", async () => {
+    for (const [status, expected] of [
+      [401, { ok: true, comparison: { status: "unavailable" } }],
+      [403, { ok: true, comparison: { status: "unavailable" } }],
+      [404, { ok: true, comparison: { status: "unavailable" } }],
+      [500, { ok: false }],
+    ] as const) {
+      vi.stubGlobal(
+        "fetch",
+        vi.fn(async () => Response.json({ error: { code: "x" } }, { status })),
+      );
+      expect(await loadComparison("chart")).toEqual(expected);
+    }
   });
 });

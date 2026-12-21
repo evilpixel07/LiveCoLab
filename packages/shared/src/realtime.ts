@@ -133,12 +133,13 @@ export type PipelineOutput = z.infer<typeof pipelineOutputSchema>;
 
 /**
  * `GET /api/charts/:id/comparison`: the dataset the chart compares with, after its steps; null
- * when the chart has no comparison. `unavailable` says only that the caller cannot read it.
+ * when the chart has no comparison. `unavailable` says nothing more than that the caller cannot
+ * read it now: no ID, name, or rows (D52).
  */
 export const chartComparisonResponseSchema = z.object({
   comparison: z
     .discriminatedUnion("status", [
-      z.object({ status: z.literal("unavailable"), datasetId: z.string() }),
+      z.object({ status: z.literal("unavailable") }),
       z.object({
         status: z.literal("ok"),
         datasetId: z.string(),

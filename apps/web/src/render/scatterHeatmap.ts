@@ -22,7 +22,7 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
-import { alignSlots, isOrdered, sharedAxis, slotsOf } from "./compare";
+import { alignSlots, isOrdered, measureOf, sameMeasure, sharedAxis, slotsOf } from "./compare";
 import { AXIS_MARGIN, numberAxis } from "./explore";
 
 // Scatter plots and heatmaps (RTV-01, PRD decision D29): a chart's config and rows become an
@@ -228,7 +228,9 @@ function rangeLabel(value: number): string {
  * scale is sequential, from a light tint of the scheme's color to the color itself, or
  * diverging around `heatmap.midpoint` (0 when unset), from the third palette color through the
  * surface color to the scheme's color, centered on the midpoint. Both ends are labeled. A
- * comparison dataset gets a heatmap of its own with the same categories and color scale.
+ * comparison dataset gets a heatmap of its own with the same categories; the two share one color
+ * scale when they show the same measure in the same units, and otherwise each has its own,
+ * labeled with its measure (D52).
  */
 export function renderHeatmap(
   config: unknown,
@@ -295,23 +297,36 @@ export function renderHeatmap(
       ? []
       : cellsOf(comparison.rows, comparison.otherJoin.id, otherY.id, otherValue.id);
 
-  const found = [...ownCells, ...otherCells].map(([, , value]) => value);
-  let min = found.length === 0 ? 0 : Math.min(...found);
-  let max = found.length === 0 ? 1 : Math.max(...found);
   const colors = schemeColors(theme, settings.colorScheme);
   const high = colors[0] ?? theme.text;
   const diverging = settings.heatmap?.scale === "diverging";
-  let inRange: string[];
-  if (diverging) {
-    const midpoint = settings.heatmap?.midpoint ?? 0;
-    const reach = Math.max(Math.abs(max - midpoint), Math.abs(min - midpoint)) || 1;
-    min = midpoint - reach;
-    max = midpoint + reach;
-    inRange = [colors[2] ?? high, theme.surface, high];
-  } else {
+  const inRange = diverging
+    ? [colors[2] ?? high, theme.surface, high]
+    : [mix(high, theme.surface, 0.85), high];
+  /** The ends of a color scale around these cells' values. */
+  const rangeOf = (...from: (readonly [number, number, number][])[]) => {
+    const found = from.flat().map(([, , value]) => value);
+    const min = found.length === 0 ? 0 : Math.min(...found);
+    let max = found.length === 0 ? 1 : Math.max(...found);
+    if (diverging) {
+      const midpoint = settings.heatmap?.midpoint ?? 0;
+      const reach = Math.max(Math.abs(max - midpoint), Math.abs(min - midpoint)) || 1;
+      return { min: midpoint - reach, max: midpoint + reach };
+    }
     if (min === max) max = min + 1;
-    inRange = [mix(high, theme.surface, 0.85), high];
-  }
+    return { min, max };
+  };
+  // Compared heatmaps share one scale only when the same color means the same value (D52).
+  const colorScales =
+    otherY === undefined || otherValue === undefined
+      ? undefined
+      : {
+          shared: sameMeasure(valueColumn, otherValue, aggregate),
+          measures: [measureOf(valueColumn, aggregate), measureOf(otherValue, aggregate)] as const,
+        };
+  const ownRange =
+    colorScales?.shared === false ? rangeOf(ownCells) : rangeOf(ownCells, otherCells);
+  const otherRange = colorScales?.shared === false ? rangeOf(otherCells) : ownRange;
 
   const axis = axisStyle(theme);
   const xName = settings.axes?.x?.label || xColumn.name;
@@ -322,6 +337,16 @@ export function renderHeatmap(
     valueField: DatasetColumn,
     side: 0 | 1 = 0,
   ) => {
+    const { min, max } = side === 0 ? ownRange : otherRange;
+    // Each compared scale names what it measures, beside its low end; one shared scale, one name.
+    const measure = colorScales?.measures[colorScales.shared ? 0 : side];
+    const scaleText = `${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`;
+    const scaleNote =
+      colorScales === undefined
+        ? ""
+        : colorScales.shared
+          ? ", one color scale for both"
+          : `, its own color scale for ${measure ?? valueField.name}`;
     const yName = settings.axes?.y?.label || yField.name;
     const option: HeatmapOption = {
       animation: options.animation,
@@ -352,7 +377,10 @@ export function renderHeatmap(
         orient: "horizontal",
         left: "center",
         bottom: 0,
-        text: [rangeLabel(max), rangeLabel(min)],
+        text: [
+          rangeLabel(max),
+          measure === undefined ? rangeLabel(min) : `${measure}: ${rangeLabel(min)}`,
+        ],
         textStyle: axis.axisLabel,
         inRange: { color: inRange },
       },
@@ -368,7 +396,7 @@ export function renderHeatmap(
     return {
       option,
       label: comparedLabel(
-        `Heatmap of ${valueField.name} by ${xName} and ${yName}, ${scale} scale from ${rangeLabel(min)} to ${rangeLabel(max)}`,
+        `Heatmap of ${valueField.name} by ${xName} and ${yName}, ${scaleText}${scaleNote}`,
         comparison,
         side,
       ),
@@ -406,6 +434,6 @@ export function renderHeatmap(
     ...draw(ownCells, yColumn, valueColumn),
     ...(otherY === undefined || otherValue === undefined
       ? {}
-      : { beside: draw(otherCells, otherY, otherValue, 1) }),
+      : { beside: draw(otherCells, otherY, otherValue, 1), ...(colorScales && { colorScales }) }),
   };
 }

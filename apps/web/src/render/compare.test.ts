@@ -276,9 +276,10 @@ describe("side by side", () => {
   });
 
   it("gives two heatmaps the same categories and one color scale", () => {
-    const { option, beside } = draw("heatmap", layer({ layout: "side-by-side", category: AREA }), {
+    const counted = draw("heatmap", layer({ layout: "side-by-side", category: AREA }), {
       encoding: { x: "day", y: ["region"], value: "visits", aggregate: "count" },
     });
+    const { option, beside } = counted;
     if (beside === undefined) throw new Error("one heatmap");
     expect(axes(option).x).toEqual(axes(beside.option).x);
     expect((option.yAxis as { data: unknown }).data).toEqual(["North", "South", "East"]);
@@ -290,5 +291,58 @@ describe("side by side", () => {
     // No cell where a dataset has no row, also when counting rows.
     expect(seriesOf(option)[0]?.data).toHaveLength(3);
     expect(seriesOf(beside.option)[0]?.data).toHaveLength(3);
+    // Counts are one measure, whatever the fields counted.
+    expect(counted.colorScales).toEqual({ shared: true, measures: ["count", "count"] });
+  });
+
+  const heatmapConfig = {
+    encoding: { x: "day", y: ["region"], value: "visits", aggregate: "sum" },
+  };
+  const visualMap = (drawn: ChartOption) =>
+    (drawn as { visualMap: { min: number; max: number; text: string[] } }).visualMap;
+
+  it("gives heatmaps of different measures or units each its own labeled color scale", () => {
+    // Visits in people against a plan without a unit.
+    const drawn = draw("heatmap", layer({ layout: "side-by-side", category: AREA }), heatmapConfig);
+    if (drawn.beside === undefined) throw new Error("one heatmap");
+    expect(drawn.colorScales).toEqual({ shared: false, measures: ["Visits (people)", "Plan"] });
+    expect(visualMap(drawn.option)).toMatchObject({
+      min: 10,
+      max: 40,
+      text: ["40", "Visits (people): 10"],
+    });
+    expect(visualMap(drawn.beside.option)).toMatchObject({
+      min: 200,
+      max: 400,
+      text: ["400", "Plan: 200"],
+    });
+    expect(drawn.label).toMatch(/its own color scale for Visits \(people\)/);
+    expect(drawn.beside.label).toMatch(/its own color scale for Plan, Budget$/);
+
+    // The same name in other units is still another measure.
+    const inEuros = { ...VISITS, id: "plan", unit: "€" };
+    const euros = draw(
+      "heatmap",
+      layer({ layout: "side-by-side", category: AREA, y: [inEuros] }),
+      heatmapConfig,
+    );
+    expect(euros.colorScales?.shared).toBe(false);
+  });
+
+  it("gives heatmaps of the same measure in the same units one color scale", () => {
+    const visits = { ...VISITS, id: "plan", name: " visits " };
+    const drawn = draw(
+      "heatmap",
+      layer({ layout: "side-by-side", category: AREA, y: [visits] }),
+      heatmapConfig,
+    );
+    if (drawn.beside === undefined) throw new Error("one heatmap");
+    expect(drawn.colorScales).toEqual({
+      shared: true,
+      measures: ["Visits (people)", "visits (people)"],
+    });
+    expect(visualMap(drawn.option)).toEqual(visualMap(drawn.beside.option));
+    expect(visualMap(drawn.option)).toMatchObject({ min: 10, max: 400 });
+    expect(drawn.label).toMatch(/one color scale for both/);
   });
 });
