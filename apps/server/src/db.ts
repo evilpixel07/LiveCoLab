@@ -10,13 +10,28 @@ export type DbClient = Prisma.TransactionClient;
 export function createDb(databaseUrl: string): Db {
   const adapter = new PrismaPg({
     connectionString: databaseUrl,
-    // pg waits forever by default; fail fast so /healthz reports an unreachable database.
-    connectionTimeoutMillis: 5_000,
+    // Also how long a query waits while every connection is busy. An edit may wait 10 s for one
+    // (PRD D22), so a lower limit here would refuse it early.
+    connectionTimeoutMillis: 10_000,
   });
   return new PrismaClient({ adapter });
 }
 
-/** Runs `SELECT 1`. Resolves when the database answers and rejects otherwise. */
+/** A health check answers sooner than a query gives up. */
+const PING_TIMEOUT_MS = 5_000;
+
+/** Runs `SELECT 1`. Resolves when the database answers within 5 s and rejects otherwise. */
 export async function pingDb(db: Db): Promise<void> {
-  await db.$queryRaw`SELECT 1`;
+  let timer: NodeJS.Timeout | undefined;
+  const late = new Promise<never>((_, reject) => {
+    timer = setTimeout(
+      () => reject(new Error("The database did not answer in time")),
+      PING_TIMEOUT_MS,
+    );
+  });
+  try {
+    await Promise.race([db.$queryRaw`SELECT 1`, late]);
+  } finally {
+    clearTimeout(timer);
+  }
 }
