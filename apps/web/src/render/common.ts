@@ -49,10 +49,25 @@ export interface ChartData {
  */
 export type MissingMapping = "x" | "numericX" | "y" | "category" | "value" | "series";
 
+/** A table cell: text, a number with its unit, or nothing. */
+export type TableCell = string | { value: number; unit?: string | undefined } | null;
+
+/**
+ * What a chart plots, as a table (EXP-06, D53): one row per category, point, or cell, with the
+ * values after aggregation and filters, exactly as the tooltips give them.
+ */
+export interface ChartTable {
+  caption: string;
+  columns: readonly { name: string; numeric: boolean }[];
+  rows: readonly (readonly TableCell[])[];
+}
+
 interface Drawn<Option> {
   option: Option;
   label: string;
   exploration: Exploration;
+  /** The chart's own values, then a comparison's in a table of its own. */
+  tables: readonly ChartTable[];
 }
 
 /**
@@ -128,6 +143,15 @@ export function seriesSplits(
   return all.flatMap((split, place) =>
     present.has(split) ? [{ split, place, places: all.length }] : [],
   );
+}
+
+/** A table caption: what is shown, and whose data it is while comparing. */
+export function tableCaption(
+  text: string,
+  comparison: ComparisonLayer | undefined,
+  side: 0 | 1,
+): string {
+  return comparison === undefined ? text : `${text}, ${comparison.names[side]}`;
 }
 
 /** The label of a chart that shows two datasets, or one of two charts side by side. */

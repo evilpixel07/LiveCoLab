@@ -9,6 +9,7 @@ import {
   columnValues,
   filterProblem,
   filterRows,
+  filtersText,
   rangeCondition,
   rangeStops,
   rangeThumbs,
@@ -235,5 +236,19 @@ describe("apply for everyone", () => {
     const gone = choiceCondition(GONE, "x");
     expect(apply([visitsIs("neq", 5), gone], [text, gone])).toEqual([visitsIs("neq", 5), gone]);
     expect(apply([text], [atLeast(1)])).toEqual([text, atLeast(1)]);
+  });
+});
+
+describe("the filters in the chart's description", () => {
+  const columns = [visits, { id: REGION, name: "Region", type: "string" }];
+  it("names the filters for everyone and this viewer's own, and nothing without any", () => {
+    const shared: FilterCondition[] = [{ columnId: REGION, op: "eq", value: "North" }];
+    const mine: FilterCondition[] = [{ columnId: VISITS, op: "gte", value: 100 }];
+    expect(filtersText([], [], columns)).toBe("");
+    const text = filtersText(shared, mine, columns);
+    expect(text).toMatch(
+      /^Filtered for everyone: .*Region.*North.*\. Filtered in my view: .*Visits.*100.*\.$/,
+    );
+    expect(filtersText([], mine, columns)).toMatch(/^Filtered in my view: /);
   });
 });

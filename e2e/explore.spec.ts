@@ -100,8 +100,19 @@ async function firstDay(page: Page): Promise<number> {
   return Number(day);
 }
 
-/** Every day in view, read with the arrow keys. */
+/**
+ * Every day in view: as the zoom group says it, without moving the view, or, with all of the
+ * chart in view, read with the arrow keys.
+ */
 async function daysInView(page: Page): Promise<number[]> {
+  const shown = await page.locator(".chart-zoom-shown").textContent();
+  const ends = /^Showing 2026-10-(\d\d) to 2026-10-(\d\d)\.$/.exec(shown ?? "");
+  if (ends !== null) {
+    const [from, to] = [Number(ends[1]), Number(ends[2])];
+    // The keyboard starts at the first day in view.
+    expect(await firstDay(page)).toBe(from);
+    return Array.from({ length: to - from + 1 }, (_, index) => from + index);
+  }
   const days = [await firstDay(page)];
   for (;;) {
     await plot(page).press("ArrowRight");
@@ -311,8 +322,9 @@ test("the same data stays in view when a refresh or a collaborator adds more", a
     await expect(spoken).toHaveText(/^Month: February\./);
     await plot(page).press("ArrowRight");
     await expect(spoken).toHaveText(/^Month: March\./);
+    // April was out of view: the keys bring it in, and say so (D53).
     await plot(page).press("ArrowRight");
-    await expect(spoken).toHaveText(/^Month: March\./);
+    await expect(spoken).toHaveText(/^Month: April\. .*The zoomed view moved to show it\.$/);
   } finally {
     served = DAYS;
     await other.close();

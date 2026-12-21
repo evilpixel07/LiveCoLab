@@ -120,6 +120,57 @@ export function zoomBy(ranges: ZoomRanges, axes: readonly ZoomAxis[], factor: nu
   return next;
 }
 
+/**
+ * The view moved just far enough, at the size it has, that a point at these positions (category
+ * places, or numbers) is in it, with some room on a number axis; how the arrow keys reach points
+ * outside a zoomed chart (D53). An axis shown whole stays so.
+ */
+export function rangesShowing(
+  ranges: ZoomRanges,
+  axes: readonly ZoomAxis[],
+  at: Partial<Record<ZoomAxisName, number>>,
+): ZoomRanges {
+  const next: Record<ZoomAxisName, ZoomRange> = { ...ranges };
+  for (const axis of axes) {
+    const range = ranges[axis.axis];
+    const position = at[axis.axis];
+    if (range === null || position === undefined || !Number.isFinite(position)) continue;
+    const [from, to] = range;
+    const room = axis.kind === "number" ? (to - from) * AXIS_MARGIN : 0;
+    let shift = 0;
+    if (position < from) shift = position - room - from;
+    else if (position > to) shift = position + room - to;
+    if (shift !== 0) next[axis.axis] = fit(axis, [from + shift, to + shift]);
+  }
+  return next;
+}
+
+const rangeFormat = new Intl.NumberFormat(undefined, { maximumFractionDigits: 2 });
+
+/**
+ * What a zoomed view shows, in words, for those who cannot see the axes: "Showing 2026-10-13 to
+ * 2026-10-20." Null when it shows everything.
+ */
+export function shownText(ranges: ZoomRanges, axes: readonly ZoomAxis[]): string | null {
+  const parts = axes.flatMap((axis) => {
+    const range = ranges[axis.axis];
+    if (range === null) return [];
+    let ends: [string, string];
+    if (axis.kind === "category") {
+      const last = axis.categories.length - 1;
+      const place = (at: number) => Math.min(last, Math.max(0, Math.round(at)));
+      ends = [
+        axis.categories[place(range[0])]?.label ?? "",
+        axis.categories[place(range[1])]?.label ?? "",
+      ];
+    } else {
+      ends = [rangeFormat.format(range[0]), rangeFormat.format(range[1])];
+    }
+    return [`${ends[0]} to ${ends[1]}${axis.axis === "y" ? " on the y axis" : ""}`];
+  });
+  return parts.length === 0 ? null : `Showing ${parts.join(", and ")}.`;
+}
+
 /** Whether two views show the same, apart from rounding. */
 export function sameRanges(a: ZoomRanges, b: ZoomRanges): boolean {
   return (["x", "y"] as const).every((axis) => {

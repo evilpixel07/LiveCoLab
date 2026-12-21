@@ -1,5 +1,6 @@
 import { BarChart, HeatmapChart, LineChart, ScatterChart } from "echarts/charts";
 import {
+  AriaComponent,
   DataZoomComponent,
   GridComponent,
   LegendComponent,
@@ -15,6 +16,7 @@ import {
   dragPansOption,
   isZoomed,
   pointText,
+  rangesShowing,
   sameRanges,
   shownRanges,
   withExploration,
@@ -26,6 +28,7 @@ import {
 // Only the parts these charts use, drawn on a canvas. ECharts sets sizes through the style
 // object, never a style attribute, so the strict CSP (no inline styles, no eval) holds.
 use([
+  AriaComponent,
   BarChart,
   LineChart,
   ScatterChart,
@@ -68,10 +71,32 @@ export function readChartTheme(element: Element = document.documentElement): Cha
   };
 }
 
+/** A point's data item: `[x, y, …]` on scatter plots and heatmaps, else a value on the x axis. */
+function itemOf(option: ChartOption, seriesIndex: number, dataIndex: number): unknown {
+  const series = Array.isArray(option.series) ? option.series[seriesIndex] : undefined;
+  return (series?.data as readonly unknown[] | undefined)?.[dataIndex];
+}
+
+/** Where a point is on each axis: category places or numbers. */
+function positionOf(option: ChartOption, seriesIndex: number, dataIndex: number) {
+  const item = itemOf(option, seriesIndex, dataIndex);
+  return Array.isArray(item) ? { x: Number(item[0]), y: Number(item[1]) } : { x: dataIndex };
+}
+
+/**
+ * ECharts' own accessibility: it makes the canvas an image described by `description`, the
+ * chart's label with its filters, instead of a sentence it writes itself (EXP-06).
+ */
+function ariaOf(description: string) {
+  return { enabled: true, label: { enabled: true, description } };
+}
+
+/** Said after a point the arrow keys brought into a zoomed chart's view. */
+const VIEW_MOVED = "The zoomed view moved to show it.";
+
 /** Whether a point is in the part of the chart shown. */
 function inView(chart: ECharts, option: ChartOption, seriesIndex: number, dataIndex: number) {
-  const series = Array.isArray(option.series) ? option.series[seriesIndex] : undefined;
-  const item: unknown = (series?.data as readonly unknown[] | undefined)?.[dataIndex];
+  const item = itemOf(option, seriesIndex, dataIndex);
   if (Array.isArray(item)) {
     const pixel = chart.convertToPixel({ gridIndex: 0 }, [Number(item[0]), Number(item[1])]);
     return Array.isArray(pixel) && chart.containPixel({ gridIndex: 0 }, pixel);
@@ -112,9 +137,9 @@ export function ChartFigure({
   const hintId = useId();
   // What the chart shows now, which a gesture changes before `ranges` does.
   const shown = useRef(ranges);
-  const wanted = useRef({ ranges, onRanges, exploration, wheelZoom });
+  const wanted = useRef({ ranges, onRanges, exploration, wheelZoom, label });
   useEffect(() => {
-    wanted.current = { ranges, onRanges, exploration, wheelZoom };
+    wanted.current = { ranges, onRanges, exploration, wheelZoom, label };
   });
   // The point the arrow keys are on, the series the legend hides, and the point as text.
   const point = useRef<{ series: number; index: number } | null>(null);
@@ -154,12 +179,21 @@ export function ChartFigure({
 
   useEffect(() => {
     const { ranges: current } = wanted.current;
-    chart.current?.setOption(withExploration(option, exploration, current, theme), {
-      notMerge: true,
-    });
+    chart.current?.setOption(
+      {
+        ...withExploration(option, exploration, current, theme),
+        aria: ariaOf(wanted.current.label),
+      },
+      { notMerge: true },
+    );
     shown.current = current;
     hidden.current = new Set();
   }, [option, exploration, theme]);
+
+  // The description can change without the drawing, for example when a filter is named.
+  useEffect(() => {
+    chart.current?.setOption({ aria: ariaOf(label) });
+  }, [label]);
 
   useEffect(() => {
     chart.current?.setOption(dragPansOption(exploration, zoomed));
@@ -178,8 +212,31 @@ export function ChartFigure({
     shown.current = ranges;
   }, [ranges, exploration]);
 
-  /** Shows the tooltip of the first readable point from `index` on, going by `step`. */
-  function read(series: number, index: number, step: 1 | -1): boolean {
+  /**
+   * Moves this viewer's zoom just far enough to show a point outside it, as a gesture would;
+   * false when it cannot come into view.
+   */
+  function reveal(instance: ECharts, series: number, at: number): boolean {
+    const next = rangesShowing(shown.current, exploration.zoomAxes, positionOf(option, series, at));
+    if (sameRanges(next, shown.current)) return false;
+    // Reported through the chart's own "datazoom" event, like a drag.
+    instance.dispatchAction({
+      type: "dataZoom",
+      batch: exploration.zoomAxes.map(({ axis }) => ({
+        dataZoomId: `${axis}-slider`,
+        ...zoomWindow(next[axis]),
+      })),
+    });
+    // The new view holds the point; the chart may draw it later.
+    return true;
+  }
+
+  /**
+   * Shows the tooltip of the first readable point from `index` on, going by `step`. With
+   * `move`, a point outside the zoomed view is brought into it rather than skipped, and the
+   * announcement says the view moved (D53).
+   */
+  function read(series: number, index: number, step: 1 | -1, move = true): boolean {
     const instance = chart.current;
     const all = Array.isArray(option.series) ? option.series : [];
     const target = all[series];
@@ -189,20 +246,27 @@ export function ChartFigure({
     const count = (target.data as readonly unknown[] | undefined)?.length ?? 0;
     for (let at = index; at >= 0 && at < count; at += step) {
       const info = exploration.describe(series, at);
-      if (info === null || !inView(instance, option, series, at)) continue;
+      if (info === null) continue;
+      const moved = !inView(instance, option, series, at);
+      if (moved && !(move && reveal(instance, series, at))) continue;
       point.current = { series, index: at };
       instance.dispatchAction({ type: "showTip", seriesIndex: series, dataIndex: at });
-      setSpoken(pointText(info));
+      setSpoken(moved ? `${pointText(info)}. ${VIEW_MOVED}` : pointText(info));
       return true;
     }
     return false;
   }
 
-  /** The first readable point of the first series from `series` on that has one, or null. */
+  /**
+   * The point nearest `index` of the first series from `series` on that has one: one in view
+   * if there is any, so a zoomed chart is read where it is, else one the view moves to.
+   */
   function readSeries(series: number, index: number, step: 1 | -1) {
     const count = Array.isArray(option.series) ? option.series.length : 0;
-    for (let at = series; at >= 0 && at < count; at += step) {
-      if (read(at, index, 1) || read(at, index, -1)) return;
+    for (const move of [false, true]) {
+      for (let at = series; at >= 0 && at < count; at += step) {
+        if (read(at, index, 1, move) || read(at, index, -1, move)) return;
+      }
     }
   }
 
@@ -242,8 +306,6 @@ export function ChartFigure({
       <div
         ref={container}
         className={zoomed ? "chart-canvas chart-canvas-zoomed" : "chart-canvas"}
-        role="img"
-        aria-label={label}
       />
       <span id={hintId} className="visually-hidden">
         Use the left and right arrow keys to read the values, and up and down to change series.

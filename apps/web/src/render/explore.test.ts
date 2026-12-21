@@ -10,8 +10,10 @@ import {
   numberAxis,
   pointText,
   rangesOf,
+  rangesShowing,
   sameRanges,
   shownRanges,
+  shownText,
   valueText,
   viewOf,
   withExploration,
@@ -284,5 +286,42 @@ describe("what a point stands for", () => {
     expect(text(40, "%")).toBe("40%");
     expect(text(5, "mm")).toBe("5 mm");
     expect(text(5, "")).toBe("5");
+  });
+});
+
+describe("the arrow keys outside a zoomed view", () => {
+  const categories: ZoomAxis = {
+    axis: "x",
+    kind: "category",
+    categories: Array.from({ length: 10 }, (_, index) => ({ id: `c${index}`, label: `${index}` })),
+  };
+  const numbers: ZoomAxis = { axis: "y", kind: "number", data: [0, 100] };
+
+  it("moves the view, at its size, just far enough to show the point", () => {
+    const ranges: ZoomRanges = { x: [2, 4], y: [20, 40] };
+    const axes = [categories, numbers];
+    expect(rangesShowing(ranges, axes, { x: 6 }).x).toEqual([4, 6]);
+    expect(rangesShowing(ranges, axes, { x: 0 }).x).toEqual([0, 2]);
+    // A number axis leaves some room around the point.
+    const up = rangesShowing(ranges, axes, { x: 3, y: 50 });
+    expect(up.x).toEqual([2, 4]);
+    expect(up.y?.[0]).toBeCloseTo(31);
+    expect(up.y?.[1]).toBeCloseTo(51);
+  });
+
+  it("keeps a view that already shows the point, and an axis shown whole", () => {
+    const ranges: ZoomRanges = { x: [2, 4], y: null };
+    expect(rangesShowing(ranges, [categories, numbers], { x: 3, y: 99 })).toEqual(ranges);
+    // Past the end of the axis, the view stops at the end.
+    expect(rangesShowing({ x: [6, 8], y: null }, [categories], { x: 12 }).x).toEqual([7, 9]);
+  });
+
+  it("says what a zoomed view shows, for those who cannot see the axes", () => {
+    const axes = [categories, numbers];
+    expect(shownText({ x: null, y: null }, axes)).toBeNull();
+    expect(shownText({ x: [2, 4.4], y: null }, axes)).toBe("Showing 2 to 4.");
+    expect(shownText({ x: [0, 9], y: [12.345, 50] }, axes)).toBe(
+      "Showing 0 to 9, and 12.35 to 50 on the y axis.",
+    );
   });
 });

@@ -6,6 +6,7 @@ import {
   type DatasetColumn,
   type FilterCondition,
 } from "@livecolab/shared";
+import { describeStep } from "../datasets/steps";
 import { label, type ChartData } from "../render/common";
 
 // The chart's filters (EXP-03): the shared ones everyone sees (`filters.shared`), and one
@@ -13,6 +14,23 @@ import { label, type ChartData } from "../render/common";
 // together, so a viewer's own filters only ever narrow what the shared ones leave.
 
 const NO_FILTERS: readonly FilterCondition[] = [];
+
+/**
+ * The filters a chart is drawn with, in words for its description (EXP-06): empty without any,
+ * else a sentence for those for everyone and one for this viewer's own.
+ */
+export function filtersText(
+  shared: readonly FilterCondition[],
+  mine: readonly FilterCondition[],
+  columns: readonly DatasetColumn[],
+): string {
+  const words = (filters: readonly FilterCondition[]) =>
+    filters.map((condition) => describeStep({ type: "filter", id: "", condition }, columns));
+  return [
+    ...(shared.length > 0 ? [`Filtered for everyone: ${words(shared).join("; ")}.`] : []),
+    ...(mine.length > 0 ? [`Filtered in my view: ${words(mine).join("; ")}.`] : []),
+  ].join(" ");
+}
 
 /** The shared filters in a chart's config; the server has already checked their form. */
 export function sharedFilters(config: Readonly<Record<string, unknown>>) {

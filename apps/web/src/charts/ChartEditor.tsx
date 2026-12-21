@@ -37,6 +37,7 @@ import {
   canZoomIn,
   isZoomed,
   rangesOf,
+  shownText,
   viewOf,
   zoomBy,
   type ZoomAxis,
@@ -47,6 +48,7 @@ import { CHART_TYPE_LABELS } from "./api";
 import { ChartFigure, readChartTheme } from "./ChartFigure";
 import { ChartAccessDialog } from "./ChartAccessDialog";
 import { ChartFilters } from "./ChartFilters";
+import { ChartTables } from "./ChartTables";
 import {
   ComparisonForm,
   ComparisonSummary,
@@ -59,7 +61,7 @@ import { CommitInput } from "./CommitInput";
 import { DataGrid } from "./DataGrid";
 import { ConfigurePanel } from "./ConfigurePanel";
 import { AGGREGATE_LABELS, CONFIGURE_FIELDS, MISSING_TEXT, configValues } from "./configure";
-import { filterRows, sharedFilters } from "./filters";
+import { filterRows, filtersText, sharedFilters } from "./filters";
 import { loadDatasetRows } from "../datasets/pipeline";
 import { SourceStatus } from "../datasets/SourceStatus";
 import { StepChips } from "../datasets/StepChips";
@@ -243,6 +245,8 @@ function ChartDrawing({
   wheelZoom,
   names,
   clear,
+  asTable,
+  filterNote,
 }: {
   result: DrawResult;
   theme: ChartTheme;
@@ -253,6 +257,10 @@ function ChartDrawing({
   names: readonly [own: string, other: string] | null;
   /** What this person can clear when the filters hide every row. */
   clear: { label: string; onClear: () => void } | null;
+  /** "View as table" is on: the values instead of the picture. */
+  asTable: boolean;
+  /** The filters the chart is drawn with, in words, added to its description. */
+  filterNote: string;
 }) {
   if (result.kind === "noRows") {
     return (
@@ -273,18 +281,30 @@ function ChartDrawing({
       </EmptyState>
     );
   }
+  if (asTable) return <ChartTables tables={[...result.tables, ...(result.beside?.tables ?? [])]} />;
   const shared = { theme, ranges, onRanges, wheelZoom };
-  const { option, label, exploration, beside } = result;
+  const described = (text: string) => (filterNote === "" ? text : `${text}. ${filterNote}`);
+  const { option, exploration, beside } = result;
+  const label = described(result.label);
   if (beside === undefined || names === null) {
     return <ChartFigure option={option} label={label} exploration={exploration} {...shared} />;
   }
   // The same zoom in both, so they keep showing the same part of the shared scale.
   return (
     <div className="chart-pair">
-      {[{ option, label, exploration }, beside].map((drawn, index) => (
+      {[
+        { option, label, exploration },
+        { ...beside, label: described(beside.label) },
+      ].map(({ option: drawn, label: text, exploration: explored }, index) => (
         <figure key={index}>
           <figcaption className="field-label">{names[index]}</figcaption>
-          <ChartFigure {...drawn} {...shared} name={`Chart values of ${names[index] ?? ""}`} />
+          <ChartFigure
+            option={drawn}
+            label={text}
+            exploration={explored}
+            {...shared}
+            name={`Chart values of ${names[index] ?? ""}`}
+          />
         </figure>
       ))}
     </div>
@@ -377,6 +397,8 @@ function ZoomControls({
       <button {...button(zoomed, () => FULL_RANGES)} className="button">
         Reset zoom
       </button>
+      {/* What is in view, for those who cannot see the axes; read with the group. */}
+      <span className="visually-hidden chart-zoom-shown">{shownText(ranges, axes) ?? ""}</span>
     </div>
   );
 }
@@ -569,6 +591,8 @@ function ChartCanvas({
   const [wheelZoom, setWheelZoom] = useState(false);
   const compareButton = useRef<HTMLButtonElement>(null);
   const [comparing, setComparing] = useState(false);
+  // "View as table": this viewer's own choice, never shared, and off again after a reload.
+  const [asTable, setAsTable] = useState(false);
   const saved = savedComparison(chart.config);
   const [filterError, setFilterError] = useState<string | null>(null);
   const shared = sharedFilters(chart.config);
@@ -635,6 +659,16 @@ function ChartCanvas({
           </button>
         ) : null}
         {result.kind === "chart" ? (
+          <button
+            type="button"
+            className="button chart-table-toggle"
+            aria-pressed={asTable}
+            onClick={() => setAsTable(!asTable)}
+          >
+            View as table
+          </button>
+        ) : null}
+        {result.kind === "chart" && !asTable ? (
           <ZoomControls
             axes={result.exploration.zoomAxes}
             ranges={ranges}
@@ -719,6 +753,8 @@ function ChartCanvas({
         wheelZoom={wheelZoom}
         names={compared?.names ?? null}
         clear={clear}
+        asTable={asTable}
+        filterNote={filtersText(shared, mine, columns)}
       />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />

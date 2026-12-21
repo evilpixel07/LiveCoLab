@@ -12,8 +12,10 @@ import {
   numeric,
   schemeColors,
   seriesSplits,
+  tableCaption,
   type Aggregate,
   type ChartData,
+  type ChartTable,
   type ChartTheme,
   type MissingMapping,
   type RenderResult,
@@ -222,8 +224,39 @@ export function renderBarLine(
       }),
     };
 
+    // A table per dataset: its series as columns, one row per category it has a value for.
+    const groups =
+      comparison === undefined
+        ? [series]
+        : [series.filter((s) => !s.compared), series.filter((s) => s.compared)];
+    const tables = groups
+      .filter((group) => group.length > 0)
+      .map((group): ChartTable => {
+        const theirs = group[0]?.compared === true;
+        const names = distinct((theirs ? (comparison?.y ?? []) : values).map((y) => y.name));
+        return {
+          caption: tableCaption(
+            `${names.join(", ")} by ${xColumn.name}`,
+            comparison,
+            theirs ? 1 : 0,
+          ),
+          columns: [
+            { name: xColumn.name, numeric: false },
+            ...group.map(({ name }) => ({ name, numeric: true })),
+          ],
+          rows: categories.flatMap((category, at) => {
+            const cells = group.map(({ points, unit }) => {
+              const value = points[at] ?? null;
+              return value === null ? null : { value, unit };
+            });
+            return cells.every((cell) => cell === null) ? [] : [[category, ...cells]];
+          }),
+        };
+      });
+
     return {
       option,
+      tables,
       label: comparedLabel(`${kind} of ${yName} by ${xName}`, comparison, side),
       exploration: {
         zoomAxes: [

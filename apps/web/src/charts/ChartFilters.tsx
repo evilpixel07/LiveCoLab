@@ -360,7 +360,7 @@ export function ChartFilters({
       />
       <p className="meta chart-filter-note" aria-live="polite">
         {filtered
-          ? `The chart shows ${counts.shown.toLocaleString()} of ${counts.all.toLocaleString()} rows. The table below lists them all.`
+          ? `The chart shows ${counts.shown.toLocaleString()} of ${counts.all.toLocaleString()} rows. The data grid at the bottom lists them all.`
           : canEdit
             ? "Filters change only your view until you apply them for everyone."
             : "Filters change only your view."}

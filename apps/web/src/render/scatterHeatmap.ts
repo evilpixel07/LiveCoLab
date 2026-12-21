@@ -17,7 +17,9 @@ import {
   numeric,
   schemeColors,
   seriesSplits,
+  tableCaption,
   type ChartData,
+  type ChartTable,
   type ChartTheme,
   type MissingMapping,
   type RenderResult,
@@ -176,8 +178,34 @@ export function renderScatter(
         itemStyle: { color: colors[index % colors.length] ?? theme.text },
       })),
     };
+    // A table per dataset, one row per point; the series is named when there is more than one.
+    const groups = [
+      series.filter((s) => !otherSeries.includes(s)),
+      series.filter((s) => otherSeries.includes(s)),
+    ].filter((group) => group.length > 0);
+    const tables = groups.map((group): ChartTable => {
+      const theirs = otherSeries.includes(group[0] as Series);
+      const named = group.length > 1;
+      const yNames = distinct(group.map((s) => s.column.name)).join(", ");
+      return {
+        caption: tableCaption(`${yNames} by ${xColumn.name}`, comparison, theirs ? 1 : 0),
+        columns: [
+          ...(named ? [{ name: "Series", numeric: false }] : []),
+          { name: xColumn.name, numeric: true },
+          { name: yNames, numeric: true },
+        ],
+        rows: group.flatMap((s) =>
+          s.points.map(([px, py]) => [
+            ...(named ? [s.name] : []),
+            { value: px, unit: xColumn.unit },
+            { value: py, unit: s.column.unit },
+          ]),
+        ),
+      };
+    });
     return {
       option,
+      tables,
       label: comparedLabel(`Scatter plot of ${yName} by ${xName}`, comparison, side),
       exploration: {
         zoomAxes,
@@ -393,8 +421,29 @@ export function renderHeatmap(
         },
       ],
     };
+    // One row per cell drawn, in the order of the y and then the x categories.
+    const tableMeasure = aggregate === "count" ? "count" : valueField.name;
+    const unit = aggregate === "count" ? undefined : valueField.unit;
+    const table: ChartTable = {
+      caption: tableCaption(
+        `${tableMeasure} by ${xColumn.name} and ${yField.name}`,
+        comparison,
+        side,
+      ),
+      columns: [
+        { name: xColumn.name, numeric: false },
+        { name: yField.name, numeric: false },
+        { name: tableMeasure, numeric: true },
+      ],
+      rows: cells.map(([x, y, value]) => [
+        xCategories[x] ?? "",
+        yCategories[y] ?? "",
+        { value, unit },
+      ]),
+    };
     return {
       option,
+      tables: [table],
       label: comparedLabel(
         `Heatmap of ${valueField.name} by ${xName} and ${yName}, ${scaleText}${scaleNote}`,
         comparison,
