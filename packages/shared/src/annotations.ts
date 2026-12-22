@@ -167,3 +167,12 @@ export interface CommentPayload {
   chartId: string;
   comment: Comment;
 }
+
+/** The server events above, for clients to check what they receive. */
+export const annotationCreatedPayloadSchema = z.object({ annotation: annotationSchema });
+export const annotationUpdatedPayloadSchema = z.object({ annotation: annotationSummarySchema });
+export const annotationDeletedPayloadSchema = z.object({
+  chartId: z.uuid(),
+  annotationId: z.uuid(),
+});
+export const commentPayloadSchema = z.object({ chartId: z.uuid(), comment: commentSchema });

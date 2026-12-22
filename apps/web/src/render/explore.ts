@@ -247,7 +247,7 @@ export function rangesOf(view: ZoomView, axes: readonly ZoomAxis[]): ZoomRanges 
 const numberFormat = new Intl.NumberFormat(undefined, { maximumSignificantDigits: 12 });
 
 /** A value with its unit: "21.5 °C", "180°", "40%". */
-export function valueText({ value, unit }: PointValue): string {
+export function valueText({ value, unit }: Omit<PointValue, "name"> & { name?: string }): string {
   const text = numberFormat.format(value);
   if (unit === undefined || unit === "") return text;
   return unit === "°" || unit === "%" ? `${text}${unit}` : `${text} ${unit}`;
@@ -334,9 +334,9 @@ function zoomOption(
       [axis === "x" ? "xAxisIndex" : "yAxisIndex"]: 0,
       ...zoomWindow(ranges[axis]),
       minSpan: (whole.minSpan / (whole.high - whole.low)) * 100,
-      // Categories out of view are not drawn. Number axes keep their points, so that zooming
-      // one axis never changes the other.
-      filterMode: kind === "category" ? ("filter" as const) : ("none" as const),
+      // Categories out of view are not drawn; a comment's range stays while any of it is in view.
+      // Number axes keep their points, so that zooming one axis never changes the other.
+      filterMode: kind === "category" ? ("weakFilter" as const) : ("none" as const),
     };
     return [
       { type: "inside", id: `${axis}-inside`, ...shared, ...dragPans(isZoomed(ranges)) },

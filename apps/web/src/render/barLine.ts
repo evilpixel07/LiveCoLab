@@ -20,7 +20,15 @@ import {
   type MissingMapping,
   type RenderResult,
 } from "./common";
+import {
+  anchorValue,
+  makePlaces,
+  seriesKey,
+  type AnnotationPlaces,
+  type MarkPlace,
+} from "./annotations";
 import { alignSlots, isOrdered, sharedAxis, slotsOf } from "./compare";
+import { valueText } from "./explore";
 
 // Bar and line charts (RTV-01, PRD decision D28): a chart's config and rows become an ECharts
 // option, or the list of mappings that are still missing. Pure, so the server-free tests can
@@ -280,10 +288,87 @@ export function renderBarLine(
     };
   };
 
+  /**
+   * Annotations on the chart's own series (D54): a point names its row, or with aggregation its
+   * category, the x value. A stacked bar's marker sits on its own segment's end.
+   */
+  const barLinePlaces = (): AnnotationPlaces => {
+    const keys = values.flatMap((y) => splits.map(({ split }) => seriesKey([y.id, split])));
+    const slotOfRow = new Map<string, number>();
+    slots.forEach(({ key }, index) => {
+      for (const row of own.at.get(key) ?? []) slotOfRow.set(row.id, index);
+    });
+    const yUnits = distinct(values.map((y) => unitOf(y) ?? ""));
+    const axes = {
+      x: { kind: "category", name: xName, labels: categories },
+      y: {
+        kind: "number",
+        name: settings.axes?.y?.label || distinct(values.map((y) => y.name)).join(", "),
+        unit: yUnits.length === 1 && yUnits[0] !== "" ? yUnits[0] : undefined,
+      },
+    } as const;
+    const top = (seriesIndex: number, at: number): number | null => {
+      const value = ownSeries[seriesIndex]?.points[at] ?? null;
+      if (value === null || !stacked) return value;
+      // ECharts stacks values of the same sign.
+      return ownSeries
+        .slice(0, seriesIndex + 1)
+        .map(({ points }) => points[at] ?? null)
+        .filter((v): v is number => v !== null && v >= 0 === value >= 0)
+        .reduce((total, v) => total + v, 0);
+    };
+    const at = (seriesIndex: number, index: number): MarkPlace | null => {
+      const series = ownSeries[seriesIndex];
+      const value = series?.points[index] ?? null;
+      const y = top(seriesIndex, index);
+      if (series === undefined || value === null || y === null) return null;
+      return {
+        kind: "point",
+        x: index,
+        y,
+        text: `${series.name}, ${categories[index] ?? ""}: ${valueText({ value, unit: series.unit })}`,
+      };
+    };
+    return makePlaces(
+      axes,
+      (seriesIndex, dataIndex) => {
+        const seriesKeyOf = keys[seriesIndex];
+        const slot = slots[dataIndex];
+        const here = slot === undefined ? undefined : own.at.get(slot.key);
+        const first = here?.[0];
+        if (seriesKeyOf === undefined || first === undefined) return null;
+        if ((ownSeries[seriesIndex]?.points[dataIndex] ?? null) === null) return null;
+        if (each) return { kind: "point", rowId: first.id, seriesKey: seriesKeyOf };
+        const value = anchorValue(first.data[xColumn.id]);
+        return value === null
+          ? null
+          : { kind: "category", columnId: xColumn.id, value, seriesKey: seriesKeyOf };
+      },
+      (anchor) => {
+        const seriesIndex = keys.indexOf(anchor.seriesKey);
+        if (seriesIndex < 0) return null;
+        if (anchor.kind === "point") {
+          const index = slotOfRow.get(anchor.rowId);
+          const row = rows.find(({ id }) => id === anchor.rowId);
+          const split = splits[seriesIndex % splits.length]?.split ?? null;
+          if (index === undefined || row === undefined) return null;
+          if (split !== null && seriesOf(row) !== split) return null;
+          return at(seriesIndex, index);
+        }
+        // Without aggregation a value can be in many places: the category is not drawn.
+        if (each || anchor.columnId !== xColumn.id) return null;
+        const index = slots.findIndex(({ key }) => key === label(anchor.value));
+        return index < 0 ? null : at(seriesIndex, index);
+      },
+    );
+  };
+
+  const places = barLinePlaces();
   if (comparison?.layout !== "side-by-side") {
     return {
       kind: "chart",
       ...draw([...ownSeries, ...otherSeries], [...values, ...(comparison?.y ?? [])]),
+      places,
     };
   }
   /** How far the bars or lines of one chart reach: stacked bars add up. */
@@ -307,6 +392,7 @@ export function renderBarLine(
   return {
     kind: "chart",
     ...draw(ownSeries, values, 0, scale),
+    places,
     beside: draw(otherSeries, comparison.y, 1, scale),
   };
 }

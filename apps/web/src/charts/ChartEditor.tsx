@@ -2,6 +2,7 @@ import {
   AGGREGATES,
   CHART_TYPES,
   chartTitleSchema,
+  type AnnotationAnchor,
   type DatasetColumn,
   type FilterCondition,
 } from "@livecolab/shared";
@@ -15,7 +16,14 @@ import {
   type ReactNode,
 } from "react";
 import { Link } from "react-router";
-import { AlertIcon, CloseIcon, LockIcon, ZoomInIcon, ZoomOutIcon } from "../components/icons";
+import {
+  AlertIcon,
+  CloseIcon,
+  CommentIcon,
+  LockIcon,
+  ZoomInIcon,
+  ZoomOutIcon,
+} from "../components/icons";
 import {
   AccessDenied,
   EmptyState,
@@ -28,7 +36,7 @@ import {
 import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
 import { AppShell, type RailLinks } from "../shell/AppShell";
-import type { InspectorContent } from "../shell/Inspector";
+import type { InspectorContent, InspectorSectionId } from "../shell/Inspector";
 import { renderChart, type ChartOption } from "../render/chart";
 import type { ChartData, ChartTheme, ComparisonLayer, RenderResult } from "../render/common";
 import { matchCounts } from "../render/compare";
@@ -45,7 +53,10 @@ import {
   type ZoomView,
 } from "../render/explore";
 import { CHART_TYPE_LABELS } from "./api";
-import { ChartFigure, readChartTheme } from "./ChartFigure";
+import { ChartFigure, readChartTheme, readMarkStyle, type FigureComments } from "./ChartFigure";
+import { annotationMarks, describeAnchor } from "./annotationMarks";
+import { useAnnotations } from "./annotationStore";
+import { CommentsPanel, type CommentDraft } from "./CommentsPanel";
 import { ChartAccessDialog } from "./ChartAccessDialog";
 import { ChartFilters } from "./ChartFilters";
 import { ChartTables } from "./ChartTables";
@@ -76,13 +87,8 @@ import {
   type EditOutcome,
 } from "./store";
 
-/** Comments and History until their tasks fill them. */
-const laterSections: Omit<InspectorContent, "configure"> = {
-  comments: (
-    <EmptyState title="No comments yet" headingLevel={3}>
-      Comments on this chart appear here.
-    </EmptyState>
-  ),
+/** History until its task fills it. */
+const laterSections: Pick<InspectorContent, "history"> = {
   history: (
     <EmptyState title="No versions yet" headingLevel={3}>
       Saved versions of this chart appear here.
@@ -133,6 +139,8 @@ interface Drawing {
   /** The comparison as drawn, or why its saved fields no longer fit; both null without one. */
   compared: ComparedState | null;
   comparisonProblem: string | null;
+  /** The rows drawn and those before any filter, for annotations; null without data. */
+  data: ChartData | null;
 }
 
 const NO_ROWS = {
@@ -194,6 +202,7 @@ function useDrawing(
         theme,
         columns: chart.columns,
         ...NO_ROWS,
+        data: null,
       };
     }
     const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -232,6 +241,7 @@ function useDrawing(
               ),
             },
       comparisonProblem: problem,
+      data: { columns, rows, allRows },
     };
   }, [chart, base, mine, theme]);
 }
@@ -247,6 +257,7 @@ function ChartDrawing({
   clear,
   asTable,
   filterNote,
+  comments,
 }: {
   result: DrawResult;
   theme: ChartTheme;
@@ -261,6 +272,8 @@ function ChartDrawing({
   asTable: boolean;
   /** The filters the chart is drawn with, in words, added to its description. */
   filterNote: string;
+  /** Annotations on the chart's own drawing. */
+  comments: FigureComments | undefined;
 }) {
   if (result.kind === "noRows") {
     return (
@@ -287,7 +300,15 @@ function ChartDrawing({
   const { option, exploration, beside } = result;
   const label = described(result.label);
   if (beside === undefined || names === null) {
-    return <ChartFigure option={option} label={label} exploration={exploration} {...shared} />;
+    return (
+      <ChartFigure
+        option={option}
+        label={label}
+        exploration={exploration}
+        comments={comments}
+        {...shared}
+      />
+    );
   }
   // The same zoom in both, so they keep showing the same part of the shared scale.
   return (
@@ -303,6 +324,7 @@ function ChartDrawing({
             label={text}
             exploration={explored}
             {...shared}
+            comments={index === 0 ? comments : undefined}
             name={`Chart values of ${names[index] ?? ""}`}
           />
         </figure>
@@ -555,9 +577,17 @@ function ChartCanvas({
   onShared,
   comparison,
   onEdit,
+  comments,
 }: {
   chart: ChartState;
   drawing: Drawing;
+  /** Annotations, and whether comment mode is on; null when this person cannot comment. */
+  comments: {
+    figure: Omit<FigureComments, "commenting"> | undefined;
+    commenting: boolean;
+    onCommenting: (on: boolean) => void;
+    hint: string | null;
+  } | null;
   canEdit: boolean;
   editable: boolean;
   canRefresh: boolean;
@@ -668,6 +698,17 @@ function ChartCanvas({
             View as table
           </button>
         ) : null}
+        {result.kind === "chart" && !asTable && comments !== null ? (
+          <button
+            type="button"
+            className="button chart-comment-toggle"
+            aria-pressed={comments.commenting}
+            onClick={() => comments.onCommenting(!comments.commenting)}
+          >
+            <CommentIcon />
+            Comment
+          </button>
+        ) : null}
         {result.kind === "chart" && !asTable ? (
           <ZoomControls
             axes={result.exploration.zoomAxes}
@@ -745,7 +786,18 @@ function ChartCanvas({
           canRefresh={canRefresh}
         />
       )}
+      {comments?.commenting === true && result.kind === "chart" && !asTable ? (
+        <p className="chart-comment-hint" role="status">
+          {comments.hint ??
+            "Select a point to comment on it, or drag across the chart to comment on a range."}
+        </p>
+      ) : null}
       <ChartDrawing
+        comments={
+          comments?.figure === undefined
+            ? undefined
+            : { ...comments.figure, commenting: comments.commenting }
+        }
         result={result}
         theme={theme}
         ranges={ranges}
@@ -849,7 +901,81 @@ export function ChartEditorPage({
     const outcome = store.edit(edit);
     return outcome.ok ? null : outcome.error;
   };
+
+  // Annotations (EXP-05): the threads, this viewer's comment mode, selected thread, new
+  // comment, and whether resolved markers are drawn; none of it but the threads is shared.
+  const annotations = useAnnotations(socket, chartId);
+  const [commenting, setCommenting] = useState(false);
+  const [selectedNote, setSelectedNote] = useState<string | null>(null);
+  const [draft, setDraft] = useState<CommentDraft | null>(null);
+  const [showResolved, setShowResolved] = useState(false);
+  const [commentHint, setCommentHint] = useState<string | null>(null);
+  const [openSection, setOpenSection] = useState<{ id: InspectorSectionId; seq: number } | null>(
+    null,
+  );
+  const markStyle = useMemo(() => readMarkStyle(), []);
+  const drawn = drawing?.result.kind === "chart" ? drawing.result : null;
+  const places = drawn?.places ?? null;
+  const { marks, states } = useMemo(
+    () =>
+      annotationMarks({
+        annotations: annotations.view.annotations,
+        places,
+        data: drawing?.data ?? null,
+        hiddenByFilters: drawing?.result.kind === "noRows",
+        selected: selectedNote,
+        showResolved,
+      }),
+    [annotations.view.annotations, places, drawing, selectedNote, showResolved],
+  );
+  const showComments = () =>
+    setOpenSection((asked) => ({ id: "comments", seq: (asked?.seq ?? 0) + 1 }));
+  const startComment = (anchor: AnnotationAnchor | null) => {
+    if (anchor === null || places === null) {
+      setCommentHint("That point can’t take a comment. Choose another one.");
+      return;
+    }
+    setCommentHint(null);
+    setSelectedNote(null);
+    setDraft({ anchor, target: places.place(anchor)?.text ?? describeAnchor(anchor, places.axes) });
+    showComments();
+  };
+  const figureComments =
+    places === null
+      ? undefined
+      : {
+          places,
+          marks,
+          style: markStyle,
+          onPoint: startComment,
+          onRegion: startComment,
+          onSelect: (id: string) => {
+            setSelectedNote(id);
+            showComments();
+          },
+        };
+
   const inspector: InspectorContent = {
+    comments: (
+      <CommentsPanel
+        view={annotations.view}
+        actions={annotations.actions}
+        states={states}
+        axes={places?.axes ?? null}
+        userId={userId}
+        canEdit={canEdit}
+        isAdmin={view.level === "manage"}
+        selected={selectedNote}
+        onSelect={setSelectedNote}
+        draft={draft}
+        onDraft={(next, created) => {
+          setDraft(next);
+          if (created !== undefined) setSelectedNote(created);
+        }}
+        showResolved={showResolved}
+        onShowResolved={setShowResolved}
+      />
+    ),
     configure:
       chart === null || drawing === null ? (
         <LoadingSkeleton shape="table" label="Loading the chart settings" />
@@ -942,6 +1068,19 @@ export function ChartEditorPage({
             },
           }}
           onEdit={onEdit}
+          comments={
+            annotations.actions === null
+              ? null
+              : {
+                  figure: figureComments,
+                  commenting,
+                  onCommenting: (on) => {
+                    setCommenting(on);
+                    setCommentHint(null);
+                  },
+                  hint: commentHint,
+                }
+          }
         />
       </>
     );
@@ -955,6 +1094,7 @@ export function ChartEditorPage({
       share={share}
       links={links}
       inspector={inspector}
+      openSection={openSection}
     >
       {content}
     </AppShell>

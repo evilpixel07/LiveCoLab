@@ -183,7 +183,7 @@ describe("the explored option", () => {
     const explored = withExploration(option, exploration, { x: [0, 1], y: null }, THEME);
     expect(zoomOf(explored)).toMatchObject([
       { type: "inside", id: "x-inside", startValue: 0, endValue: 1, moveOnMouseMove: true },
-      { type: "slider", id: "x-slider", startValue: 0, endValue: 1, filterMode: "filter" },
+      { type: "slider", id: "x-slider", startValue: 0, endValue: 1, filterMode: "weakFilter" },
     ]);
     expect(explored.grid.bottom).toBe(92);
     expect(explored.tooltip.trigger).toBe("item");

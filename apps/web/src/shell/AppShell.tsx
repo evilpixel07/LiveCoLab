@@ -51,6 +51,7 @@ export function AppShell({
   share,
   links,
   inspector,
+  openSection = null,
   children,
 }: {
   workspaceName: string;
@@ -60,6 +61,8 @@ export function AppShell({
   share?: ReactNode;
   links: RailLinks;
   inspector: InspectorContent;
+  /** Opens a section when the page asks, such as Comments for a new comment; a new `seq` asks again. */
+  openSection?: { id: InspectorSectionId; seq: number } | null;
   children: ReactNode;
 }) {
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -67,9 +70,16 @@ export function AppShell({
   const [sheetOpen, setSheetOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<InspectorSectionId>("configure");
 
-  function openSection(id: InspectorSectionId) {
+  function showSection(id: InspectorSectionId) {
     setActiveSection(id);
     setSheetOpen(true);
+  }
+
+  const [askedSeq, setAskedSeq] = useState(0);
+  if (openSection !== null && openSection.seq !== askedSeq) {
+    setAskedSeq(openSection.seq);
+    setActiveSection(openSection.id);
+    if (narrow) setSheetOpen(true);
   }
 
   return (
@@ -120,7 +130,7 @@ export function AppShell({
                   type="button"
                   className="button"
                   aria-haspopup="dialog"
-                  onClick={() => openSection(section.id)}
+                  onClick={() => showSection(section.id)}
                 >
                   {section.label}
                 </button>

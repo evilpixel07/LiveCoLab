@@ -185,3 +185,11 @@ export function TrashIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function CommentIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <path d="M5 5h14a1 1 0 0 1 1 1v9a1 1 0 0 1-1 1h-8l-4 3v-3H5a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1z" />
+    </Icon>
+  );
+}

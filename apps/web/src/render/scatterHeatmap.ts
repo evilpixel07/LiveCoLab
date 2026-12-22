@@ -25,7 +25,8 @@ import {
   type RenderResult,
 } from "./common";
 import { alignSlots, isOrdered, measureOf, sameMeasure, sharedAxis, slotsOf } from "./compare";
-import { AXIS_MARGIN, numberAxis } from "./explore";
+import { anchorValue, makePlaces, seriesKey, seriesParts, type MarkPlace } from "./annotations";
+import { AXIS_MARGIN, numberAxis, valueText } from "./explore";
 
 // Scatter plots and heatmaps (RTV-01, PRD decision D29): a chart's config and rows become an
 // ECharts option, or the list of mappings that are still missing.
@@ -224,9 +225,58 @@ export function renderScatter(
       },
     };
   };
+  // Annotations name a point's row and series (D54); the rows of each series, as plotted.
+  const keys = values.flatMap((y) => splits.map(({ split }) => seriesKey([y.id, split])));
+  const plottedRows = ownSeries.map(({ column: y }, index) => {
+    const split = splits[index % splits.length]?.split ?? null;
+    return rows.filter(
+      (row) =>
+        (split === null || seriesOf(row) === split) &&
+        numeric(row.data[xColumn.id]) !== null &&
+        numeric(row.data[y.id]) !== null,
+    );
+  });
+  const yUnits = distinct(values.map((y) => y.unit ?? ""));
+  const places = makePlaces(
+    {
+      x: { kind: "number", name: xName, unit: xColumn.unit },
+      y: {
+        kind: "number",
+        name: settings.axes?.y?.label || distinct(values.map((y) => y.name)).join(", "),
+        unit: yUnits.length === 1 && yUnits[0] !== "" ? yUnits[0] : undefined,
+      },
+    },
+    (seriesIndex, dataIndex) => {
+      const row = plottedRows[seriesIndex]?.[dataIndex];
+      const key = keys[seriesIndex];
+      return row === undefined || key === undefined
+        ? null
+        : { kind: "point", rowId: row.id, seriesKey: key };
+    },
+    (anchor) => {
+      const seriesIndex = keys.indexOf(anchor.seriesKey);
+      const series = ownSeries[seriesIndex];
+      if (anchor.kind !== "point" || series === undefined) return null;
+      const index = plottedRows[seriesIndex]?.findIndex(({ id }) => id === anchor.rowId) ?? -1;
+      const point = series.points[index];
+      if (point === undefined) return null;
+      const [x, y] = point;
+      return {
+        kind: "point",
+        x,
+        y,
+        text: `${series.name}, ${xColumn.name} ${valueText({ value: x, unit: xColumn.unit })}: ${valueText({ value: y, unit: series.column.unit })}`,
+      };
+    },
+  );
   return comparison?.layout === "side-by-side"
-    ? { kind: "chart", ...draw(ownSeries, values), beside: draw(otherSeries, comparison.y, 1) }
-    : { kind: "chart", ...draw(all, [...values, ...(comparison?.y ?? [])]) };
+    ? {
+        kind: "chart",
+        ...draw(ownSeries, values),
+        places,
+        beside: draw(otherSeries, comparison.y, 1),
+      }
+    : { kind: "chart", ...draw(all, [...values, ...(comparison?.y ?? [])]), places };
 }
 
 /**
@@ -478,9 +528,68 @@ export function renderHeatmap(
       },
     };
   };
+  // A cell is a row's when each cell is one row (the first one, as drawn), else the x value
+  // with the row of cells in its series key (D54).
+  const valueKey = seriesKey([valueColumn.id]);
+  const rowOfCell = (x: string, y: string) =>
+    rows.find(
+      ({ data: cells }) =>
+        label(cells[xColumn.id]) === x &&
+        label(cells[yColumn.id]) === y &&
+        numeric(cells[valueColumn.id]) !== null,
+    );
+  const cellPlace = (x: number, y: number): MarkPlace | null => {
+    const cell = ownCells.find(([cx, cy]) => cx === x && cy === y);
+    if (cell === undefined) return null;
+    const unit = aggregate === "count" ? undefined : valueColumn.unit;
+    return {
+      kind: "point",
+      x,
+      y,
+      text: `${valueColumn.name}, ${xCategories[x] ?? ""} · ${yCategories[y] ?? ""}: ${valueText({ value: cell[2], unit })}`,
+    };
+  };
+  const places = makePlaces(
+    {
+      x: { kind: "category", name: xName, labels: xCategories },
+      y: { kind: "category", name: settings.axes?.y?.label || yColumn.name, labels: yCategories },
+    },
+    (_seriesIndex, dataIndex) => {
+      const cell = ownCells[dataIndex];
+      const x = xCategories[cell?.[0] ?? -1];
+      const y = yCategories[cell?.[1] ?? -1];
+      const row = x === undefined || y === undefined ? undefined : rowOfCell(x, y);
+      if (row === undefined || y === undefined) return null;
+      if (aggregate === "none") return { kind: "point", rowId: row.id, seriesKey: valueKey };
+      const value = anchorValue(row.data[xColumn.id]);
+      return value === null
+        ? null
+        : {
+            kind: "category",
+            columnId: xColumn.id,
+            value,
+            seriesKey: seriesKey([valueColumn.id, yColumn.id, y]),
+          };
+    },
+    (anchor) => {
+      if (anchor.kind === "point") {
+        const row = rows.find(({ id }) => id === anchor.rowId);
+        if (anchor.seriesKey !== valueKey || row === undefined) return null;
+        const x = xCategories.indexOf(label(row.data[xColumn.id]));
+        const y = yCategories.indexOf(label(row.data[yColumn.id]));
+        return cellPlace(x, y);
+      }
+      const [value, yId, y] = seriesParts(anchor.seriesKey) ?? [];
+      if (value !== valueColumn.id || yId !== yColumn.id || anchor.columnId !== xColumn.id) {
+        return null;
+      }
+      return cellPlace(xCategories.indexOf(label(anchor.value)), yCategories.indexOf(y ?? ""));
+    },
+  );
   return {
     kind: "chart",
     ...draw(ownCells, yColumn, valueColumn),
+    places,
     ...(otherY === undefined || otherValue === undefined
       ? {}
       : { beside: draw(otherCells, otherY, otherValue, 1), ...(colorScales && { colorScales }) }),

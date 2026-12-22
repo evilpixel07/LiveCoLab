@@ -1,4 +1,5 @@
 import type { CellValue, DatasetColumn } from "@livecolab/shared";
+import type { AnnotationPlaces } from "./annotations";
 import type { Exploration } from "./explore";
 
 // What every chart renderer shares (PRD D28 and D29): the theme from the design tokens, the
@@ -68,6 +69,8 @@ interface Drawn<Option> {
   exploration: Exploration;
   /** The chart's own values, then a comparison's in a table of its own. */
   tables: readonly ChartTable[];
+  /** Where annotations go; only on the chart's own drawing, never a compared dataset's. */
+  places?: AnnotationPlaces;
 }
 
 /**
