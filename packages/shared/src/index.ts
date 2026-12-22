@@ -110,6 +110,7 @@ export {
 export {
   PERMISSION_ACTIONS,
   can,
+  chartLevelAllows,
   effectiveChartLevel,
   resourceWorkspaceId,
   type AuthoredResource,
@@ -325,3 +326,17 @@ export {
   type Comment,
   type CommentPayload,
 } from "./annotations.js";
+export {
+  CURSOR_INTERVAL_MS,
+  CURSOR_RATE_LIMIT,
+  PRESENCE_COLOR_COUNT,
+  presenceColor,
+  presenceCursorEventSchema,
+  presenceCursorPayloadSchema,
+  presenceStatePayloadSchema,
+  presenceUserSchema,
+  type PresenceCursorEvent,
+  type PresenceCursorPayload,
+  type PresenceStatePayload,
+  type PresenceUser,
+} from "./presence.js";

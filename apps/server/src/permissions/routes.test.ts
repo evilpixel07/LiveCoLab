@@ -172,10 +172,11 @@ describe("the socket event registry", () => {
     try {
       const server = app.io.of("/").sockets.get(client.id ?? "");
       expect(server).toBeDefined();
-      // Socket.IO itself adds a no-op "error" listener to every socket.
+      // Socket.IO itself adds a no-op "error" listener to every socket; "disconnect" is its own
+      // event, which tells the charts the socket was on that it left.
       const listened = (server?.eventNames() ?? [])
         .map(String)
-        .filter((name) => name !== "error")
+        .filter((name) => name !== "error" && name !== "disconnect")
         .sort();
       expect(listened).toEqual(Object.keys(SOCKET_EVENT_ACCESS).sort());
       expect(SOCKET_EVENT_ACCESS).toEqual({
@@ -188,6 +189,7 @@ describe("the socket event registry", () => {
         "comment:create": "comment.create",
         "comment:update": "comment.editOwn",
         "comment:delete": "comment.deleteOwn",
+        "presence:cursor": "presence.cursor",
       });
     } finally {
       client.close();

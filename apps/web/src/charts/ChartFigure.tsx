@@ -9,7 +9,10 @@ import {
 } from "echarts/components";
 import { init, use, type ECharts } from "echarts/core";
 import { CanvasRenderer } from "echarts/renderers";
-import { useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent } from "react";
+import { CollaboratorCursors } from "./CollaboratorCursors";
+import { axisKinds, chartPointAt, pixelAt } from "./cursorPosition";
+import type { ChartPoint, PresenceStore } from "./presenceStore";
 import {
   MARK_SERIES_IDS,
   marksSeries,
@@ -174,6 +177,7 @@ export function ChartFigure({
   wheelZoom,
   name = "Chart values",
   comments,
+  presence,
 }: {
   option: ChartOption;
   label: string;
@@ -187,16 +191,44 @@ export function ChartFigure({
   wheelZoom: boolean;
   /** The chart's own drawing shows annotations; a compared dataset's beside it does not. */
   comments?: FigureComments | undefined;
+  /** Collaborators' cursors, on the chart's own drawing only, and this viewer's sent to them. */
+  presence?: PresenceStore | null | undefined;
 }) {
   const container = useRef<HTMLDivElement>(null);
   const chart = useRef<ECharts | null>(null);
   const hintId = useId();
   // What the chart shows now, which a gesture changes before `ranges` does.
   const shown = useRef(ranges);
-  const wanted = useRef({ ranges, onRanges, exploration, wheelZoom, label, comments, option });
-  useEffect(() => {
-    wanted.current = { ranges, onRanges, exploration, wheelZoom, label, comments, option };
+  const wanted = useRef({
+    ranges,
+    onRanges,
+    exploration,
+    wheelZoom,
+    label,
+    comments,
+    option,
+    presence,
   });
+  useEffect(() => {
+    wanted.current = {
+      ranges,
+      onRanges,
+      exploration,
+      wheelZoom,
+      label,
+      comments,
+      option,
+      presence,
+    };
+  });
+  // Whatever draws over the chart in page coordinates listens for the chart moving.
+  const viewListeners = useRef(new Set<() => void>());
+  const subscribeView = useCallback((listener: () => void) => {
+    viewListeners.current.add(listener);
+    return () => {
+      viewListeners.current.delete(listener);
+    };
+  }, []);
   const commenting = comments?.commenting === true;
   // The point the arrow keys are on, the series the legend hides, and the point as text.
   const point = useRef<{ series: number; index: number } | null>(null);
@@ -262,6 +294,19 @@ export function ChartFigure({
       return regionFrom(notes.places.axes, axis, at(from), at(to));
     };
     const zr = instance.getZr();
+    // This viewer's pointer, in the chart's coordinates, for the others' screens (COL-01).
+    zr.on("mousemove", (event) => {
+      const { presence: sharing, option: drawn } = wanted.current;
+      if (sharing == null) return;
+      const kinds = axisKinds(drawn);
+      const pixel = { x: event.offsetX, y: event.offsetY };
+      sharing.move(kinds === null ? null : chartPointAt(instance, kinds, pixel));
+    });
+    zr.on("globalout", () => wanted.current.presence?.move(null));
+    // Drawn again, zoomed, or resized: what is drawn over the chart moves with it.
+    instance.on("finished", () => {
+      for (const listener of viewListeners.current) listener();
+    });
     zr.on("mousedown", (event) => {
       dragged = false;
       const at = { x: event.offsetX, y: event.offsetY };
@@ -319,6 +364,7 @@ export function ChartFigure({
     const observer = new ResizeObserver(() => instance.resize());
     observer.observe(element);
     return () => {
+      wanted.current.presence?.move(null);
       observer.disconnect();
       element.removeEventListener("wheel", onWheel, { capture: true });
       instance.dispose();
@@ -473,6 +519,12 @@ export function ChartFigure({
     event.preventDefault();
   }
 
+  /** Where another person's cursor is on this viewer's plot. */
+  const toPixel = (point: ChartPoint) => {
+    const kinds = axisKinds(option);
+    return chart.current === null || kinds === null ? null : pixelAt(chart.current, kinds, point);
+  };
+
   const canvasClass = [
     "chart-canvas",
     zoomed ? "chart-canvas-zoomed" : "",
@@ -495,7 +547,12 @@ export function ChartFigure({
         }}
         onBlur={leave}
       >
-        <div ref={container} className={canvasClass} />
+        <div className="chart-canvas-frame">
+          <div ref={container} className={canvasClass} />
+          {presence == null ? null : (
+            <CollaboratorCursors store={presence} toPixel={toPixel} subscribeView={subscribeView} />
+          )}
+        </div>
         <span id={hintId} className="visually-hidden">
           Use the left and right arrow keys to read the values, and up and down to change series.
           {commenting ? " Press Enter to comment on the value read." : ""}

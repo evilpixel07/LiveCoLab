@@ -194,6 +194,16 @@ function atLeast(level: ChartLevel, needed: ChartLevel): boolean {
   return LEVEL_RANK[level] >= LEVEL_RANK[needed];
 }
 
+/**
+ * Whether a chart level allows a chart action, by the rule `can()` applies to members. For events
+ * too frequent to load records for each one, such as cursors: the level is the one `can()` found
+ * from stored records when the socket joined, which live revocation keeps current.
+ */
+export function chartLevelAllows(level: ChartLevel, action: PermissionAction): boolean {
+  const needed = CHART_ACTIONS[action];
+  return needed !== undefined && atLeast(level, needed);
+}
+
 /** The member rules: the role for workspace actions, the effective chart level for the rest. */
 function memberCan(
   userId: string,

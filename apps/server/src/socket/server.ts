@@ -1,6 +1,7 @@
 import {
   OP_RATE_LIMIT,
   ANNOTATION_RATE_LIMIT,
+  CURSOR_RATE_LIMIT,
   type AccessChangedPayload,
   type AnnotationCreatedPayload,
   type AnnotationDeletedPayload,
@@ -14,6 +15,8 @@ import {
   type DatasetUpdatedPayload,
   type OpAppliedPayload,
   type OpRejectedPayload,
+  type PresenceCursorEvent,
+  type PresenceStatePayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
@@ -30,7 +33,8 @@ import {
   type OpTransactionLimits,
 } from "../ops/pipeline.js";
 import { registerAnnotationHandlers } from "../annotations/events.js";
-import { registerChartRoomHandlers } from "./chart-room.js";
+import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
+import { registerPresenceHandlers } from "./presence.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
@@ -53,6 +57,8 @@ export interface ServerToClientEvents {
   "comment:created": (payload: CommentPayload) => void;
   "comment:updated": (payload: CommentPayload) => void;
   "comment:deleted": (payload: CommentPayload) => void;
+  "presence:state": (payload: PresenceStatePayload) => void;
+  "presence:cursor": (payload: PresenceCursorEvent) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
@@ -66,12 +72,15 @@ export interface ClientToServerEvents {
   "comment:create": (payload: unknown, ack: unknown) => void;
   "comment:update": (payload: unknown, ack: unknown) => void;
   "comment:delete": (payload: unknown, ack: unknown) => void;
+  "presence:cursor": (payload: unknown) => void;
 }
 
 /** What the handshake stores on each socket. */
 export interface SocketData {
   sessionId: string;
   userId: string;
+  /** The user's display name as of the handshake or their last `chart:join`, shown in presence. */
+  name: string;
   /** The caller's level on each joined chart, by chart ID, as of its last `chart:join`. */
   charts: Record<string, ChartLevel>;
 }
@@ -177,7 +186,12 @@ export function attachSocketServer(
           next(new Error("unauthenticated"));
           return;
         }
-        socket.data = { sessionId: session.sessionId, userId: session.user.id, charts: {} };
+        socket.data = {
+          sessionId: session.sessionId,
+          userId: session.user.id,
+          name: session.user.displayName,
+          charts: {},
+        };
         next();
       },
       (err: unknown) => {
@@ -191,6 +205,8 @@ export function attachSocketServer(
   const allowUser = userTokenBuckets(OP_RATE_LIMIT);
   // Annotations and comments draw from a bucket of their own, so they never slow down edits.
   const allowAnnotation = userTokenBuckets(ANNOTATION_RATE_LIMIT);
+  // Cursors past 20 per second per user are dropped (AC-COL-01-2).
+  const allowCursor = userTokenBuckets(CURSOR_RATE_LIMIT);
   const inFlight = new InFlight();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
@@ -222,6 +238,11 @@ export function attachSocketServer(
       currentSession,
       endSession,
       inFlight,
+    });
+    registerPresenceHandlers(socket, { allowCursor });
+    // The socket has left every room by now, so each chart it was on is told it left.
+    socket.on("disconnect", () => {
+      for (const chartId of Object.keys(socket.data.charts)) announcePresence(socket.nsp, chartId);
     });
   });
 

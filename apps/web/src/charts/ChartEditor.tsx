@@ -35,6 +35,8 @@ import {
 } from "../components/states";
 import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
+import { PresenceAvatars } from "./PresenceAvatars";
+import { usePresence, type PresenceStore } from "./presenceStore";
 import { AppShell, type RailLinks } from "../shell/AppShell";
 import type { InspectorContent, InspectorSectionId } from "../shell/Inspector";
 import { renderChart, type ChartOption } from "../render/chart";
@@ -258,6 +260,7 @@ function ChartDrawing({
   asTable,
   filterNote,
   comments,
+  presence,
 }: {
   result: DrawResult;
   theme: ChartTheme;
@@ -274,6 +277,8 @@ function ChartDrawing({
   filterNote: string;
   /** Annotations on the chart's own drawing. */
   comments: FigureComments | undefined;
+  /** Collaborators' cursors, on the chart's own drawing too. */
+  presence: PresenceStore | null;
 }) {
   if (result.kind === "noRows") {
     return (
@@ -306,6 +311,7 @@ function ChartDrawing({
         label={label}
         exploration={exploration}
         comments={comments}
+        presence={presence}
         {...shared}
       />
     );
@@ -325,6 +331,7 @@ function ChartDrawing({
             exploration={explored}
             {...shared}
             comments={index === 0 ? comments : undefined}
+            presence={index === 0 ? presence : null}
             name={`Chart values of ${names[index] ?? ""}`}
           />
         </figure>
@@ -578,6 +585,7 @@ function ChartCanvas({
   comparison,
   onEdit,
   comments,
+  presence,
 }: {
   chart: ChartState;
   drawing: Drawing;
@@ -588,6 +596,7 @@ function ChartCanvas({
     onCommenting: (on: boolean) => void;
     hint: string | null;
   } | null;
+  presence: PresenceStore | null;
   canEdit: boolean;
   editable: boolean;
   canRefresh: boolean;
@@ -807,6 +816,7 @@ function ChartCanvas({
         clear={clear}
         asTable={asTable}
         filterNote={filtersText(shared, mine, columns)}
+        presence={presence}
       />
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
@@ -905,6 +915,8 @@ export function ChartEditorPage({
   // Annotations (EXP-05): the threads, this viewer's comment mode, selected thread, new
   // comment, and whether resolved markers are drawn; none of it but the threads is shared.
   const annotations = useAnnotations(socket, chartId);
+  // Presence (COL-01): who else is on the chart, and their cursors; never saved.
+  const presence = usePresence(socket, chartId, userId);
   const [commenting, setCommenting] = useState(false);
   const [selectedNote, setSelectedNote] = useState<string | null>(null);
   const [draft, setDraft] = useState<CommentDraft | null>(null);
@@ -1081,6 +1093,7 @@ export function ChartEditorPage({
                   hint: commentHint,
                 }
           }
+          presence={presence.store}
         />
       </>
     );
@@ -1091,6 +1104,7 @@ export function ChartEditorPage({
       workspaceName={workspaceName}
       title={view.chart?.title ?? "Chart"}
       status={status}
+      avatars={<PresenceAvatars users={presence.users} />}
       share={share}
       links={links}
       inspector={inspector}

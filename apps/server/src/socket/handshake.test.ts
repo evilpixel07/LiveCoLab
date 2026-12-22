@@ -77,7 +77,12 @@ describe("Socket.IO handshake", () => {
     const id = await sessionId(token);
     const inSession = await app.io.in(sessionRoom(id)).fetchSockets();
     expect(inSession.map((s) => s.id)).toEqual([socket.id]);
-    expect(inSession[0]?.data).toEqual({ sessionId: id, userId, charts: {} });
+    expect(inSession[0]?.data).toEqual({
+      sessionId: id,
+      userId,
+      name: expect.any(String),
+      charts: {},
+    });
     const inUser = await app.io.in(userRoom(userId)).fetchSockets();
     expect(inUser.map((s) => s.id)).toEqual([socket.id]);
   });

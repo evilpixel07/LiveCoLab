@@ -23,4 +23,7 @@ export const SOCKET_EVENT_ACCESS = {
   "comment:create": "comment.create",
   "comment:update": "comment.editOwn",
   "comment:delete": "comment.deleteOwn",
+  // Against the level `can()` found from stored records at `chart:join`, kept current by live
+  // revocation (socket/presence.ts); never saved.
+  "presence:cursor": "presence.cursor",
 } as const satisfies Record<keyof ClientToServerEvents, PermissionAction | RouteAccess>;

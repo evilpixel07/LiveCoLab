@@ -932,3 +932,46 @@
   padding-top: var(--space-2);
   border-top: 1px solid var(--color-border);
 }
+
+/* Collaborators' cursors, over the chart's marks; they never take the pointer (COL-01). */
+.chart-canvas-frame {
+  position: relative;
+}
+
+.presence-cursors {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+
+.presence-cursor {
+  position: absolute;
+  top: 0;
+  left: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: 2px;
+  transition: transform var(--duration-fast) linear;
+}
+
+.presence-cursor svg {
+  flex: none;
+  fill: var(--presence-color);
+  /* A light outline keeps the cursor clear on marks of the same color. */
+  stroke: var(--color-surface);
+  stroke-width: 2px;
+  paint-order: stroke;
+}
+
+.presence-cursor-name {
+  margin-top: 14px;
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-control);
+  background: var(--presence-color);
+  color: var(--color-on-primary);
+  box-shadow: 0 0 0 2px var(--color-surface);
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+  white-space: nowrap;
+}

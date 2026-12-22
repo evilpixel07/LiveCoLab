@@ -2,11 +2,13 @@ import {
   chartJoinPayloadSchema,
   chartLeavePayloadSchema,
   effectiveChartLevel,
+  presenceColor,
   type ChartJoinAck,
   type ChartLeaveAck,
   type ChartLevel,
   type ChartResource,
   type Membership,
+  type PresenceUser,
 } from "@livecolab/shared";
 import type { FastifyBaseLogger } from "fastify";
 import type { ActiveSession } from "../auth/session.js";
@@ -17,7 +19,7 @@ import type { OutputCache } from "../datasets/output.js";
 import type { Db } from "../db.js";
 import { authorize } from "../permissions/guard.js";
 import { readChartReplay } from "./replay.js";
-import type { RealtimeSocket } from "./server.js";
+import type { RealtimeSocket, SocketData } from "./server.js";
 
 export interface ChartRoomDeps {
   db: Db;
@@ -75,12 +77,67 @@ export async function chartViewAccess(
   return { resource, membership: access.membership, level };
 }
 
-/** Takes the socket out of a chart's room and forgets its level there. */
+/**
+ * Takes the socket out of a chart's room and forgets its level there. When it had joined, the
+ * chart's other viewers get the new `presence:state`.
+ */
 export async function leaveChart(socket: RealtimeSocket, chartId: string): Promise<void> {
+  const joined = Object.hasOwn(socket.data.charts, chartId);
   // Chart IDs are validated UUIDs, so they are safe object keys.
   // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
   delete socket.data.charts[chartId];
   await socket.leave(chartRoom(chartId));
+  if (joined) announcePresence(socket.nsp, chartId);
+}
+
+/**
+ * Who is on a chart (COL-01): every socket in its room that joined it, each person once, in
+ * name order. Nothing about presence is saved.
+ */
+export function presenceUsers(
+  sockets: readonly Pick<SocketData, "userId" | "name" | "charts">[],
+  chartId: string,
+): PresenceUser[] {
+  const users = new Map<string, PresenceUser>();
+  for (const { userId, name, charts } of sockets) {
+    if (!Object.hasOwn(charts, chartId) || users.has(userId)) continue;
+    users.set(userId, { userId, name, color: presenceColor(userId) });
+  }
+  return [...users.values()].sort(
+    (a, b) => a.name.localeCompare(b.name) || a.userId.localeCompare(b.userId),
+  );
+}
+
+/** Each namespace's pending `presence:state` sends, by chart, so they go out in order. */
+const presenceSends = new WeakMap<RealtimeSocket["nsp"], Map<string, Promise<void>>>();
+
+/**
+ * Sends a chart's room its current `presence:state` after someone joined or left. The list is
+ * read from the room through the adapter (`fetchSockets`), so it covers every instance, and
+ * one chart's sends run one after another, so a later list is never overtaken by an earlier one.
+ * Presence is best effort: a failed send is dropped, and the next join or leave sends it all.
+ */
+export function announcePresence(nsp: RealtimeSocket["nsp"], chartId: string): void {
+  let byChart = presenceSends.get(nsp);
+  if (byChart === undefined) {
+    byChart = new Map();
+    presenceSends.set(nsp, byChart);
+  }
+  const room = chartRoom(chartId);
+  const send = (byChart.get(chartId) ?? Promise.resolve())
+    .then(async () => {
+      const sockets = await nsp.in(room).fetchSockets();
+      const users = presenceUsers(
+        sockets.map((member) => member.data),
+        chartId,
+      );
+      nsp.to(room).emit("presence:state", { chartId, users });
+    })
+    .catch(() => undefined);
+  byChart.set(chartId, send);
+  void send.then(() => {
+    if (byChart.get(chartId) === send) byChart.delete(chartId);
+  });
 }
 
 /**
@@ -129,6 +186,7 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       const session = await currentSession(socket);
       if (session === null) return UNAUTHENTICATED;
       const userId = session.user.id;
+      socket.data.name = session.user.displayName;
       const access = await chartViewAccess(db, chartId, userId);
       if (access === null) {
         await leaveChart(socket, chartId);
@@ -153,6 +211,7 @@ export function registerChartRoomHandlers(socket: RealtimeSocket, deps: ChartRoo
       else if (snapshot !== null) {
         socket.emit("chart:snapshot", { chartId, ...snapshot, level: current.level });
       }
+      announcePresence(socket.nsp, chartId);
       return { ok: true, chartId, level: current.level };
     };
     join().then(
