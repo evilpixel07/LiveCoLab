@@ -6,6 +6,7 @@ import {
   isValidChartConfig,
   opSubmitPayloadSchema,
   switchChartType,
+  type AnnotationSummary,
   type CellValue,
   type ChartType,
   type OpAppliedPayload,
@@ -26,6 +27,7 @@ import { chartRoom, replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
 import type { InFlight } from "./in-flight.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
+import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { positionBetween } from "./positions.js";
 
 /** How long an operation may wait for a pooled connection, and how long its transaction may run. */
@@ -295,20 +297,27 @@ export function fitsColumn(type: string, value: CellValue): boolean {
   }
 }
 
-/** Sets one cell; `target_missing` when the row is gone. */
+/**
+ * Sets one cell; `target_missing` when the row is gone. Annotations on the value the cell had,
+ * if no other row has it, are orphaned.
+ */
 async function setCell(
   tx: Prisma.TransactionClient,
   op: Extract<DatasetOp, { kind: "setCell" }>,
   columns: StoredColumn[],
-): Promise<void> {
+): Promise<AnnotationSummary[]> {
   const { datasetId, rowId, columnId } = op.target;
   const column = columns.find((c) => c.id === columnId);
   if (column === undefined || !fitsColumn(column.type, op.value)) throw new OpRejected("invalid");
-  const updated = await tx.$executeRaw`
-    UPDATE dataset_rows
-    SET data = jsonb_set(data, ARRAY[${columnId}::text], ${JSON.stringify(op.value)}::jsonb)
-    WHERE dataset_id = ${datasetId}::uuid AND row_id = ${rowId}::uuid`;
-  if (updated === 0) throw new OpRejected("target_missing");
+  const [updated] = await tx.$queryRaw<{ previous: Prisma.JsonValue }[]>`
+    UPDATE dataset_rows AS r
+    SET data = jsonb_set(r.data, ARRAY[${columnId}::text], ${JSON.stringify(op.value)}::jsonb)
+    FROM dataset_rows AS old
+    WHERE r.dataset_id = ${datasetId}::uuid AND r.row_id = ${rowId}::uuid
+      AND old.dataset_id = r.dataset_id AND old.row_id = r.row_id
+    RETURNING old.data -> ${columnId}::text AS previous`;
+  if (updated === undefined) throw new OpRejected("target_missing");
+  return orphanAnnotations(tx, { kind: "cell", datasetId, columnId, previous: updated.previous });
 }
 
 /**
@@ -375,15 +384,22 @@ async function insertRow(
   await tx.$executeRaw`UPDATE datasets SET row_count = row_count + 1 WHERE id = ${datasetId}::uuid`;
 }
 
-/** Deletes one row; `target_missing` when it is already gone. */
+/**
+ * Deletes one row; `target_missing` when it is already gone. Annotations on the row, or on a
+ * category no row has any more, are orphaned in the same transaction (AC-EXP-05-4).
+ */
 async function deleteRow(
   tx: Prisma.TransactionClient,
   op: Extract<DatasetOp, { kind: "deleteRow" }>,
-): Promise<void> {
+): Promise<AnnotationSummary[]> {
   const { datasetId, rowId } = op.target;
-  const deleted = await tx.datasetRow.deleteMany({ where: { datasetId, rowId } });
-  if (deleted.count === 0) throw new OpRejected("target_missing");
+  const deleted = await tx.$queryRaw<{ data: Prisma.JsonValue }[]>`
+    DELETE FROM dataset_rows WHERE dataset_id = ${datasetId}::uuid AND row_id = ${rowId}::uuid
+    RETURNING data`;
+  if (deleted.length === 0) throw new OpRejected("target_missing");
   await tx.$executeRaw`UPDATE datasets SET row_count = row_count - 1 WHERE id = ${datasetId}::uuid`;
+  const rows = deleted.map(({ data }) => ({ rowId, data }));
+  return orphanAnnotations(tx, { kind: "rows", datasetId, rows });
 }
 
 /**
@@ -398,7 +414,12 @@ async function applyDatasetOp(
   op: DatasetOp,
   workspaceId: string,
   afterLock: () => Promise<void>,
-): Promise<{ revision: number; rooms: string[]; comparing: string[] }> {
+): Promise<{
+  revision: number;
+  rooms: string[];
+  comparing: string[];
+  orphaned: AnnotationSummary[];
+}> {
   const { datasetId } = op.target;
   const [locked] = await tx.$queryRaw<
     { revision: number; columns: Prisma.JsonValue; read_only: boolean; row_count: number }[]
@@ -412,14 +433,16 @@ async function applyDatasetOp(
   await afterLock();
   if (locked.read_only) throw new OpRejected("invalid");
   const columns = storedColumnsSchema.parse(locked.columns);
-  if (op.kind === "setCell") await setCell(tx, op, columns);
+  let orphaned: AnnotationSummary[] = [];
+  if (op.kind === "setCell") orphaned = await setCell(tx, op, columns);
   else if (op.kind === "insertRow") await insertRow(tx, op, columns, locked.row_count);
-  else await deleteRow(tx, op);
+  else orphaned = await deleteRow(tx, op);
   const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
   return {
     revision: locked.revision,
     rooms: charts.map((chart) => chartRoom(chart.id)),
     comparing: await comparisonRooms(tx, datasetId),
+    orphaned,
   };
 }
 
@@ -431,6 +454,8 @@ type Committed =
       rooms: string[];
       /** Charts comparing with the changed dataset. */
       comparing: string[];
+      /** Annotations the change orphaned. */
+      orphaned: AnnotationSummary[];
       slot: DeliverySlot;
     };
 
@@ -490,18 +515,19 @@ async function commitOperation(
         }
         return { duplicate: true, revision: original.revision };
       }
-      const { revision, rooms, comparing } =
+      const { revision, rooms, comparing, orphaned } =
         op.scope === "chart"
           ? {
               revision: await applyChartOp(tx, op, userId, workspaceId, afterLock),
               rooms: [chartRoom(op.chartId)],
               comparing: [],
+              orphaned: [],
             }
           : await applyDatasetOp(tx, op, workspaceId, afterLock);
       await tx.operation.update({ where: { opId: op.opId }, data: { revision } });
       // Reserved by the lock statement, which every path to here ran.
       const slot = held.slot as DeliverySlot;
-      return { duplicate: false, revision, rooms, comparing, slot };
+      return { duplicate: false, revision, rooms, comparing, orphaned, slot };
     }, limits);
   } catch (err) {
     // Rolled back: release the place in the delivery order without sending anything.
@@ -606,6 +632,8 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
             datasetId: applied.scopeId,
             datasetRevision: revision,
           });
+          // After the operation, so the marker is already gone when its thread says so.
+          sendAnnotationsUpdated(io, committed.orphaned);
           acked();
         });
       });

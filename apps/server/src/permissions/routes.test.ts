@@ -72,6 +72,13 @@ const EXPECTED: Record<string, string> = {
   "GET /api/charts/:id": "chart.view",
   "PATCH /api/charts/:id": "chart.edit",
   "GET /api/charts/:id/comparison": "chart.view",
+  "GET /api/charts/:id/annotations": "chart.view",
+  "POST /api/charts/:id/annotations": "annotation.create",
+  "PATCH /api/annotations/:id": "annotation.resolve",
+  "DELETE /api/annotations/:id": "annotation.resolve",
+  "POST /api/annotations/:id/comments": "comment.create",
+  "PATCH /api/comments/:id": "comment.editOwn",
+  "DELETE /api/comments/:id": "comment.deleteOwn",
   "GET /api/charts/:id/access": "chart.manageAccess",
   "PUT /api/charts/:id/access": "chart.manageAccess",
   "GET /api/datasets/:id": "dataset.read",
@@ -175,6 +182,12 @@ describe("the socket event registry", () => {
         "chart:join": "chart.view",
         "chart:leave": "self",
         "op:submit": "chart.edit",
+        "annotation:create": "annotation.create",
+        "annotation:update": "annotation.resolve",
+        "annotation:delete": "annotation.resolve",
+        "comment:create": "comment.create",
+        "comment:update": "comment.editOwn",
+        "comment:delete": "comment.deleteOwn",
       });
     } finally {
       client.close();

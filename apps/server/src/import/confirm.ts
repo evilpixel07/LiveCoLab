@@ -9,6 +9,7 @@ import {
   importConfirmBodySchema,
   previewColumnSchema,
   slashDateOrders,
+  type AnnotationSummary,
   type ChartType,
   type DatasetChanged,
   type DatasetColumn,
@@ -22,6 +23,7 @@ import {
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { fieldErrors } from "../auth/routes.js";
 import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
@@ -314,7 +316,12 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
         const replaceId = body.replaceDatasetId;
         const scopeKey = `dataset:${replaceId ?? ""}`;
         const held: { slot?: DeliverySlot; ended?: boolean } = {};
-        let result: { receipt: Receipt; rooms: string[]; comparing: string[] };
+        let result: {
+          receipt: Receipt;
+          rooms: string[];
+          comparing: string[];
+          orphaned: AnnotationSummary[];
+        };
         try {
           result = await db.$transaction(async (tx) => {
             // The upload's lock: a concurrent confirm of it waits here, then finds the receipt.
@@ -462,6 +469,11 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
               receipt,
               rooms: charts.map((chart) => chartRoom(chart.id)),
               comparing: replaceId === undefined ? [] : await comparisonRooms(tx, datasetId),
+              // Replaced rows get new IDs: annotations on the old ones lose their target.
+              orphaned:
+                replaceId === undefined
+                  ? []
+                  : await orphanAnnotations(tx, { kind: "dataset", datasetId }),
             };
           }, CONFIRM_TRANSACTION_LIMITS);
         } catch (err) {
@@ -475,7 +487,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
           throw err;
         }
 
-        const { receipt, rooms, comparing } = result;
+        const { receipt, rooms, comparing, orphaned } = result;
         if (held.slot !== undefined) {
           const { id, revision } = receipt.body.dataset;
           app.delivery.settle(scopeKey, held.slot, () => {
@@ -487,6 +499,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
               });
             }
             sendComparisonUpdated(app.io, comparing, { datasetId: id, datasetRevision: revision });
+            sendAnnotationsUpdated(app.io, orphaned);
           });
         }
         return reply.code(receipt.status).send(receipt.body);

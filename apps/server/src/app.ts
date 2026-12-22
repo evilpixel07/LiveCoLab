@@ -26,6 +26,7 @@ import { importRoutes } from "./import/routes.js";
 import { INVITE_RATE_LIMIT, inviteRoutes } from "./invites/routes.js";
 import type { OpTransactionLimits } from "./ops/pipeline.js";
 import { attachSocketServer } from "./socket/server.js";
+import { annotationRoutes } from "./annotations/routes.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
 import { noCheckpointYet, type BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import { importConfirmRoutes } from "./import/confirm.js";
@@ -213,6 +214,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const beforeDatasetReplace = options.beforeDatasetReplace ?? noCheckpointYet;
   await app.register(chartRoutes({ db: options.db, beforeDatasetReplace }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(annotationRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(
     importRoutes({

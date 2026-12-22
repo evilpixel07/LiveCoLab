@@ -2,11 +2,13 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import {
   API_REFRESH_CLAIM_MS,
+  type AnnotationSummary,
   type ApiSourceStatus,
   type DatasetResource,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
+import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
@@ -209,6 +211,7 @@ async function store(
     source: ApiSourceStatus;
     rooms: string[];
     comparing: string[];
+    orphaned: AnnotationSummary[];
   };
   try {
     result = await db.$transaction(async (tx) => {
@@ -275,6 +278,8 @@ async function store(
         source: sourceStatus(apiSource),
         rooms: charts.map((chart) => chartRoom(chart.id)),
         comparing: changed ? await comparisonRooms(tx, datasetId) : [],
+        // Rows keep their IDs by date; annotations on dates no longer served lose their target.
+        orphaned: changed ? await orphanAnnotations(tx, { kind: "dataset", datasetId }) : [],
       };
     }, REFRESH_TRANSACTION_LIMITS);
   } catch (err) {
@@ -287,10 +292,11 @@ async function store(
     throw err;
   }
 
-  const { changed, dataset, source, rooms, comparing } = result;
+  const { changed, dataset, source, rooms, comparing, orphaned } = result;
   if (held.slot !== undefined) {
     app.delivery.settle(scopeKey, held.slot, () => {
       sendComparisonUpdated(app.io, comparing, { datasetId, datasetRevision: dataset.revision });
+      sendAnnotationsUpdated(app.io, orphaned);
       if (rooms.length === 0) return;
       if (changed) {
         app.io.to(rooms).emit("dataset:updated", {

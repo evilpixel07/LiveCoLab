@@ -1,6 +1,11 @@
 import {
   OP_RATE_LIMIT,
+  ANNOTATION_RATE_LIMIT,
   type AccessChangedPayload,
+  type AnnotationCreatedPayload,
+  type AnnotationDeletedPayload,
+  type AnnotationUpdatedPayload,
+  type CommentPayload,
   type ChartLevel,
   type ChartReplayPayload,
   type ComparisonUpdatedPayload,
@@ -24,6 +29,7 @@ import {
   userTokenBuckets,
   type OpTransactionLimits,
 } from "../ops/pipeline.js";
+import { registerAnnotationHandlers } from "../annotations/events.js";
 import { registerChartRoomHandlers } from "./chart-room.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
@@ -41,6 +47,12 @@ export interface ServerToClientEvents {
   "dataset:refresh_failed": (payload: DatasetRefreshFailedPayload) => void;
   "dataset:checked": (payload: DatasetCheckedPayload) => void;
   "comparison:updated": (payload: ComparisonUpdatedPayload) => void;
+  "annotation:created": (payload: AnnotationCreatedPayload) => void;
+  "annotation:updated": (payload: AnnotationUpdatedPayload) => void;
+  "annotation:deleted": (payload: AnnotationDeletedPayload) => void;
+  "comment:created": (payload: CommentPayload) => void;
+  "comment:updated": (payload: CommentPayload) => void;
+  "comment:deleted": (payload: CommentPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
@@ -48,6 +60,12 @@ export interface ClientToServerEvents {
   "chart:join": (payload: unknown, ack: unknown) => void;
   "chart:leave": (payload: unknown, ack: unknown) => void;
   "op:submit": (payload: unknown, ack: unknown) => void;
+  "annotation:create": (payload: unknown, ack: unknown) => void;
+  "annotation:update": (payload: unknown, ack: unknown) => void;
+  "annotation:delete": (payload: unknown, ack: unknown) => void;
+  "comment:create": (payload: unknown, ack: unknown) => void;
+  "comment:update": (payload: unknown, ack: unknown) => void;
+  "comment:delete": (payload: unknown, ack: unknown) => void;
 }
 
 /** What the handshake stores on each socket. */
@@ -171,6 +189,8 @@ export function attachSocketServer(
 
   const delivery = new OrderedDelivery();
   const allowUser = userTokenBuckets(OP_RATE_LIMIT);
+  // Annotations and comments draw from a bucket of their own, so they never slow down edits.
+  const allowAnnotation = userTokenBuckets(ANNOTATION_RATE_LIMIT);
   const inFlight = new InFlight();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
@@ -189,6 +209,16 @@ export function attachSocketServer(
       delivery,
       allowUser,
       transactionLimits: opTransactionLimits,
+      currentSession,
+      endSession,
+      inFlight,
+    });
+    registerAnnotationHandlers(socket, {
+      db,
+      io,
+      delivery,
+      log: app.log,
+      allowUser: allowAnnotation,
       currentSession,
       endSession,
       inFlight,

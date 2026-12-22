@@ -15,4 +15,12 @@ export const SOCKET_EVENT_ACCESS = {
   "chart:leave": "self",
   // Checked again inside the operation's transaction, against the current stored state.
   "op:submit": "chart.edit",
+  // Annotations and comments (annotations/model.ts): checked inside the change's transaction,
+  // against the stored chart, annotation, or comment the event names.
+  "annotation:create": "annotation.create",
+  "annotation:update": "annotation.resolve",
+  "annotation:delete": "annotation.resolve",
+  "comment:create": "comment.create",
+  "comment:update": "comment.editOwn",
+  "comment:delete": "comment.deleteOwn",
 } as const satisfies Record<keyof ClientToServerEvents, PermissionAction | RouteAccess>;

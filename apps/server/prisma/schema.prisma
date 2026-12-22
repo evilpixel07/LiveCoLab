@@ -31,6 +31,8 @@ model User {
   chartAccess       ChartAccess[]
   importReports     ImportReport[]
   pendingUploads    PendingUpload[]
+  annotations       Annotation[]
+  comments          Comment[]
 
   @@map("users")
 }
@@ -204,12 +206,15 @@ model Chart {
   sharedFiltersRevision Int           @default(0) @map("shared_filters_revision")
   /// The same for the dataset comparison.
   comparisonRevision    Int           @default(0) @map("comparison_revision")
+  /// The number of the chart's last annotation; numbers are never reused (PRD D54).
+  annotationSeq         Int           @default(0) @map("annotation_seq")
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
   restricted            Boolean       @default(false)
   createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   operations            Operation[]
   access                ChartAccess[]
+  annotations           Annotation[]
 
   @@index([workspaceId])
   @@map("charts")
@@ -421,4 +426,65 @@ model ApiCache {
   @@id([provider, paramsHash])
   @@index([expiresAt])
   @@map("api_cache")
+}
+
+/// Open, or resolved; an orphaned annotation keeps either (PRD D54).
+enum AnnotationStatus {
+  open
+  resolved
+
+  @@map("annotation_status")
+}
+
+/// A numbered marker on one point, category, or region of a chart, with a comment thread
+/// (EXP-05, ARCHITECTURE.md section 8).
+model Annotation {
+  id          String           @id @default(uuid()) @db.Uuid
+  chartId     String           @map("chart_id") @db.Uuid
+  chart       Chart            @relation(fields: [chartId], references: [id], onDelete: Cascade)
+  /// Copied from the chart, so a lookup never needs the client to say which workspace.
+  workspaceId String           @map("workspace_id") @db.Uuid
+  /// The dataset the chart used when the annotation was made: its point or category is a row or
+  /// value there. A chart that switches to another dataset orphans it.
+  datasetId   String           @map("dataset_id") @db.Uuid
+  /// Per chart from 1 (`charts.annotation_seq`).
+  number      Int
+  /// `{kind: "point", rowId, seriesKey}`, `{kind: "category", columnId, value, seriesKey}`, or
+  /// `{kind: "region", axis, from, to}`.
+  anchor      Json
+  status      AnnotationStatus @default(open)
+  /// Its point or category is gone ("Target removed"). Set in the transaction that removes it.
+  orphaned    Boolean          @default(false)
+  /// Advances on every change to its status or orphaned flag, so a client keeps the newest
+  /// whichever path sent it.
+  version     Int              @default(1)
+  authorId    String           @map("author_id") @db.Uuid
+  author      User             @relation(fields: [authorId], references: [id])
+  /// The position of the thread's last comment.
+  commentSeq  Int              @default(0) @map("comment_seq")
+  createdAt   DateTime         @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt   DateTime         @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  comments    Comment[]
+
+  @@unique([chartId, number])
+  @@index([datasetId])
+  @@map("annotations")
+}
+
+/// One comment in an annotation's thread. A deleted comment keeps its place with its text cleared.
+model Comment {
+  id           String     @id @default(uuid()) @db.Uuid
+  annotationId String     @map("annotation_id") @db.Uuid
+  annotation   Annotation @relation(fields: [annotationId], references: [id], onDelete: Cascade)
+  /// Its place in the thread, from 1, in commit order.
+  position     Int
+  authorId     String     @map("author_id") @db.Uuid
+  author       User       @relation(fields: [authorId], references: [id])
+  body         String
+  createdAt    DateTime   @default(now()) @map("created_at") @db.Timestamptz(3)
+  editedAt     DateTime?  @map("edited_at") @db.Timestamptz(3)
+  deletedAt    DateTime?  @map("deleted_at") @db.Timestamptz(3)
+
+  @@unique([annotationId, position])
+  @@map("comments")
 }

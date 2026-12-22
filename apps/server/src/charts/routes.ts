@@ -10,11 +10,13 @@ import {
   mappingIssues,
   type DatasetColumn,
   type DatasetResource,
+  type AnnotationSummary,
   type MappingIssue,
   type ChartType,
   type UserPrincipal,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
+import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
@@ -265,7 +267,12 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
       const userId = session.user.id;
       const scopeKey = `chart:${chartId}`;
       const held: { slot?: DeliverySlot; ended?: boolean } = {};
-      let result: { chart: unknown; datasetRevision: number | null; mappings: MappingIssue[] };
+      let result: {
+        chart: unknown;
+        datasetRevision: number | null;
+        mappings: MappingIssue[];
+        orphaned: AnnotationSummary[];
+      };
       try {
         result = await db.$transaction(async (tx) => {
           const [locked] = await tx.$queryRaw<{ dataset_id: string }[]>`
@@ -311,7 +318,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
               where: { id: chartId },
               select: summarySelect,
             });
-            return { chart, datasetRevision: null, mappings };
+            return { chart, datasetRevision: null, mappings, orphaned: [] };
           }
           if (held.ended === true) throw new Refused(503, { error: "unavailable" });
           held.slot = app.delivery.reserve(scopeKey);
@@ -325,7 +332,9 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
             data: { datasetId, revision: { increment: 1 } },
             select: summarySelect,
           });
-          return { chart, datasetRevision: target.revision, mappings };
+          // Its points and categories were in the other dataset (PRD D54).
+          const orphaned = await orphanAnnotations(tx, { kind: "chart", chartId });
+          return { chart, datasetRevision: target.revision, mappings, orphaned };
         });
       } catch (err) {
         // Rolled back: release the place in the delivery order without sending anything.
@@ -334,7 +343,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
         if (err instanceof Refused) return reply.code(err.status).send(err.body);
         throw err;
       }
-      const { chart, datasetRevision, mappings } = result;
+      const { chart, datasetRevision, mappings, orphaned } = result;
       if (held.slot !== undefined && datasetRevision !== null) {
         app.delivery.settle(scopeKey, held.slot, () => {
           app.io.to(chartRoom(chartId)).emit("dataset:updated", {
@@ -343,6 +352,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
             reason: "switch",
             chartId,
           });
+          sendAnnotationsUpdated(app.io, orphaned);
         });
       }
       return { chart, mappings };
