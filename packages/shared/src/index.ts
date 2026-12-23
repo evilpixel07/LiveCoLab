@@ -380,3 +380,16 @@ export {
   type VersionPreview,
   type VersionSummary,
 } from "./versions.js";
+export {
+  SHARE_LINK_AUDIENCES,
+  SHARE_LINK_EXPIRY_DAYS,
+  SHARE_LINK_NAME_MAX_LENGTH,
+  SHARE_LINK_STATUSES,
+  SHARE_LINK_TYPES,
+  shareLinkCreateBodySchema,
+  shareLinkCreatedResponseSchema,
+  shareLinkListResponseSchema,
+  shareLinkSummarySchema,
+  shareTokenSchema,
+  type ShareLinkSummary,
+} from "./shareLinks.js";

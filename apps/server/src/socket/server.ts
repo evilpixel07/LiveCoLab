@@ -47,13 +47,20 @@ import {
 } from "../versions/checkpoints.js";
 import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
 import { registerPresenceHandlers } from "./presence.js";
-import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
+import {
+  SESSION_SWEEP_INTERVAL_MS,
+  createRevocation,
+  type Revocation,
+  VIEW_NAMESPACE,
+} from "./revocation.js";
 
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
 export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
   "chart:replay": (replay: ChartReplayPayload) => void;
   "session:revoked": (payload: Record<string, never>) => void;
+  /** To viewers in `VIEW_NAMESPACE`: their share link or embed was revoked or expired. */
+  "share:revoked": (payload: Record<string, never>) => void;
   /** This instance is shutting down; reconnect (to the new instance after a deploy). */
   "server:shutdown": (payload: Record<string, never>) => void;
   "access:changed": (payload: AccessChangedPayload) => void;
@@ -282,11 +289,18 @@ export function attachSocketServer(
     });
   });
 
+  // Refused until shared pages can join with a link's token.
+  io.of(VIEW_NAMESPACE).use((_socket, next) => next(new Error("unavailable")));
+
   const realtime = createRevocation({ io, db });
   // Sessions that expire, rather than log out, have no event to react to, so a timer finds them.
+  // Share links that expire are found the same way.
   const sweep = setInterval(() => {
     realtime.sweepEndedSessions().catch((err: unknown) => {
       app.log.error({ err }, "socket session sweep failed");
+    });
+    realtime.sweepEndedShareLinks().catch((err: unknown) => {
+      app.log.error({ err }, "share link sweep failed");
     });
   }, sessionSweepIntervalMs);
   sweep.unref();

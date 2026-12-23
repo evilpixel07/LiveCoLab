@@ -32,6 +32,7 @@ import { workspaceRoutes } from "./workspaces/routes.js";
 import type { BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import type { CheckpointThresholds } from "./versions/checkpoints.js";
 import { forceVersions } from "./versions/model.js";
+import { shareLinkRoutes } from "./share/routes.js";
 import { versionRoutes } from "./versions/routes.js";
 import { importConfirmRoutes } from "./import/confirm.js";
 import { apiSourceRoutes } from "./connectors/routes.js";
@@ -57,6 +58,8 @@ export interface AppOptions {
   inviteRateLimit?: RateLimit;
   /** Overrides invite creations per admin. Default: `INVITE_CREATE_LIMIT`. */
   inviteCreateLimit?: { burst: number; perSecond: number };
+  /** Overrides the per-admin limit on new share links. Default: `SHARE_LINK_CREATE_LIMIT`. */
+  shareLinkCreateLimit?: { burst: number; perSecond: number };
   /** Overrides file uploads per user. Default: `UPLOAD_RATE_LIMIT` (10 an hour). */
   uploadLimit?: { burst: number; perSecond: number };
   /** The API providers to call. Default: `PROVIDERS`. Tests use providers on a mock server. */
@@ -224,6 +227,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(annotationRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(versionRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(
+    shareLinkRoutes({
+      db: options.db,
+      appOrigin: options.appOrigin,
+      ...(options.shareLinkCreateLimit === undefined
+        ? {}
+        : { createLimit: options.shareLinkCreateLimit }),
+    }),
+    { prefix: "/api" },
+  );
   await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(
     importRoutes({

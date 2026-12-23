@@ -27,6 +27,7 @@ model User {
   createdWorkspaces Workspace[]
   createdInvites    Invite[]        @relation("InviteCreatedBy")
   usedInvites       Invite[]        @relation("InviteUsedBy")
+  shareLinks        ShareLink[]
   operations        Operation[]
   chartAccess       ChartAccess[]
   importReports     ImportReport[]
@@ -230,6 +231,7 @@ model Chart {
   /// Who made them, in the order they first did.
   versionAuthorIds      String[]       @default([]) @map("version_author_ids") @db.Uuid
   versions              ChartVersion[]
+  shareLinks            ShareLink[]
 
   @@index([workspaceId])
   @@index([datasetId])
@@ -259,6 +261,45 @@ model ChartAccess {
   @@id([chartId, userId])
   @@index([userId])
   @@map("chart_access")
+}
+
+/// A link to the shared page (`/s/:token`) or an embed on another site (`/embed/:token`).
+enum ShareLinkType {
+  link
+  embed
+
+  @@map("share_link_type")
+}
+
+/// `public`: anyone with the link. `members`: signed-in people who may view the chart anyway.
+enum ShareLinkAudience {
+  public
+  members
+
+  @@map("share_link_audience")
+}
+
+/// A share link or embed of one chart (COL-05, PRD D61). It belongs to the chart, so it outlives
+/// its creator's role, membership, and account. Its workspace is the chart's.
+model ShareLink {
+  id          String            @id @default(uuid()) @db.Uuid
+  chartId     String            @map("chart_id") @db.Uuid
+  chart       Chart             @relation(fields: [chartId], references: [id], onDelete: Cascade)
+  type        ShareLinkType
+  /// Embeds are always `public` (a check in the database).
+  audience    ShareLinkAudience
+  name        String?
+  /// SHA-256 of the token, hex encoded. The link with the raw token is shown to the admin once.
+  tokenHash   String            @unique @map("token_hash")
+  /// Null: works until it is revoked.
+  expiresAt   DateTime?         @map("expires_at") @db.Timestamptz(3)
+  revokedAt   DateTime?         @map("revoked_at") @db.Timestamptz(3)
+  createdById String?           @map("created_by") @db.Uuid
+  createdBy   User?             @relation(fields: [createdById], references: [id], onDelete: SetNull)
+  createdAt   DateTime          @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@index([chartId])
+  @@map("share_links")
 }
 
 /// What an operation's revision counts: the chart's settings or its dataset's data.

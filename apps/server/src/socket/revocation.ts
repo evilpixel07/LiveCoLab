@@ -2,6 +2,7 @@ import type { ChartLevel } from "@livecolab/shared";
 import { SESSION_IDLE_TTL_MS } from "../auth/session.js";
 import { ChatRefused, chatRoom, chatWorkspaces, checkChat } from "../chat/model.js";
 import type { Db } from "../db.js";
+import { activeShareLink } from "../share/model.js";
 import { chartRoom, chartViewAccess, leaveChart } from "./chart-room.js";
 import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from "./server.js";
 
@@ -11,6 +12,15 @@ import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from 
  * cuts its sockets off within this interval.
  */
 export const SESSION_SWEEP_INTERVAL_MS = 30 * 1000;
+
+/** Where viewers of share links and embeds connect (ARCHITECTURE.md section 9). */
+export const VIEW_NAMESPACE = "/view";
+
+/** The room, in `VIEW_NAMESPACE`, of everyone viewing through one share link or embed. */
+const SHARE_ROOM = "share:";
+export function shareRoom(shareLinkId: string): string {
+  return `${SHARE_ROOM}${shareLinkId}`;
+}
 
 /** Whose access changed: one user, every member of one workspace, or everyone on one chart. */
 export type AccessScope = { userId: string } | { workspaceId: string } | { chartId: string };
@@ -37,6 +47,13 @@ export interface Revocation {
   recheckChat(userId: string): Promise<void>;
   /** Ends the sessions of connected sockets that were revoked or expired. Runs on a timer. */
   sweepEndedSessions(now?: Date): Promise<void>;
+  /**
+   * Tells everyone viewing through the share link or embed `share:revoked` and disconnects them.
+   * Call only after the revocation has committed.
+   */
+  endShareLink(shareLinkId: string): void;
+  /** Ends the links with viewers that expired, were revoked, or are gone. Runs on a timer. */
+  sweepEndedShareLinks(now?: Date): Promise<void>;
 }
 
 /**
@@ -162,5 +179,31 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     }
   }
 
-  return { endSession, recomputeChartAccess, recheckChat, sweepEndedSessions };
+  function endShareLink(shareLinkId: string): void {
+    const viewers = io.of(VIEW_NAMESPACE).in(shareRoom(shareLinkId));
+    viewers.emit("share:revoked", {});
+    viewers.disconnectSockets(true);
+  }
+
+  async function sweepEndedShareLinks(now = new Date()): Promise<void> {
+    const viewed = [...io.of(VIEW_NAMESPACE).adapter.rooms.keys()]
+      .filter((room) => room.startsWith(SHARE_ROOM))
+      .map((room) => room.slice(SHARE_ROOM.length));
+    if (viewed.length === 0) return;
+    const active = await db.shareLink.findMany({
+      where: { id: { in: viewed }, ...activeShareLink(now) },
+      select: { id: true },
+    });
+    const stillActive = new Set(active.map((link) => link.id));
+    for (const id of viewed) if (!stillActive.has(id)) endShareLink(id);
+  }
+
+  return {
+    endSession,
+    recomputeChartAccess,
+    recheckChat,
+    sweepEndedSessions,
+    endShareLink,
+    sweepEndedShareLinks,
+  };
 }
