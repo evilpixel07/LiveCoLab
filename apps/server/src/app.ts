@@ -29,7 +29,9 @@ import type { OpTransactionLimits } from "./ops/pipeline.js";
 import { attachSocketServer } from "./socket/server.js";
 import { annotationRoutes } from "./annotations/routes.js";
 import { workspaceRoutes } from "./workspaces/routes.js";
-import { noCheckpointYet, type BeforeDatasetReplace } from "./datasets/replaceHook.js";
+import type { BeforeDatasetReplace } from "./datasets/replaceHook.js";
+import type { CheckpointThresholds } from "./versions/checkpoints.js";
+import { forceVersions } from "./versions/model.js";
 import { importConfirmRoutes } from "./import/confirm.js";
 import { apiSourceRoutes } from "./connectors/routes.js";
 import type { FetchLimits } from "./connectors/fetch.js";
@@ -70,6 +72,8 @@ export interface AppOptions {
   opTransactionLimits?: OpTransactionLimits;
   /** Operations per chart and per dataset a reconnecting client may replay. Default: 1,000. */
   opRetention?: number;
+  /** Overrides when charts get automatic versions. Default: `DEFAULT_CHECKPOINTS`. */
+  checkpoints?: CheckpointThresholds;
   /**
    * Proxies in front of the server that append to `X-Forwarded-For` (`Config.trustProxyHops`).
    * `request.ip`, which keys the per-IP rate limits, is then that many entries from the right.
@@ -78,7 +82,7 @@ export interface AppOptions {
   trustProxyHops?: number;
   /**
    * Called before an import or API refresh replaces a dataset's data, or a chart switches
-   * datasets, inside that transaction (the forced checkpoint, T049). Default: does nothing yet.
+   * datasets, inside that transaction (the forced checkpoint). Default: `forceVersions`.
    */
   beforeDatasetReplace?: BeforeDatasetReplace;
   /** Called for every route as it is registered, so tests can walk the route registry. */
@@ -190,6 +194,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     sessionSweepIntervalMs: options.sessionSweepIntervalMs,
     opTransactionLimits: options.opTransactionLimits,
     opRetention: options.opRetention,
+    checkpoints: options.checkpoints,
   });
 
   await app.register(
@@ -213,7 +218,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
     { prefix: "/api" },
   );
-  const beforeDatasetReplace = options.beforeDatasetReplace ?? noCheckpointYet;
+  const beforeDatasetReplace = options.beforeDatasetReplace ?? forceVersions;
   await app.register(chartRoutes({ db: options.db, beforeDatasetReplace }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(annotationRoutes({ db: options.db }), { prefix: "/api" });

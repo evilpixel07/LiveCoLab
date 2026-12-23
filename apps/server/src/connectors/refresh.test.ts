@@ -15,6 +15,7 @@ import {
   type DatasetUpdatedPayload,
   type PipelineStep,
   type TableRow,
+  type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { Socket } from "socket.io-client";
 import { afterAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -26,6 +27,7 @@ import { readDatasetSnapshot } from "../datasets/snapshots.js";
 import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, injectWithCsrf } from "../test/http.js";
 import { listen, openSocket } from "../test/socket.js";
 import { uploadHelpers } from "../test/uploads.js";
+import { forceVersions } from "../versions/model.js";
 import { frankfurterProvider } from "./frankfurter.js";
 
 // Refreshing an API dataset (V-DATA-07-1 to V-DATA-07-4 server part): the Frankfurter connector
@@ -107,6 +109,7 @@ const app = await buildApp({
     });
     hookCalls.push({ change, revision });
     await duringReplace?.();
+    return forceVersions(tx, change);
   },
 });
 const url = await listen(app);
@@ -275,6 +278,39 @@ describe("a refresh that succeeds", () => {
     const next = await createSource(s.owner.session, s.owner.workspaceId);
     expect(next.source).toMatchObject({ fromCache: true, latestDate: "2026-12-17" });
     expect(requests).toBe(1);
+  });
+
+  it("saves a version of what each chart showed before new data replaces it", async () => {
+    const s = await scene();
+    const versions: VersionCreatedPayload[] = [];
+    s.socket.on("chart:version_created", (version: VersionCreatedPayload) =>
+      versions.push(version),
+    );
+    published["2026-12-17"] = { USD: 1.07, GBP: 0.832 };
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
+    // Nothing had changed since the chart was created, which its first version recorded.
+    expect(await db.chartVersion.count({ where: { chartId: s.chartId } })).toBe(1);
+    await waitOut(s.dataset.id);
+    published["2026-12-18"] = { USD: 1.08, GBP: 0.833 };
+    delete published["2026-12-17"];
+    expect((await refresh(s.owner.session, s.dataset.id)).statusCode).toBe(200);
+    const forced = await db.chartVersion.findMany({
+      where: { chartId: s.chartId, number: { gt: 1 } },
+      include: { snapshot: { select: { rowCount: true, reason: true } } },
+    });
+    expect(forced).toMatchObject([
+      {
+        number: 2,
+        kind: "forced",
+        datasetRevision: 2,
+        authorIds: [s.owner.userId],
+        summary: { data: "refresh", settings: [] },
+        snapshot: { rowCount: 3, reason: "refresh" },
+      },
+    ]);
+    await vi.waitFor(() =>
+      expect(versions).toEqual([{ chartId: s.chartId, version: 2, kind: "forced", label: null }]),
+    );
   });
 
   it("tells charts that compare with the dataset, only when its data changed", async () => {

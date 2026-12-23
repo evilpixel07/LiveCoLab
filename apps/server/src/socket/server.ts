@@ -20,6 +20,7 @@ import {
   type OpRejectedPayload,
   type PresenceCursorEvent,
   type PresenceStatePayload,
+  type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { Server, type Socket } from "socket.io";
@@ -37,6 +38,12 @@ import {
 } from "../ops/pipeline.js";
 import { registerAnnotationHandlers } from "../annotations/events.js";
 import { registerChatHandlers, userWindowLimit } from "../chat/events.js";
+import {
+  DEFAULT_CHECKPOINTS,
+  createCheckpoints,
+  type Checkpoints,
+  type CheckpointThresholds,
+} from "../versions/checkpoints.js";
 import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
 import { registerPresenceHandlers } from "./presence.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
@@ -63,6 +70,7 @@ export interface ServerToClientEvents {
   "comment:deleted": (payload: CommentPayload) => void;
   "presence:state": (payload: PresenceStatePayload) => void;
   "presence:cursor": (payload: PresenceCursorEvent) => void;
+  "chart:version_created": (payload: VersionCreatedPayload) => void;
   "chat:message": (payload: ChatMessage) => void;
   "chat:closed": (payload: ChatClosedPayload) => void;
 }
@@ -107,6 +115,8 @@ declare module "fastify" {
      * A route that advances a revision reserves a slot while it holds the revision row lock.
      */
     delivery: OrderedDelivery;
+    /** Automatic versions of charts, and the first version of charts that have none. */
+    checkpoints: Checkpoints;
     /**
      * Starts a graceful shutdown of the real-time layer: refuses new connections, sends
      * `server:shutdown` to every socket, and resolves `true` once every operation received so far
@@ -133,6 +143,8 @@ export interface SocketServerOptions {
   opTransactionLimits?: OpTransactionLimits;
   /** Operations per scope a rejoin may replay. Default: `DEFAULT_OP_RETENTION` (1,000). */
   opRetention?: number;
+  /** When charts get automatic versions. Default: `DEFAULT_CHECKPOINTS`. */
+  checkpoints?: CheckpointThresholds;
 }
 
 /** The rooms a socket joins at connection, used to reach one session or every session of a user. */
@@ -158,6 +170,7 @@ export function attachSocketServer(
     sessionSweepIntervalMs = SESSION_SWEEP_INTERVAL_MS,
     opTransactionLimits = OP_TRANSACTION_LIMITS,
     opRetention = DEFAULT_OP_RETENTION,
+    checkpoints: thresholds = DEFAULT_CHECKPOINTS,
   }: SocketServerOptions,
 ) {
   // Set by `drainRealtime`: no new connections on an instance that is shutting down.
@@ -210,6 +223,7 @@ export function attachSocketServer(
   });
 
   const delivery = new OrderedDelivery();
+  const checkpoints = createCheckpoints({ db, io, log: app.log, thresholds });
   const allowUser = userTokenBuckets(OP_RATE_LIMIT);
   // Annotations and comments draw from a bucket of their own, so they never slow down edits.
   const allowAnnotation = userTokenBuckets(ANNOTATION_RATE_LIMIT);
@@ -232,6 +246,7 @@ export function attachSocketServer(
       io,
       log: app.log,
       delivery,
+      checkpoints,
       allowUser,
       transactionLimits: opTransactionLimits,
       currentSession,
@@ -284,6 +299,9 @@ export function attachSocketServer(
   app.decorate("io", io);
   app.decorate("realtime", realtime);
   app.decorate("delivery", delivery);
+  app.decorate("checkpoints", checkpoints);
+  // Before the caller closes the database.
+  app.addHook("onClose", () => checkpoints.close());
   app.decorate("drainRealtime", (timeoutMs: number) => {
     stopping = true;
     io.emit("server:shutdown", {});

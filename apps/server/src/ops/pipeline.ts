@@ -29,6 +29,8 @@ import type { InFlight } from "./in-flight.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { positionBetween } from "./positions.js";
+import type { Checkpoints } from "../versions/checkpoints.js";
+import { markChanged, type ChangedChart } from "../versions/model.js";
 
 /** How long an operation may wait for a pooled connection, and how long its transaction may run. */
 export interface OpTransactionLimits {
@@ -45,6 +47,8 @@ export interface OpPipelineDeps {
   log: FastifyBaseLogger;
   /** Shared by every socket, so each scope's operations go out in revision order. */
   delivery: OrderedDelivery;
+  /** Told how many changes each chart has gathered since its last version. */
+  checkpoints: Checkpoints;
   /** Shared by every socket, so each user has one operation budget on this instance. */
   allowUser: (userId: string) => boolean;
   transactionLimits: OpTransactionLimits;
@@ -195,7 +199,7 @@ async function applyChartOp(
   userId: string,
   workspaceId: string,
   afterLock: () => Promise<void>,
-): Promise<number> {
+): Promise<{ revision: number; changed: ChangedChart[] }> {
   // The row lock serializes every operation on this chart until commit.
   const [locked] = await tx.$queryRaw<
     {
@@ -223,10 +227,11 @@ async function applyChartOp(
   if (op.target === "comparison" && op.value !== null) {
     await assertComparable(tx, op.value.datasetId, userId, workspaceId);
   }
+  const changed = await markChanged(tx, { chartId: op.chartId }, userId);
   const where = { id: op.chartId };
   if (op.target === "title") {
     await tx.chart.update({ where, data: { title: op.value } });
-    return locked.revision;
+    return { revision: locked.revision, changed };
   }
   const stored = isJsonObject(locked.config) ? locked.config : {};
   const type = op.target === "type" ? op.value : locked.type;
@@ -245,7 +250,7 @@ async function applyChartOp(
       ...(config.comparison === stored.comparison ? {} : { comparisonRevision: locked.revision }),
     },
   });
-  return locked.revision;
+  return { revision: locked.revision, changed };
 }
 
 /**
@@ -412,10 +417,12 @@ async function deleteRow(
 async function applyDatasetOp(
   tx: Prisma.TransactionClient,
   op: DatasetOp,
+  userId: string,
   workspaceId: string,
   afterLock: () => Promise<void>,
 ): Promise<{
   revision: number;
+  changed: ChangedChart[];
   rooms: string[];
   comparing: string[];
   orphaned: AnnotationSummary[];
@@ -433,14 +440,16 @@ async function applyDatasetOp(
   await afterLock();
   if (locked.read_only) throw new OpRejected("invalid");
   const columns = storedColumnsSchema.parse(locked.columns);
+  // Every chart on the dataset shows the change (PRD D58).
+  const changed = await markChanged(tx, { datasetId }, userId);
   let orphaned: AnnotationSummary[] = [];
   if (op.kind === "setCell") orphaned = await setCell(tx, op, columns);
   else if (op.kind === "insertRow") await insertRow(tx, op, columns, locked.row_count);
   else orphaned = await deleteRow(tx, op);
-  const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
   return {
     revision: locked.revision,
-    rooms: charts.map((chart) => chartRoom(chart.id)),
+    changed,
+    rooms: changed.map((chart) => chartRoom(chart.id)),
     comparing: await comparisonRooms(tx, datasetId),
     orphaned,
   };
@@ -451,6 +460,8 @@ type Committed =
   | {
       duplicate: false;
       revision: number;
+      /** Charts the change shows on, with their changes since their last version. */
+      changed: ChangedChart[];
       rooms: string[];
       /** Charts comparing with the changed dataset. */
       comparing: string[];
@@ -515,19 +526,19 @@ async function commitOperation(
         }
         return { duplicate: true, revision: original.revision };
       }
-      const { revision, rooms, comparing, orphaned } =
+      const { revision, changed, rooms, comparing, orphaned } =
         op.scope === "chart"
           ? {
-              revision: await applyChartOp(tx, op, userId, workspaceId, afterLock),
+              ...(await applyChartOp(tx, op, userId, workspaceId, afterLock)),
               rooms: [chartRoom(op.chartId)],
               comparing: [],
               orphaned: [],
             }
-          : await applyDatasetOp(tx, op, workspaceId, afterLock);
+          : await applyDatasetOp(tx, op, userId, workspaceId, afterLock);
       await tx.operation.update({ where: { opId: op.opId }, data: { revision } });
       // Reserved by the lock statement, which every path to here ran.
       const slot = held.slot as DeliverySlot;
-      return { duplicate: false, revision, rooms, comparing, orphaned, slot };
+      return { duplicate: false, revision, changed, rooms, comparing, orphaned, slot };
     }, limits);
   } catch (err) {
     // Rolled back: release the place in the delivery order without sending anything.
@@ -562,6 +573,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
     io,
     log,
     delivery,
+    checkpoints,
     allowUser,
     transactionLimits,
     currentSession,
@@ -599,6 +611,9 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         reject("forbidden");
         return;
       }
+      await checkpoints.ensureStarted(
+        op.scope === "chart" ? { chartId: op.chartId } : { datasetId: op.target.datasetId },
+      );
       const committed = await commitOperation(
         db,
         delivery,
@@ -613,6 +628,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         reply({ ok: true, opId: op.opId, revision });
         return;
       }
+      checkpoints.changed(committed.changed);
       const applied = {
         opId: op.opId,
         scope: op.scope,

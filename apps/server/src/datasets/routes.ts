@@ -24,6 +24,7 @@ import {
 } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
+import { markChanged } from "../versions/model.js";
 import { copyPipeline } from "./copy.js";
 import { writeDatasetSnapshot } from "./snapshots.js";
 
@@ -246,6 +247,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
           rooms: string[];
           comparing: string[];
         };
+        await app.checkpoints.ensureStarted({ datasetId });
         try {
           result = await db.$transaction(async (tx) => {
             const [locked] = await tx.$queryRaw<
@@ -282,6 +284,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
             }
             if (held.ended === true) throw new Refused(503, { error: "unavailable" });
             held.slot = app.delivery.reserve(scopeKey);
+            const charts = await markChanged(tx, { datasetId }, session.user.id);
             const updated = await tx.dataset.update({
               where: { id: datasetId },
               data: {
@@ -291,7 +294,6 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
               },
               select: { revision: true, pipelineVersion: true },
             });
-            const charts = await tx.chart.findMany({ where: { datasetId }, select: { id: true } });
             return {
               pipelineVersion: updated.pipelineVersion,
               datasetRevision: updated.revision,

@@ -202,6 +202,7 @@ export function apiSourceRoutes({
         const answer = await refreshApiSource(
           { app, db, providers, fetchLimits, refreshIntervalMs, beforeDatasetReplace },
           resource,
+          session.user.id,
           // Checked again before the new data is written, like every other dataset write.
           async (tx) => (await authorize(tx, session.user.id, "apiSource.refresh", resource)).ok,
         );

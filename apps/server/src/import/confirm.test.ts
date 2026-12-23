@@ -41,6 +41,7 @@ const app = await buildApp({
     });
     hookCalls.push({ change, ...dataset });
     if (failHook) throw new Error("checkpoint failed");
+    return [];
   },
 });
 const url = await listen(app);

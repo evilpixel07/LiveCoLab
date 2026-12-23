@@ -193,34 +193,45 @@ model DatasetRow {
 }
 
 model Chart {
-  id                    String        @id @default(uuid()) @db.Uuid
-  workspaceId           String        @map("workspace_id") @db.Uuid
-  workspace             Workspace     @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
-  datasetId             String        @map("dataset_id") @db.Uuid
+  id                    String         @id @default(uuid()) @db.Uuid
+  workspaceId           String         @map("workspace_id") @db.Uuid
+  workspace             Workspace      @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  datasetId             String         @map("dataset_id") @db.Uuid
   /// NoAction is checked at the end of the statement, so deleting a workspace removes its charts
   /// and datasets together, while a dataset that a chart uses cannot be deleted on its own.
-  dataset               Dataset       @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
+  dataset               Dataset        @relation(fields: [datasetId, workspaceId], references: [id, workspaceId], onDelete: NoAction)
   title                 String
   type                  ChartType
   config                Json
   /// Assigned by the server only; starts at 0 and advances by 1 per committed chart operation.
-  revision              Int           @default(0)
+  revision              Int            @default(0)
   /// The revision that last changed the shared filters. Set by everything that changes them; a
   /// save based on an earlier revision is refused.
-  sharedFiltersRevision Int           @default(0) @map("shared_filters_revision")
+  sharedFiltersRevision Int            @default(0) @map("shared_filters_revision")
   /// The same for the dataset comparison.
-  comparisonRevision    Int           @default(0) @map("comparison_revision")
+  comparisonRevision    Int            @default(0) @map("comparison_revision")
   /// The number of the chart's last annotation; numbers are never reused (PRD D54).
-  annotationSeq         Int           @default(0) @map("annotation_seq")
+  annotationSeq         Int            @default(0) @map("annotation_seq")
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
-  restricted            Boolean       @default(false)
-  createdAt             DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt             DateTime      @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
+  restricted            Boolean        @default(false)
+  createdAt             DateTime       @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt             DateTime       @default(now()) @updatedAt @map("updated_at") @db.Timestamptz(3)
   operations            Operation[]
   access                ChartAccess[]
   annotations           Annotation[]
+  /// The number of the chart's newest version; 0 before its first.
+  versionSeq            Int            @default(0) @map("version_seq")
+  /// Committed changes to the chart or its data since that version, and when the last one was;
+  /// null when there is none.
+  opsSinceVersion       Int            @default(0) @map("ops_since_version")
+  lastOpAt              DateTime?      @map("last_op_at") @db.Timestamptz(3)
+  /// Who made them, in the order they first did.
+  versionAuthorIds      String[]       @default([]) @map("version_author_ids") @db.Uuid
+  versions              ChartVersion[]
 
   @@index([workspaceId])
+  @@index([datasetId])
+  @@index([lastOpAt])
   @@map("charts")
 }
 
@@ -317,6 +328,7 @@ model DatasetSnapshot {
   rowCount  Int                   @map("row_count")
   reason    DatasetSnapshotReason
   createdAt DateTime              @default(now()) @map("created_at") @db.Timestamptz(3)
+  versions  ChartVersion[]
 
   @@id([datasetId, revision])
   @@map("dataset_snapshots")
@@ -510,4 +522,48 @@ model ChatMessage {
   @@unique([workspaceId, seq])
   @@unique([workspaceId, authorId, clientMsgId])
   @@map("chat_messages")
+}
+
+/// Why a version was saved (`VERSION_KINDS` in shared).
+enum VersionKind {
+  auto
+  named
+  forced
+  restore
+
+  @@map("version_kind")
+}
+
+/// A checkpoint of a chart: its settings and, through the snapshot, its exact data (COL-03).
+model ChartVersion {
+  id                  String          @id @default(uuid()) @db.Uuid
+  chartId             String          @map("chart_id") @db.Uuid
+  chart               Chart           @relation(fields: [chartId], references: [id], onDelete: Cascade)
+  /// Per chart from 1 (`charts.version_seq`).
+  number              Int
+  kind                VersionKind
+  /// The name an editor gave it; null unless `named`.
+  label               String?
+  title               String
+  type                ChartType
+  config              Json
+  chartRevision       Int             @map("chart_revision")
+  datasetId           String          @map("dataset_id") @db.Uuid
+  datasetRevision     Int             @map("dataset_revision")
+  /// The database refuses a version without its data. NoAction is checked at the end of the
+  /// statement, so deleting a workspace still removes both.
+  snapshot            DatasetSnapshot @relation(fields: [datasetId, datasetRevision], references: [datasetId, revision], onDelete: NoAction)
+  /// The dataset's transformation steps, which its snapshot does not hold.
+  pipeline            Json
+  /// Who changed the chart since the version before, in the order they first did.
+  authorIds           String[]        @map("author_ids") @db.Uuid
+  /// `VersionSummary` in shared.
+  summary             Json
+  /// The version a `restore` went back to.
+  restoredFromVersion Int?            @map("restored_from_version")
+  createdAt           DateTime        @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([chartId, number])
+  @@index([datasetId, datasetRevision])
+  @@map("chart_versions")
 }

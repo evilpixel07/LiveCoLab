@@ -14,6 +14,7 @@ import {
   type MappingIssue,
   type ChartType,
   type UserPrincipal,
+  type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
@@ -21,6 +22,7 @@ import { fieldErrors } from "../auth/routes.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
+import type { Prisma } from "../generated/prisma/client.js";
 import type { DeliverySlot } from "../ops/ordered-delivery.js";
 import { authorize, permissionGuard, workspaceLoader } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
@@ -29,6 +31,8 @@ import { chartLoader, chartOverrides, loadChartResource } from "./access.js";
 import { readChartComparison } from "./comparison.js";
 import { readChartSnapshot } from "./snapshot.js";
 import { positionKey } from "../datasets/rows.js";
+import { sendVersionsCreated } from "../versions/checkpoints.js";
+import { lockDataset, markChanged, saveVersion } from "../versions/model.js";
 
 export interface ChartRoutesOptions {
   db: Db;
@@ -41,6 +45,11 @@ const FORBIDDEN = { error: "forbidden" } as const;
 const NO_DATASET = {
   error: "invalid_input",
   fields: { datasetId: "Choose a dataset in this workspace." },
+} as const;
+
+const SWITCHED_MEANWHILE = {
+  error: "dataset_changed",
+  message: "Someone else just switched this chart’s dataset. Check it and try again.",
 } as const;
 
 /** What the overview list shows for a chart. */
@@ -113,6 +122,20 @@ function sampleDataset(type: ChartType) {
     rows: sampleRows(SAMPLE_DATA.map((row) => ({ [month]: row.month, [visits]: row.visits }))),
     config: { encoding: { x: month, y: [visits] } },
   };
+}
+
+/** Creates a chart with version 1, its starting state, by the person who made it (PRD D58). */
+async function startHistory(
+  tx: Prisma.TransactionClient,
+  userId: string,
+  data: Prisma.ChartUncheckedCreateInput,
+) {
+  const chart = await tx.chart.create({
+    data: { ...data, versionAuthorIds: [userId] },
+    select: summarySelect,
+  });
+  await saveVersion(tx, chart.id, "auto", "created");
+  return chart;
 }
 
 export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
@@ -195,9 +218,14 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
               select: { id: true, name: true },
             });
             if (existing === null) return NO_DATASET;
-            return tx.chart.create({
-              data: { workspaceId, datasetId, title: title ?? existing.name, type, config: {} },
-              select: summarySelect,
+            // Its first version records the data as it is now.
+            await lockDataset(tx, datasetId);
+            return startHistory(tx, session.user.id, {
+              workspaceId,
+              datasetId,
+              title: title ?? existing.name,
+              type,
+              config: {},
             });
           }
           const dataset = await tx.dataset.create({
@@ -213,15 +241,12 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
           });
           // Revision 1 is restorable from the start.
           await writeDatasetSnapshot(tx, dataset.id, "created");
-          return tx.chart.create({
-            data: {
-              workspaceId,
-              datasetId: dataset.id,
-              title: title ?? DEFAULT_CHART_TITLES[type],
-              type,
-              config: sample.config,
-            },
-            select: summarySelect,
+          return startHistory(tx, session.user.id, {
+            workspaceId,
+            datasetId: dataset.id,
+            title: title ?? DEFAULT_CHART_TITLES[type],
+            type,
+            config: sample.config,
           });
         });
         if (chart === FORBIDDEN) return reply.code(403).send(FORBIDDEN);
@@ -272,9 +297,15 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
         datasetRevision: number | null;
         mappings: MappingIssue[];
         orphaned: AnnotationSummary[];
+        versions: VersionCreatedPayload[];
       };
       try {
         result = await db.$transaction(async (tx) => {
+          // The dataset it leaves first, then the chart: the order every checkpoint locks them in.
+          const [leaving] = await tx.$queryRaw<{ dataset_id: string }[]>`
+            SELECT c.dataset_id FROM charts AS c JOIN datasets AS d ON d.id = c.dataset_id
+            WHERE c.id = ${chartId}::uuid AND c.workspace_id = ${workspaceId}::uuid
+            FOR SHARE OF d`;
           const [locked] = await tx.$queryRaw<{ dataset_id: string }[]>`
             SELECT dataset_id FROM charts
             WHERE id = ${chartId}::uuid AND workspace_id = ${workspaceId}::uuid
@@ -318,15 +349,20 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
               where: { id: chartId },
               select: summarySelect,
             });
-            return { chart, datasetRevision: null, mappings, orphaned: [] };
+            return { chart, datasetRevision: null, mappings, orphaned: [], versions: [] };
+          }
+          // Someone else switched it while this waited for the chart.
+          if (locked.dataset_id !== leaving?.dataset_id) {
+            throw new Refused(409, SWITCHED_MEANWHILE);
           }
           if (held.ended === true) throw new Refused(503, { error: "unavailable" });
           held.slot = app.delivery.reserve(scopeKey);
-          await beforeDatasetReplace(tx, {
+          const versions = await beforeDatasetReplace(tx, {
             datasetId: locked.dataset_id,
             chartIds: [chartId],
             reason: "switch",
           });
+          await markChanged(tx, { chartId }, userId);
           const chart = await tx.chart.update({
             where: { id: chartId },
             data: { datasetId, revision: { increment: 1 } },
@@ -334,7 +370,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
           });
           // Its points and categories were in the other dataset (PRD D54).
           const orphaned = await orphanAnnotations(tx, { kind: "chart", chartId });
-          return { chart, datasetRevision: target.revision, mappings, orphaned };
+          return { chart, datasetRevision: target.revision, mappings, orphaned, versions };
         });
       } catch (err) {
         // Rolled back: release the place in the delivery order without sending anything.
@@ -343,9 +379,10 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
         if (err instanceof Refused) return reply.code(err.status).send(err.body);
         throw err;
       }
-      const { chart, datasetRevision, mappings, orphaned } = result;
+      const { chart, datasetRevision, mappings, orphaned, versions } = result;
       if (held.slot !== undefined && datasetRevision !== null) {
         app.delivery.settle(scopeKey, held.slot, () => {
+          sendVersionsCreated(app.io, versions);
           app.io.to(chartRoom(chartId)).emit("dataset:updated", {
             datasetId,
             datasetRevision,

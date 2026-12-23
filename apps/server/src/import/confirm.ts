@@ -20,6 +20,7 @@ import {
   type ImportIssue,
   type PreviewColumn,
   type WorkspaceResource,
+  type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -28,6 +29,8 @@ import { fieldErrors } from "../auth/routes.js";
 import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
+import { sendVersionsCreated } from "../versions/checkpoints.js";
+import { markChanged } from "../versions/model.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { DeliverySlot } from "../ops/ordered-delivery.js";
@@ -321,6 +324,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
           rooms: string[];
           comparing: string[];
           orphaned: AnnotationSummary[];
+          versions: VersionCreatedPayload[];
         };
         try {
           result = await db.$transaction(async (tx) => {
@@ -348,6 +352,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
             let datasetId: string;
             let name: string;
             let previous: DatasetColumn[] = [];
+            let versions: VersionCreatedPayload[] = [];
             let charts: { id: string; title: string; type: ChartType; config: Prisma.JsonValue }[] =
               [];
             if (replaceId === undefined) {
@@ -391,11 +396,12 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 orderBy: { createdAt: "asc" },
               });
               // Before anything changes, so each chart's checkpoint records what it showed.
-              await beforeDatasetReplace(tx, {
+              versions = await beforeDatasetReplace(tx, {
                 datasetId,
                 chartIds: charts.map((chart) => chart.id),
                 reason: "import",
               });
+              await markChanged(tx, { datasetId }, userId);
               await tx.datasetRow.deleteMany({ where: { datasetId } });
             }
 
@@ -467,6 +473,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
             });
             return {
               receipt,
+              versions,
               rooms: charts.map((chart) => chartRoom(chart.id)),
               comparing: replaceId === undefined ? [] : await comparisonRooms(tx, datasetId),
               // Replaced rows get new IDs: annotations on the old ones lose their target.
@@ -487,10 +494,11 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
           throw err;
         }
 
-        const { receipt, rooms, comparing, orphaned } = result;
+        const { receipt, rooms, comparing, orphaned, versions } = result;
         if (held.slot !== undefined) {
           const { id, revision } = receipt.body.dataset;
           app.delivery.settle(scopeKey, held.slot, () => {
+            sendVersionsCreated(app.io, versions);
             if (rooms.length > 0) {
               app.io.to(rooms).emit("dataset:updated", {
                 datasetId: id,

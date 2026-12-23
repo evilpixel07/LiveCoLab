@@ -35,6 +35,7 @@ const app = await buildApp({
   },
   webDistDir: hasWebBuild ? webDistDir : undefined,
   opRetention: config.opRetention,
+  checkpoints: config.checkpoints,
   trustProxyHops: config.trustProxyHops,
   apiProviders: config.testApiOrigin === undefined ? undefined : providersAt(config.testApiOrigin),
   apiRefreshIntervalMs: config.testApiRefreshIntervalMs,

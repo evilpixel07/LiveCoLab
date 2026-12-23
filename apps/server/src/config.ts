@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { EncryptionKey } from "./security/crypto.js";
+import { DEFAULT_CHECKPOINTS, type CheckpointThresholds } from "./versions/checkpoints.js";
 
 // A variable copied from .env.example with no value counts as unset.
 const emptyToUndefined = (value: unknown) => (value === "" ? undefined : value);
@@ -14,6 +15,8 @@ const envSchema = z.object({
   ),
   APP_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
   OP_RETENTION: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
+  CHECKPOINT_IDLE_MS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
+  CHECKPOINT_MAX_OPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
   TRUST_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).default(0)),
   DATA_ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
   TEST_API_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
@@ -52,6 +55,12 @@ export interface Config {
    * 1,000.
    */
   opRetention: number;
+  /**
+   * When a chart gets an automatic version: this long after its last change
+   * (`CHECKPOINT_IDLE_MS`; default 60 s), or after this many changes (`CHECKPOINT_MAX_OPS`;
+   * default 50).
+   */
+  checkpoints: CheckpointThresholds;
   /**
    * How many reverse proxies in front of the server append to `X-Forwarded-For`
    * (`TRUST_PROXY_HOPS`; default 0, so the header is ignored). The client IP is read that many
@@ -145,6 +154,10 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     databaseUrl: parsed.DATABASE_URL,
     appOrigin: parseAppOrigin(parsed.APP_ORIGIN, parsed.NODE_ENV),
     opRetention: parsed.OP_RETENTION ?? DEFAULT_OP_RETENTION,
+    checkpoints: {
+      idleMs: parsed.CHECKPOINT_IDLE_MS ?? DEFAULT_CHECKPOINTS.idleMs,
+      maxOps: parsed.CHECKPOINT_MAX_OPS ?? DEFAULT_CHECKPOINTS.maxOps,
+    },
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     testRegisterLimitPerHour: isTest ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
     testApiOrigin: isTest ? parseTestApiOrigin(parsed.TEST_API_ORIGIN) : undefined,

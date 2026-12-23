@@ -5,6 +5,7 @@ import {
   type AnnotationSummary,
   type ApiSourceStatus,
   type DatasetResource,
+  type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
@@ -12,6 +13,8 @@ import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.
 import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import type { Db } from "../db.js";
 import type { BeforeDatasetReplace } from "../datasets/replaceHook.js";
+import { sendVersionsCreated } from "../versions/checkpoints.js";
+import { markChanged } from "../versions/model.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
 import type { Prisma } from "../generated/prisma/client.js";
 import type { DeliverySlot } from "../ops/ordered-delivery.js";
@@ -87,6 +90,7 @@ export type RefreshAnswer =
 export async function refreshApiSource(
   deps: RefreshDeps,
   { datasetId }: DatasetResource,
+  userId: string,
   mayRefresh: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ): Promise<RefreshAnswer> {
   const { db, refreshIntervalMs } = deps;
@@ -103,7 +107,7 @@ export async function refreshApiSource(
       AND (refresh_id IS NULL OR refresh_expires_at <= now())`;
   if (claimed === 0) return refused(db, datasetId, interval);
   try {
-    return await runRefresh(deps, datasetId, refreshId, mayRefresh);
+    return await runRefresh(deps, datasetId, refreshId, userId, mayRefresh);
   } finally {
     // Already ended by a stored result; this covers a refusal or an unexpected error.
     await db.apiSource.updateMany({ where: { datasetId, refreshId }, data: CLAIM_ENDED });
@@ -134,6 +138,7 @@ async function runRefresh(
   deps: RefreshDeps,
   datasetId: string,
   refreshId: string,
+  userId: string,
   mayRefresh: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ): Promise<RefreshAnswer> {
   const { app, db, providers, fetchLimits } = deps;
@@ -158,7 +163,7 @@ async function runRefresh(
     );
     return fail(deps, datasetId, refreshId, loaded.failure);
   }
-  return store(deps, datasetId, refreshId, loaded.table, loaded.fetchedAt, mayRefresh);
+  return store(deps, datasetId, refreshId, loaded.table, loaded.fetchedAt, userId, mayRefresh);
 }
 
 /** Records why the refresh failed and tells the charts; the data stays as it is. */
@@ -201,6 +206,7 @@ async function store(
   refreshId: string,
   table: ProviderTable,
   fetchedAt: Date,
+  userId: string,
   mayRefresh: (tx: Prisma.TransactionClient) => Promise<boolean>,
 ): Promise<RefreshAnswer> {
   const scopeKey = `dataset:${datasetId}`;
@@ -212,6 +218,7 @@ async function store(
     rooms: string[];
     comparing: string[];
     orphaned: AnnotationSummary[];
+    versions: VersionCreatedPayload[];
   };
   try {
     result = await db.$transaction(async (tx) => {
@@ -231,13 +238,15 @@ async function store(
       const rows = rowsWithIds(columns, table.rows, previous);
       const changed =
         !isDeepStrictEqual(columns, locked.columns) || !sameRows(columns, previous, rows);
+      let versions: VersionCreatedPayload[] = [];
       if (changed) {
         // Before anything changes, so each chart's checkpoint records what it showed.
-        await beforeDatasetReplace(tx, {
+        versions = await beforeDatasetReplace(tx, {
           datasetId,
           chartIds: charts.map((chart) => chart.id),
           reason: "refresh",
         });
+        await markChanged(tx, { datasetId }, userId);
         await tx.datasetRow.deleteMany({ where: { datasetId } });
         await insertRows(tx, datasetId, rows);
         await tx.dataset.update({
@@ -280,6 +289,7 @@ async function store(
         comparing: changed ? await comparisonRooms(tx, datasetId) : [],
         // Rows keep their IDs by date; annotations on dates no longer served lose their target.
         orphaned: changed ? await orphanAnnotations(tx, { kind: "dataset", datasetId }) : [],
+        versions,
       };
     }, REFRESH_TRANSACTION_LIMITS);
   } catch (err) {
@@ -292,9 +302,10 @@ async function store(
     throw err;
   }
 
-  const { changed, dataset, source, rooms, comparing, orphaned } = result;
+  const { changed, dataset, source, rooms, comparing, orphaned, versions } = result;
   if (held.slot !== undefined) {
     app.delivery.settle(scopeKey, held.slot, () => {
+      sendVersionsCreated(app.io, versions);
       sendComparisonUpdated(app.io, comparing, { datasetId, datasetRevision: dataset.revision });
       sendAnnotationsUpdated(app.io, orphaned);
       if (rooms.length === 0) return;

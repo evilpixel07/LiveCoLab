@@ -359,3 +359,9 @@ export {
   type ChatSendAck,
   type ChatSendPayload,
 } from "./chat.js";
+export {
+  VERSION_KINDS,
+  type VersionCreatedPayload,
+  type VersionKind,
+  type VersionSummary,
+} from "./versions.js";
