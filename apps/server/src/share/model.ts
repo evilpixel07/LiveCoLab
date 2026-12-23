@@ -29,6 +29,7 @@ export const shareLinkSelect = {
   createdAt: true,
   expiresAt: true,
   revokedAt: true,
+  allowedOrigins: true,
   createdBy: { select: { id: true, displayName: true } },
 } satisfies Prisma.ShareLinkSelect;
 
@@ -41,6 +42,7 @@ function statusOf({ revokedAt, expiresAt }: StoredShareLink, now: Date) {
 
 export function shareLinkSummary(link: StoredShareLink, now: Date): ShareLinkSummary {
   const { id, type, audience, name, createdAt, createdBy, expiresAt, revokedAt } = link;
+  const { allowedOrigins } = link;
   return {
     id,
     type,
@@ -51,5 +53,6 @@ export function shareLinkSummary(link: StoredShareLink, now: Date): ShareLinkSum
     createdBy: createdBy === null ? null : { id: createdBy.id, name: createdBy.displayName },
     expiresAt: expiresAt?.toISOString() ?? null,
     revokedAt: revokedAt?.toISOString() ?? null,
+    allowedOrigins,
   };
 }

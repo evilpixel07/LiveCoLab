@@ -32,6 +32,7 @@ import { workspaceRoutes } from "./workspaces/routes.js";
 import type { BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import type { CheckpointThresholds } from "./versions/checkpoints.js";
 import { forceVersions } from "./versions/model.js";
+import { embedPageRoutes } from "./share/embedPage.js";
 import { SHARED_VIEW_RATE_LIMIT, publicChartRoutes } from "./share/publicRoutes.js";
 import { shareLinkRoutes } from "./share/routes.js";
 import { versionRoutes } from "./versions/routes.js";
@@ -274,6 +275,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   );
 
   const { webDistDir } = options;
+  await app.register(embedPageRoutes({ db: options.db, webDistDir }));
   if (webDistDir !== undefined) {
     await app.register(fastifyStatic, {
       root: webDistDir,
@@ -290,7 +292,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const isPageRequest = request.method === "GET" || request.method === "HEAD";
       if (isPageRequest && !isServerPath(path) && !looksLikeFile(path)) {
         // Whoever has a share link decides who else gets it, not a search engine.
-        if (/^\/(s|embed)\//.test(path)) void reply.header("x-robots-tag", "noindex");
+        if (path.startsWith("/s/")) void reply.header("x-robots-tag", "noindex");
         return reply.sendFile("index.html");
       }
       return reply.code(404).send({ statusCode: 404, error: "Not Found", message: "Not found" });

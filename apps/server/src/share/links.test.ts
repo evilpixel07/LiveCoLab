@@ -33,7 +33,7 @@ const PUBLIC = { type: "link", audience: "public" };
 
 function call(
   session: string,
-  method: "GET" | "POST" | "DELETE",
+  method: "GET" | "POST" | "PATCH" | "DELETE",
   url: string,
   payload?: object,
   server = app,
@@ -97,7 +97,11 @@ describe("creating a share link", () => {
 
   it("makes embeds, members links, and links that expire after the chosen days", async () => {
     const s = await scene("kinds");
-    const embed = await s.create({ type: "embed", audience: "public" });
+    const embed = await s.create({
+      type: "embed",
+      audience: "public",
+      allowedOrigins: ["https://a.example"],
+    });
     expect(embed.url.startsWith(`${TEST_APP_ORIGIN}/embed/`)).toBe(true);
     const members = await s.create({ type: "link", audience: "members", name: " " });
     expect(members.link).toMatchObject({ audience: "members", name: null });
@@ -113,7 +117,7 @@ describe("creating a share link", () => {
       {},
       { type: "link" },
       { type: "page", audience: "public" },
-      { type: "embed", audience: "members" },
+      { type: "embed", audience: "members", allowedOrigins: ["https://a.example"] },
       { ...PUBLIC, expiresInDays: 2 },
       { ...PUBLIC, expiresAt: "2030-01-01T00:00:00Z" },
       { ...PUBLIC, name: "n".repeat(81) },
@@ -170,6 +174,7 @@ describe("who may manage links", () => {
     const requests = [
       ["GET", s.path, undefined],
       ["POST", s.path, PUBLIC],
+      ["PATCH", `/api/share-links/${link.id}`, { allowedOrigins: ["https://a.example"] }],
       ["DELETE", `/api/share-links/${link.id}`, undefined],
     ] as const;
     for (const [method, url, payload] of requests) {

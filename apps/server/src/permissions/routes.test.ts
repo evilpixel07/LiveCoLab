@@ -90,7 +90,9 @@ const EXPECTED: Record<string, string> = {
   "PUT /api/charts/:id/access": "chart.manageAccess",
   "GET /api/charts/:id/share-links": "share.manage",
   "POST /api/charts/:id/share-links": "share.manage",
+  "PATCH /api/share-links/:linkId": "share.manage",
   "DELETE /api/share-links/:linkId": "share.manage",
+  "GET /embed/:token": "public",
   "GET /api/datasets/:id": "dataset.read",
   "GET /api/datasets/:id/rows": "dataset.read",
   "PUT /api/datasets/:id/pipeline": "dataset.pipeline",
@@ -111,6 +113,8 @@ const TOKEN_ROUTES = new Set([
   "GET /api/invites/:token",
   "POST /api/invites/:token/accept",
   "GET /api/public/:token/chart",
+  // The page only; it opens the chart through the route above.
+  "GET /embed/:token",
 ]);
 
 // Fastify also registers a HEAD route for each GET, with the same options and hooks.

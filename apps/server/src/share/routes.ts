@@ -1,4 +1,9 @@
-import { shareLinkCreateBodySchema, type ChartResource } from "@livecolab/shared";
+import {
+  embedSitesBodySchema,
+  embedSnippet,
+  shareLinkCreateBodySchema,
+  type ChartResource,
+} from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
@@ -37,7 +42,7 @@ export interface ShareLinkRoutesOptions {
   createLimit?: { burst: number; perSecond: number };
 }
 
-/** Admins create, list, and revoke a chart's share links and embeds (AC-COL-05-1). */
+/** Admins create, list, and revoke a chart's share links and embeds (AC-COL-05-1, AC-COL-06-1). */
 export function shareLinkRoutes({
   db,
   appOrigin,
@@ -79,21 +84,23 @@ export function shareLinkRoutes({
             message: "You’re creating links too quickly. Wait a minute and try again.",
           });
         }
-        const { type, audience, name, expiresInDays } = parsed.data;
+        const { type, audience, name, expiresInDays, allowedOrigins = [] } = parsed.data;
         const { chartId } = resource;
         const token = newShareToken();
         const now = new Date();
         const link = await db.$transaction(async (tx) => {
           // Locks the chart row, so links created at the same time cannot pass the cap together.
-          await tx.$queryRaw`SELECT 1 FROM charts WHERE id = ${chartId}::uuid FOR NO KEY UPDATE`;
+          const [chart] = await tx.$queryRaw<{ title: string }[]>`
+            SELECT title FROM charts WHERE id = ${chartId}::uuid FOR NO KEY UPDATE`;
           const active = await tx.shareLink.count({ where: { chartId, ...activeShareLink(now) } });
           if (active >= MAX_ACTIVE_SHARE_LINKS) return null;
-          return tx.shareLink.create({
+          const created = await tx.shareLink.create({
             data: {
               chartId,
               type,
               audience,
               name,
+              allowedOrigins,
               tokenHash: hashShareToken(token),
               expiresAt:
                 expiresInDays === null ? null : new Date(now.getTime() + expiresInDays * DAY_MS),
@@ -102,6 +109,7 @@ export function shareLinkRoutes({
             },
             select: shareLinkSelect,
           });
+          return { created, title: chart?.title ?? "" };
         });
         if (link === null) {
           return reply.code(409).send({
@@ -109,9 +117,11 @@ export function shareLinkRoutes({
             message: `This chart has ${MAX_ACTIVE_SHARE_LINKS} active links and embeds. Revoke one before creating another.`,
           });
         }
+        const url = `${appOrigin}/${type === "embed" ? "embed" : "s"}/${token}`;
         return reply.code(201).send({
-          link: shareLinkSummary(link, now),
-          url: `${appOrigin}/${type === "embed" ? "embed" : "s"}/${token}`,
+          link: shareLinkSummary(link.created, now),
+          url,
+          snippet: type === "embed" ? embedSnippet(url, link.title) : null,
         });
       },
     );
@@ -138,6 +148,36 @@ export function shareLinkRoutes({
       );
       return { links: links.map((link) => shareLinkSummary(link, now)) };
     });
+
+    // Changes which sites may show an embed. Browsers ask when a page loads, so a page that
+    // already shows it goes on until it is reloaded (PRD D63).
+    app.patch(
+      "/share-links/:linkId",
+      { preHandler: manageLink.preHandler },
+      async (request, reply) => {
+        const { linkId } = manageLink.access(request).resource;
+        const parsed = embedSitesBodySchema.safeParse(request.body);
+        if (!parsed.success) {
+          return reply
+            .code(400)
+            .send({ error: "invalid_input", fields: fieldErrors(parsed.error) });
+        }
+        const now = new Date();
+        const { allowedOrigins } = parsed.data;
+        const [link] = await db.shareLink.updateManyAndReturn({
+          where: { id: linkId, type: "embed", ...activeShareLink(now) },
+          data: { allowedOrigins },
+          select: shareLinkSelect,
+        });
+        if (link === undefined) {
+          return reply.code(409).send({
+            error: "not_an_active_embed",
+            message: "Only an embed that still works has sites to change.",
+          });
+        }
+        return { link: shareLinkSummary(link, now) };
+      },
+    );
 
     // Revoking cuts off open viewers at once. Revoking again changes nothing.
     app.delete(

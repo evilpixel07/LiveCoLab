@@ -21,7 +21,8 @@ import { useSharedChart, type SharedView } from "./sharedChart";
 
 const FILTERED = "Showing filtered data.";
 
-function SharedCanvas({ chart }: { chart: SharedChart }) {
+/** The chart with its exploration controls, as shared pages and embeds show it. */
+export function SharedCanvas({ chart }: { chart: SharedChart }) {
   const theme = useMemo(() => readChartTheme(), []);
   const { type, config, columns, rows, filtered } = chart;
   const result = useMemo((): DrawResult => {

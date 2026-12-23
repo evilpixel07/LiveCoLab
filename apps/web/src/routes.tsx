@@ -1,28 +1,23 @@
 import { APP_NAME } from "@livecolab/shared";
-import { Link, Route, Routes, useParams } from "react-router";
+import { Link, Route, Routes } from "react-router";
 import { RequireAuth } from "./auth/AuthContext";
 import { RegisterPage, SignInPage } from "./auth/AuthScreens";
 import { InvitePage } from "./invites/InvitePage";
+import { EmbedPage } from "./share/EmbedPage";
 import { SharedChartPage } from "./share/SharedChartPage";
 import { WorkspaceHome } from "./workspace/WorkspaceHome";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
 // Placeholder pages for the planned routes. Later tasks replace each one.
-function Placeholder({ title, detail }: { title: string; detail?: string }) {
+function Placeholder({ title }: { title: string }) {
   return (
     <main className="placeholder-page">
       <p>
         <Link to="/">{APP_NAME}</Link>
       </p>
       <h1 className="page-title">{title}</h1>
-      {detail === undefined ? null : <p>{detail}</p>}
     </main>
   );
-}
-
-function EmbedPage() {
-  const { token } = useParams();
-  return <Placeholder title="Embedded chart" detail={`Link ${token ?? ""}`} />;
 }
 
 export function AppRoutes() {

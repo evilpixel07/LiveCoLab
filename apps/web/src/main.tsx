@@ -10,12 +10,15 @@ if (container === null) {
   throw new Error("Missing #root element");
 }
 
+const pages = (
+  <BrowserRouter>
+    <AppRoutes />
+  </BrowserRouter>
+);
+
+// An embed is the same for everyone, so inside another site it never asks who is signed in.
+const embedded = window.location.pathname.startsWith("/embed/");
+
 createRoot(container).render(
-  <StrictMode>
-    <AuthProvider>
-      <BrowserRouter>
-        <AppRoutes />
-      </BrowserRouter>
-    </AuthProvider>
-  </StrictMode>,
+  <StrictMode>{embedded ? pages : <AuthProvider>{pages}</AuthProvider>}</StrictMode>,
 );

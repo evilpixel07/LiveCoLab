@@ -85,6 +85,12 @@ describe("AppRoutes", () => {
     }
   });
 
+  it("opens an embed as a bare frame", () => {
+    const html = renderAt("/embed/abc", null);
+    expect(html).toContain("Loading the chart");
+    expect(html).not.toContain("<a ");
+  });
+
   it("opens a shared chart without an account, outside the workspace shell", () => {
     const html = renderAt("/s/abc", null);
     expect(html).toContain("Loading the chart");
