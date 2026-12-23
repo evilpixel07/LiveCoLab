@@ -2,6 +2,7 @@ import type { ChartLevel } from "@livecolab/shared";
 import { SESSION_IDLE_TTL_MS } from "../auth/session.js";
 import { ChatRefused, chatRoom, chatWorkspaces, checkChat } from "../chat/model.js";
 import type { Db } from "../db.js";
+import { endViewers, shareRoom, viewNamespace } from "../share/live.js";
 import { activeShareLink } from "../share/model.js";
 import { chartRoom, chartViewAccess, leaveChart } from "./chart-room.js";
 import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from "./server.js";
@@ -12,15 +13,6 @@ import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from 
  * cuts its sockets off within this interval.
  */
 export const SESSION_SWEEP_INTERVAL_MS = 30 * 1000;
-
-/** Where viewers of share links and embeds connect (ARCHITECTURE.md section 9). */
-export const VIEW_NAMESPACE = "/view";
-
-/** The room, in `VIEW_NAMESPACE`, of everyone viewing through one share link or embed. */
-const SHARE_ROOM = "share:";
-export function shareRoom(shareLinkId: string): string {
-  return `${SHARE_ROOM}${shareLinkId}`;
-}
 
 /** Whose access changed: one user, every member of one workspace, or everyone on one chart. */
 export type AccessScope = { userId: string } | { workspaceId: string } | { chartId: string };
@@ -37,7 +29,8 @@ export interface Revocation {
    * chart it joined. A socket that lost view leaves the chart's room and gets `access:changed`
    * `none`; a socket whose level changed otherwise (edit to view, for example) gets
    * `access:changed` with the new level and stays subscribed. Call after every committed change
-   * that can lower access: role change, member removal, restricted flag, and overrides.
+   * that can lower access: role change, member removal, restricted flag, and overrides. Viewers
+   * of a members link who lost view are cut off the same way.
    */
   recomputeChartAccess(scope: AccessScope): Promise<void>;
   /**
@@ -48,11 +41,14 @@ export interface Revocation {
   /** Ends the sessions of connected sockets that were revoked or expired. Runs on a timer. */
   sweepEndedSessions(now?: Date): Promise<void>;
   /**
-   * Tells everyone viewing through the share link or embed `share:revoked` and disconnects them.
+   * Tells everyone viewing through the share link or embed that it is gone, and disconnects them.
    * Call only after the revocation has committed.
    */
   endShareLink(shareLinkId: string): void;
-  /** Ends the links with viewers that expired, were revoked, or are gone. Runs on a timer. */
+  /**
+   * Ends the links with viewers that were revoked or are gone, in case this instance was not told.
+   * Runs on a timer. Viewers of a link that expires are cut off at that moment (`share/live.ts`).
+   */
   sweepEndedShareLinks(now?: Date): Promise<void>;
 }
 
@@ -62,6 +58,11 @@ export interface Revocation {
  */
 function localSockets(io: RealtimeServer): RealtimeSocket[] {
   return [...io.of("/").sockets.values()];
+}
+
+/** This instance's viewers of share links and embeds. */
+function linkViewers(io: RealtimeServer) {
+  return [...viewNamespace(io).sockets.values()];
 }
 
 /** The connected sockets in scope, with the joined charts to re-check for each. */
@@ -102,6 +103,7 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     // Both act synchronously on this instance's sockets, so the event is queued before the close.
     io.to(room).emit("session:revoked", {});
     io.in(room).disconnectSockets(true);
+    endViewers(io, room, "unauthenticated");
   }
 
   async function recomputeChartAccess(scope: AccessScope): Promise<void> {
@@ -135,6 +137,15 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
         }),
       ),
     );
+    await Promise.all(
+      linkViewers(io).map(async ({ id, data: { userId, chartId } }) => {
+        if (userId === null) return;
+        if ("userId" in scope && scope.userId !== userId) return;
+        if ("chartId" in scope && scope.chartId !== chartId) return;
+        // The socket's own room is its ID.
+        if ((await levelFor(userId, chartId)) === "none") endViewers(io, id, "forbidden");
+      }),
+    );
   }
 
   async function recheckChat(userId: string): Promise<void> {
@@ -161,7 +172,12 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
   }
 
   async function sweepEndedSessions(now = new Date()): Promise<void> {
-    const sessionIds = [...new Set(localSockets(io).map((socket) => socket.data.sessionId))];
+    const sessionIds = [
+      ...new Set([
+        ...localSockets(io).map((socket) => socket.data.sessionId),
+        ...linkViewers(io).flatMap(({ data }) => data.sessionId ?? []),
+      ]),
+    ];
     if (sessionIds.length === 0) return;
     // The same rules as `findActiveSession`; a session row that no longer exists has ended too.
     const active = await db.session.findMany({
@@ -180,15 +196,11 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
   }
 
   function endShareLink(shareLinkId: string): void {
-    const viewers = io.of(VIEW_NAMESPACE).in(shareRoom(shareLinkId));
-    viewers.emit("share:revoked", {});
-    viewers.disconnectSockets(true);
+    endViewers(io, shareRoom(shareLinkId), "gone");
   }
 
   async function sweepEndedShareLinks(now = new Date()): Promise<void> {
-    const viewed = [...io.of(VIEW_NAMESPACE).adapter.rooms.keys()]
-      .filter((room) => room.startsWith(SHARE_ROOM))
-      .map((room) => room.slice(SHARE_ROOM.length));
+    const viewed = [...new Set(linkViewers(io).map((socket) => socket.data.linkId))];
     if (viewed.length === 0) return;
     const active = await db.shareLink.findMany({
       where: { id: { in: viewed }, ...activeShareLink(now) },

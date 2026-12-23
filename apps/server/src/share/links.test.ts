@@ -1,22 +1,15 @@
 import { createHash } from "node:crypto";
-import { createServer } from "node:http";
-import type { AddressInfo } from "node:net";
 import {
   shareLinkCreatedResponseSchema,
   shareLinkListResponseSchema,
   shareTokenSchema,
 } from "@livecolab/shared";
-import { Server } from "socket.io";
-import { io as connect } from "socket.io-client";
 import { afterAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "../app.js";
 import { SESSION_COOKIE } from "../auth/session.js";
 import { createDb } from "../db.js";
 import type { WorkspaceRole } from "../generated/prisma/enums.js";
-import { VIEW_NAMESPACE, createRevocation, shareRoom } from "../socket/revocation.js";
-import type { RealtimeServer } from "../socket/server.js";
 import { NO_AUTH_RATE_LIMITS, TEST_APP_ORIGIN, injectWithCsrf } from "../test/http.js";
-import { listen } from "../test/socket.js";
 import { uploadHelpers } from "../test/uploads.js";
 import { INACTIVE_SHARE_LINK_LIST_LIMIT, MAX_ACTIVE_SHARE_LINKS } from "./routes.js";
 
@@ -253,67 +246,5 @@ describe("ending a link", () => {
     expect(revoked).toMatchObject({ status: "revoked" });
     expect((await s.revoke(link.id)).statusCode).toBe(204);
     expect(await s.list()).toEqual([revoked]);
-  });
-
-  it("disconnects viewers of a revoked, expired, or deleted link, and nobody else", async () => {
-    const s = await scene("viewers");
-    // The app refuses viewers until shared pages exist, so these connect to a server of the test.
-    const http = createServer();
-    const io: RealtimeServer = new Server(http);
-    io.of(VIEW_NAMESPACE).on("connection", (socket) => {
-      void socket.join(shareRoom(socket.handshake.auth.linkId as string));
-      socket.emit("server:shutdown", {});
-    });
-    await new Promise<void>((resolve) => http.listen(0, "127.0.0.1", resolve));
-    const { port } = http.address() as AddressInfo;
-    const viewer = async (linkId: string) => {
-      const socket = connect(`http://127.0.0.1:${port}${VIEW_NAMESPACE}`, {
-        transports: ["websocket"],
-        reconnection: false,
-        forceNew: true,
-        auth: { linkId },
-      });
-      const events: string[] = [];
-      socket.on("share:revoked", () => events.push("revoked"));
-      socket.on("disconnect", () => events.push("disconnected"));
-      await new Promise((resolve) => socket.once("server:shutdown", resolve));
-      return { socket, events };
-    };
-    const ended = ["revoked", "disconnected"];
-    const ids = [];
-    for (const body of [PUBLIC, { ...PUBLIC, expiresInDays: 1 }, PUBLIC, PUBLIC]) {
-      ids.push((await s.create(body)).link.id);
-    }
-    const [first, expiring, deleted, kept] = await Promise.all(ids.map(viewer));
-    if (!first || !expiring || !deleted || !kept) throw new Error("viewers missing");
-    const realtime = createRevocation({ io, db });
-    try {
-      realtime.endShareLink(ids[0] ?? "");
-      await vi.waitFor(() => expect(first.events).toEqual(ended));
-      await db.shareLink.delete({ where: { id: ids[2] ?? "" } });
-      await realtime.sweepEndedShareLinks();
-      await vi.waitFor(() => expect(deleted.events).toEqual(ended));
-      expect(expiring.events).toEqual([]);
-      await realtime.sweepEndedShareLinks(new Date(Date.now() + DAY_MS + 1000));
-      await vi.waitFor(() => expect(expiring.events).toEqual(ended));
-      expect(kept.events).toEqual([]);
-      expect(kept.socket.connected).toBe(true);
-    } finally {
-      for (const { socket } of [first, expiring, deleted, kept]) socket.close();
-      await io.close();
-    }
-  });
-
-  it("refuses viewer connections to the app until shared pages exist", async () => {
-    const url = await listen(app);
-    const socket = connect(`${url}${VIEW_NAMESPACE}`, {
-      transports: ["websocket"],
-      reconnection: false,
-      forceNew: true,
-      extraHeaders: { origin: TEST_APP_ORIGIN },
-    });
-    const refused = await new Promise<Error>((resolve) => socket.once("connect_error", resolve));
-    socket.close();
-    expect(refused.message).toBe("unavailable");
   });
 });

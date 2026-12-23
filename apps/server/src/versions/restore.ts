@@ -22,6 +22,7 @@ import { chartRoom } from "../socket/chart-room.js";
 import type { RealtimeServer } from "../socket/server.js";
 import { sendVersionsCreated } from "./checkpoints.js";
 import { ENTRY_SELECT, toEntries } from "./history.js";
+import { viewersChanged } from "../share/live.js";
 import { forceVersions, lockChart, markChanged, saveVersion } from "./model.js";
 
 // Restoring a version (COL-04, ARCHITECTURE.md section 12, PRD D1 and D60). Only the restored
@@ -257,6 +258,7 @@ export async function restoreVersion(
         version: number,
         restoredBy: { id: user.id, name: user.displayName },
       });
+      viewersChanged(io, [chartRoom(chartId)]);
       sendAnnotationsUpdated(io, done.notes);
     });
   }

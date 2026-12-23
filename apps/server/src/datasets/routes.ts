@@ -26,6 +26,7 @@ import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
 import { markChanged } from "../versions/model.js";
 import { copyPipeline } from "./copy.js";
+import { viewersChanged } from "../share/live.js";
 import { writeDatasetSnapshot } from "./snapshots.js";
 
 export interface DatasetRoutesOptions {
@@ -318,6 +319,7 @@ export function datasetRoutes({ db }: DatasetRoutesOptions) {
                 .to(rooms)
                 .emit("dataset:updated", { datasetId, datasetRevision, reason: "pipeline" });
             }
+            viewersChanged(app.io, rooms);
             sendComparisonUpdated(app.io, comparing, { datasetId, datasetRevision });
           });
         }

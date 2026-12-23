@@ -30,6 +30,7 @@ import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { positionBetween } from "./positions.js";
 import type { Checkpoints } from "../versions/checkpoints.js";
+import { viewersChanged } from "../share/live.js";
 import { leftByRestore, markChanged, type ChangedChart } from "../versions/model.js";
 
 /** How long an operation may wait for a pooled connection, and how long its transaction may run. */
@@ -664,6 +665,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         delivery.settle(`${op.scope}:${applied.scopeId}`, committed.slot, () => {
           reply({ ok: true, opId: op.opId, revision });
           io.to(committed.rooms).emit("op:applied", applied);
+          viewersChanged(io, committed.rooms);
           sendComparisonUpdated(io, committed.comparing, {
             datasetId: applied.scopeId,
             datasetRevision: revision,

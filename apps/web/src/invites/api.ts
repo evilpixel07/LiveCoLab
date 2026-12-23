@@ -10,7 +10,7 @@ import {
 
 export type { InvitePreview, InviteSummary };
 
-const INVITE_PATH = /^\/invite\/[A-Za-z0-9_-]{1,100}$/;
+const RETURN_PATH = /^\/(?:invite|s)\/[A-Za-z0-9_-]{1,100}$/;
 
 /** The app page for an invite token. */
 export function invitePath(token: string): string {
@@ -18,14 +18,14 @@ export function invitePath(token: string): string {
 }
 
 /**
- * The page sign-in and registration return to. Only invite pages qualify, so `next` cannot
- * send a user to another site or any other page (PRD decisions).
+ * The page sign-in and registration return to. Only invite pages and shared charts qualify, so
+ * `next` cannot send a user to another site or any other page (PRD decisions, D62).
  */
-export function inviteReturnPath(next: string | null): string | null {
-  return next !== null && INVITE_PATH.test(next) ? next : null;
+export function returnPath(next: string | null): string | null {
+  return next !== null && RETURN_PATH.test(next) ? next : null;
 }
 
-/** `path` with `?next=` for the invite page to return to, when there is one. */
+/** `path` with `?next=` for the invite or shared chart to return to, when there is one. */
 export function withNext(path: string, next: string | null): string {
   return next === null ? path : `${path}?next=${encodeURIComponent(next)}`;
 }

@@ -1,9 +1,10 @@
 import { describe, expect, it } from "vitest";
-import { inviteReturnPath, withNext } from "./api";
+import { returnPath, withNext } from "./api";
 
-describe("inviteReturnPath", () => {
+describe("returnPath", () => {
   it("accepts only invite pages on this site", () => {
-    expect(inviteReturnPath("/invite/abc_DEF-123")).toBe("/invite/abc_DEF-123");
+    expect(returnPath("/invite/abc_DEF-123")).toBe("/invite/abc_DEF-123");
+    expect(returnPath("/s/abc_DEF-123")).toBe("/s/abc_DEF-123");
     for (const next of [
       null,
       "",
@@ -14,7 +15,7 @@ describe("inviteReturnPath", () => {
       "/invite/abc/accept",
       "/invite/abc?x=1",
     ]) {
-      expect(inviteReturnPath(next), String(next)).toBeNull();
+      expect(returnPath(next), String(next)).toBeNull();
     }
   });
 });

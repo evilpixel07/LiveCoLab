@@ -391,5 +391,12 @@ export {
   shareLinkListResponseSchema,
   shareLinkSummarySchema,
   shareTokenSchema,
+  SHARE_END_REASONS,
+  publicChartResponseSchema,
+  sharedChartSchema,
+  viewEndedPayloadSchema,
+  type SharedChart,
+  type ShareEndReason,
   type ShareLinkSummary,
 } from "./shareLinks.js";
+export { filterProblem, filterRows } from "./chartFilters.js";

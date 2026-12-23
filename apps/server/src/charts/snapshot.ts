@@ -25,7 +25,8 @@ export async function readChartSnapshot(
   db: Db,
   outputCache: OutputCache,
   resource: ChartResource,
-  membership: Membership,
+  /** Null for viewers of a share link, who have no level (`share/view.ts`). */
+  membership: Membership | null,
 ) {
   const snapshot = await db.$transaction(
     async (tx) => {

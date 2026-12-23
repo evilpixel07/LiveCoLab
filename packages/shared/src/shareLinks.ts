@@ -1,4 +1,6 @@
 import { z } from "zod";
+import { chartTypeSchema } from "./charts.js";
+import { datasetColumnSchema } from "./realtime.js";
 
 // Share links and embeds of one chart (COL-05, COL-06, PRD D61). Only admins manage them.
 
@@ -61,3 +63,44 @@ export const shareLinkCreatedResponseSchema = z.object({
   link: shareLinkSummarySchema,
   url: z.url({ protocol: /^https?$/ }),
 });
+
+/**
+ * A chart as a share link or embed shows it (SEC-03, SEC-09, PRD D62): only what drawing it
+ * needs. `GET /api/public/:token/chart` returns it, and `view:chart` sends it after a change.
+ */
+export const sharedChartSchema = z.object({
+  title: z.string(),
+  type: chartTypeSchema,
+  /** The settings that draw the chart; no filters and no comparison. */
+  config: z.record(z.string(), z.unknown()),
+  /** The plotted columns, after the dataset's steps. */
+  columns: z.array(datasetColumnSchema),
+  /** The rows the shared filters let through, numbered in order. */
+  rows: z.array(
+    z.object({
+      id: z.string(),
+      data: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.null()])),
+    }),
+  ),
+  /** The dataset's steps cannot run, so there is nothing to draw. */
+  failed: z.boolean(),
+  /** Shared filters hide some rows. */
+  filtered: z.boolean(),
+  /** Names this state of the chart, to ask only for a newer one. */
+  version: z.string(),
+});
+export type SharedChart = z.infer<typeof sharedChartSchema>;
+
+export const publicChartResponseSchema = z.object({
+  chart: sharedChartSchema,
+  /** Where the chart is in the app, for members links only. */
+  app: z.object({ workspaceId: z.string(), chartId: z.string() }).nullable(),
+});
+
+/**
+ * Why a viewer is refused or cut off: the link is unknown, revoked, or expired; a members link
+ * needs a session; or the member may not view the chart.
+ */
+export const SHARE_END_REASONS = ["gone", "unauthenticated", "forbidden"] as const;
+export type ShareEndReason = (typeof SHARE_END_REASONS)[number];
+export const viewEndedPayloadSchema = z.object({ reason: z.enum(SHARE_END_REASONS) });

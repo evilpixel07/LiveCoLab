@@ -38,6 +38,7 @@ import { authorize, permissionGuard, type ResourceLoader } from "../permissions/
 import { Refused } from "../refused.js";
 import { chartRoom } from "../socket/chart-room.js";
 import { validateColumns, type RawCell } from "./table.js";
+import { viewersChanged } from "../share/live.js";
 import { positionKey } from "../datasets/rows.js";
 
 const decompress = promisify(gunzip);
@@ -506,6 +507,7 @@ export function importConfirmRoutes({ db, beforeDatasetReplace }: ImportConfirmR
                 reason: "import",
               });
             }
+            viewersChanged(app.io, rooms);
             sendComparisonUpdated(app.io, comparing, { datasetId: id, datasetRevision: revision });
             sendAnnotationsUpdated(app.io, orphaned);
           });

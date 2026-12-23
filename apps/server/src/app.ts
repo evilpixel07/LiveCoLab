@@ -32,6 +32,7 @@ import { workspaceRoutes } from "./workspaces/routes.js";
 import type { BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import type { CheckpointThresholds } from "./versions/checkpoints.js";
 import { forceVersions } from "./versions/model.js";
+import { SHARED_VIEW_RATE_LIMIT, publicChartRoutes } from "./share/publicRoutes.js";
 import { shareLinkRoutes } from "./share/routes.js";
 import { versionRoutes } from "./versions/routes.js";
 import { importConfirmRoutes } from "./import/confirm.js";
@@ -60,6 +61,8 @@ export interface AppOptions {
   inviteCreateLimit?: { burst: number; perSecond: number };
   /** Overrides the per-admin limit on new share links. Default: `SHARE_LINK_CREATE_LIMIT`. */
   shareLinkCreateLimit?: { burst: number; perSecond: number };
+  /** Overrides how often one IP may open shared charts. Default: `SHARED_VIEW_RATE_LIMIT`. */
+  sharedViewRateLimit?: RateLimit;
   /** Overrides file uploads per user. Default: `UPLOAD_RATE_LIMIT` (10 an hour). */
   uploadLimit?: { burst: number; perSecond: number };
   /** The API providers to call. Default: `PROVIDERS`. Tests use providers on a mock server. */
@@ -190,6 +193,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }
   });
 
+  const sharedViewRateLimit = options.sharedViewRateLimit ?? SHARED_VIEW_RATE_LIMIT;
   app.decorate("outputCache", new OutputCache());
   // Before the routes, so they can reach `app.realtime` to cut off sockets after a change.
   attachSocketServer(app, {
@@ -198,6 +202,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     sessionSweepIntervalMs: options.sessionSweepIntervalMs,
     opTransactionLimits: options.opTransactionLimits,
     opRetention: options.opRetention,
+    sharedViewRateLimit,
+    trustProxyHops,
     checkpoints: options.checkpoints,
   });
 
@@ -222,6 +228,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     }),
     { prefix: "/api" },
   );
+  await app.register(publicChartRoutes({ db: options.db, rateLimit: sharedViewRateLimit }), {
+    prefix: "/api",
+  });
   const beforeDatasetReplace = options.beforeDatasetReplace ?? forceVersions;
   await app.register(chartRoutes({ db: options.db, beforeDatasetReplace }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
@@ -280,6 +289,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       const path = request.url.split("?", 1)[0] ?? "/";
       const isPageRequest = request.method === "GET" || request.method === "HEAD";
       if (isPageRequest && !isServerPath(path) && !looksLikeFile(path)) {
+        // Whoever has a share link decides who else gets it, not a search engine.
+        if (/^\/(s|embed)\//.test(path)) void reply.header("x-robots-tag", "noindex");
         return reply.sendFile("index.html");
       }
       return reply.code(404).send({ statusCode: 404, error: "Not Found", message: "Not found" });

@@ -1,0 +1,39 @@
+/* The page a share link opens: one light card, without the workspace around it. */
+.shared-page {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+  max-width: 1120px;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: var(--space-6) var(--space-4);
+}
+
+.shared-header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2) var(--space-3);
+}
+
+.shared-header h1 {
+  margin: 0;
+  overflow-wrap: anywhere;
+}
+
+.shared-header .button {
+  margin-left: auto;
+}
+
+.shared-card {
+  padding: var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+@media (max-width: 600px) {
+  .shared-card {
+    padding: var(--space-4);
+  }
+}

@@ -3,7 +3,7 @@ import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
 import { AlertIcon } from "../components/icons";
-import { inviteReturnPath, withNext } from "../invites/api";
+import { returnPath, withNext } from "../invites/api";
 import { WORKSPACES_PATH, useAuth } from "./AuthContext";
 import { startSession } from "./session";
 import { checkDisplayName, checkEmail, checkPassword } from "./validation";
@@ -48,7 +48,7 @@ function serverFieldErrors<K extends string>(
 /** The invite page to return to after signing in or registering, from `?next=`. */
 function useInviteReturnPath(): string | null {
   const [searchParams] = useSearchParams();
-  return inviteReturnPath(searchParams.get("next"));
+  return returnPath(searchParams.get("next"));
 }
 
 function serverMessage(body: unknown): string | undefined {

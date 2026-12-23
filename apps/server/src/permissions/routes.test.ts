@@ -66,6 +66,7 @@ const EXPECTED: Record<string, string> = {
   "GET /api/workspaces/:id/invites": "member.manage",
   "DELETE /api/invites/:inviteId": "member.manage",
   "GET /api/invites/:token": "self",
+  "GET /api/public/:token/chart": "public",
   "POST /api/invites/:token/accept": "self",
   "GET /api/workspaces/:id/chat": "chat.read",
   "GET /api/workspaces/:id/charts": "workspace.read",
@@ -102,10 +103,15 @@ const EXPECTED: Record<string, string> = {
 };
 
 /**
- * Routes with a path parameter that is not a resource ID: the invite token the caller holds.
+ * Routes with a path parameter that is not a resource ID: the invite or link token the caller
+ * holds. A link's token is checked with `can()` in `openShareLink`.
  * Every other route with a path parameter must load its resource through the permission guard.
  */
-const TOKEN_ROUTES = new Set(["GET /api/invites/:token", "POST /api/invites/:token/accept"]);
+const TOKEN_ROUTES = new Set([
+  "GET /api/invites/:token",
+  "POST /api/invites/:token/accept",
+  "GET /api/public/:token/chart",
+]);
 
 // Fastify also registers a HEAD route for each GET, with the same options and hooks.
 const declared = () => routes.filter(({ route }) => !route.startsWith("HEAD "));

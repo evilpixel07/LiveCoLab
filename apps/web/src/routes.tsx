@@ -1,41 +1,22 @@
 import { APP_NAME } from "@livecolab/shared";
-import type { ReactNode } from "react";
 import { Link, Route, Routes, useParams } from "react-router";
 import { RequireAuth } from "./auth/AuthContext";
 import { RegisterPage, SignInPage } from "./auth/AuthScreens";
-import { ViewOnlyBadge } from "./components/states";
 import { InvitePage } from "./invites/InvitePage";
+import { SharedChartPage } from "./share/SharedChartPage";
 import { WorkspaceHome } from "./workspace/WorkspaceHome";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
 // Placeholder pages for the planned routes. Later tasks replace each one.
-function Placeholder({
-  title,
-  detail,
-  children,
-}: {
-  title: string;
-  detail?: string;
-  children?: ReactNode;
-}) {
+function Placeholder({ title, detail }: { title: string; detail?: string }) {
   return (
     <main className="placeholder-page">
       <p>
         <Link to="/">{APP_NAME}</Link>
       </p>
       <h1 className="page-title">{title}</h1>
-      {children}
       {detail === undefined ? null : <p>{detail}</p>}
     </main>
-  );
-}
-
-function SharedChartPage() {
-  const { token } = useParams();
-  return (
-    <Placeholder title="Shared chart" detail={`Link ${token ?? ""}`}>
-      <ViewOnlyBadge />
-    </Placeholder>
   );
 }
 

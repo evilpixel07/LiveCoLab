@@ -1,6 +1,7 @@
 import {
-  checkPipeline,
   compareCells,
+  filterProblem,
+  filterRows,
   matchesFilter,
   type CellValue,
   type DatasetColumn,
@@ -12,6 +13,8 @@ import { label, type ChartData } from "../render/common";
 // The chart's filters (EXP-03): the shared ones everyone sees (`filters.shared`), and one
 // viewer's own, kept in their page as "My view". Both apply after the dataset's steps, all
 // together, so a viewer's own filters only ever narrow what the shared ones leave.
+
+export { filterProblem, filterRows };
 
 const NO_FILTERS: readonly FilterCondition[] = [];
 
@@ -36,30 +39,6 @@ export function filtersText(
 export function sharedFilters(config: Readonly<Record<string, unknown>>) {
   const { filters } = config as { filters?: { shared?: readonly FilterCondition[] } };
   return filters?.shared ?? NO_FILTERS;
-}
-
-/** Why a filter cannot apply to the columns there are now, or null: its column may be gone. */
-export function filterProblem(
-  columns: readonly DatasetColumn[],
-  condition: FilterCondition,
-): string | null {
-  if (!columns.some((column) => column.id === condition.columnId)) {
-    return "Not applied: its column is no longer in the data.";
-  }
-  const check = checkPipeline(columns, [{ type: "filter", id: condition.columnId, condition }]);
-  return check.ok ? null : `Not applied: ${check.error.message}`;
-}
-
-/** The rows every filter lets through. A filter that cannot apply hides nothing. */
-export function filterRows(
-  { columns, rows }: ChartData,
-  conditions: readonly FilterCondition[],
-): ChartData["rows"] {
-  const working = conditions.filter((condition) => filterProblem(columns, condition) === null);
-  if (working.length === 0) return rows;
-  return rows.filter((row) =>
-    working.every((condition) => matchesFilter(row.data[condition.columnId] ?? null, condition)),
-  );
 }
 
 type Bound = string | number;

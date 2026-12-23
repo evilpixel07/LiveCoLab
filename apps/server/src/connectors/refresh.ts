@@ -24,6 +24,7 @@ import { failureBody, failureStatus, type FetchLimits, type ProviderFailure } fr
 import { loadProviderTable } from "./load.js";
 import { latestDate, type ProviderRegistry, type ProviderTable } from "./providers.js";
 import { columnsWithIds, insertRows, rowsWithIds, sameRows, type StoredRow } from "./rows.js";
+import { viewersChanged } from "../share/live.js";
 import { fetchedResults, SOURCE_STATUS_SELECT, sourceStatus } from "./status.js";
 
 /** Replacing up to 50,000 rows and writing their snapshot, as an import does. */
@@ -315,6 +316,7 @@ async function store(
           datasetRevision: dataset.revision,
           reason: "refresh",
         });
+        viewersChanged(app.io, rooms);
       } else {
         app.io.to(rooms).emit("dataset:checked", { datasetId, source });
       }

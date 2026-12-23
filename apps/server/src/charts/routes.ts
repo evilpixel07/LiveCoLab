@@ -32,6 +32,7 @@ import { readChartComparison } from "./comparison.js";
 import { readChartSnapshot } from "./snapshot.js";
 import { positionKey } from "../datasets/rows.js";
 import { sendVersionsCreated } from "../versions/checkpoints.js";
+import { viewersChanged } from "../share/live.js";
 import { lockDataset, markChanged, saveVersion } from "../versions/model.js";
 
 export interface ChartRoutesOptions {
@@ -389,6 +390,7 @@ export function chartRoutes({ db, beforeDatasetReplace }: ChartRoutesOptions) {
             reason: "switch",
             chartId,
           });
+          viewersChanged(app.io, [chartRoom(chartId)]);
           sendAnnotationsUpdated(app.io, orphaned);
         });
       }

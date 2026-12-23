@@ -1,3 +1,7 @@
+import type { IncomingHttpHeaders } from "node:http";
+import { attachViewers, viewNamespace } from "../share/live.js";
+import { SHARED_VIEW_RATE_LIMIT } from "../share/publicRoutes.js";
+import type { RateLimit } from "../auth/routes.js";
 import {
   OP_RATE_LIMIT,
   ANNOTATION_RATE_LIMIT,
@@ -47,20 +51,13 @@ import {
 } from "../versions/checkpoints.js";
 import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
 import { registerPresenceHandlers } from "./presence.js";
-import {
-  SESSION_SWEEP_INTERVAL_MS,
-  createRevocation,
-  type Revocation,
-  VIEW_NAMESPACE,
-} from "./revocation.js";
+import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
 
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
 export interface ServerToClientEvents {
   "chart:snapshot": (snapshot: ChartSnapshot & { chartId: string }) => void;
   "chart:replay": (replay: ChartReplayPayload) => void;
   "session:revoked": (payload: Record<string, never>) => void;
-  /** To viewers in `VIEW_NAMESPACE`: their share link or embed was revoked or expired. */
-  "share:revoked": (payload: Record<string, never>) => void;
   /** This instance is shutting down; reconnect (to the new instance after a deploy). */
   "server:shutdown": (payload: Record<string, never>) => void;
   "access:changed": (payload: AccessChangedPayload) => void;
@@ -146,6 +143,10 @@ export interface SocketServerOptions {
   db: Db;
   /** Handshakes must come from this Origin (`Config.appOrigin`). */
   appOrigin: string;
+  /** How often one IP may connect to a shared chart. Default: `SHARED_VIEW_RATE_LIMIT`. */
+  sharedViewRateLimit?: RateLimit;
+  /** As `AppOptions.trustProxyHops`. */
+  trustProxyHops?: number;
   /** How often to end the sessions of sockets whose session expired. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides the operation transaction limits. Default: `OP_TRANSACTION_LIMITS`. */
@@ -165,6 +166,19 @@ export function userRoom(userId: string): string {
 }
 
 /**
+ * The client's address of a handshake, by the same rule as `request.ip`: with `hops` trusted
+ * proxies, that many entries from the right of `X-Forwarded-For`; otherwise the peer.
+ */
+export function clientAddress(
+  { headers, address }: { headers: IncomingHttpHeaders; address: string },
+  hops: number,
+): string {
+  const forwarded = [headers["x-forwarded-for"] ?? []].flat().join(",");
+  const chain = [...forwarded.split(","), address].map((part) => part.trim()).filter(Boolean);
+  return chain[Math.max(0, chain.length - 1 - hops)] ?? address;
+}
+
+/**
  * Attaches Socket.IO to the app's HTTP server at `/socket.io`, WebSocket transport only
  * (ARCHITECTURE.md sections 6.3 and 7). A handshake is refused unless its Origin is
  * `appOrigin` and its session cookie names an active session, checked exactly as HTTP requests
@@ -180,6 +194,8 @@ export function attachSocketServer(
     opTransactionLimits = OP_TRANSACTION_LIMITS,
     opRetention = DEFAULT_OP_RETENTION,
     checkpoints: thresholds = DEFAULT_CHECKPOINTS,
+    sharedViewRateLimit = SHARED_VIEW_RATE_LIMIT,
+    trustProxyHops = 0,
   }: SocketServerOptions,
 ) {
   // Set by `drainRealtime`: no new connections on an instance that is shutting down.
@@ -197,7 +213,9 @@ export function attachSocketServer(
   });
 
   /** The active session for the socket's handshake cookie, validated as for HTTP requests. */
-  async function currentSession(socket: RealtimeSocket): Promise<ActiveSession | null> {
+  async function currentSession(
+    socket: Pick<RealtimeSocket, "handshake">,
+  ): Promise<ActiveSession | null> {
     const header = socket.handshake.headers.cookie;
     const token = header === undefined ? undefined : app.parseCookie(header)[SESSION_COOKIE];
     return token === undefined ? null : findActiveSession(db, token);
@@ -289,8 +307,15 @@ export function attachSocketServer(
     });
   });
 
-  // Refused until shared pages can join with a link's token.
-  io.of(VIEW_NAMESPACE).use((_socket, next) => next(new Error("unavailable")));
+  const viewers = attachViewers({
+    io,
+    db,
+    outputCache: app.outputCache,
+    log: app.log,
+    rateLimit: sharedViewRateLimit,
+    clientIp: ({ handshake }) => clientAddress(handshake, trustProxyHops),
+    currentSession,
+  });
 
   const realtime = createRevocation({ io, db });
   // Sessions that expire, rather than log out, have no event to react to, so a timer finds them.
@@ -309,6 +334,7 @@ export function attachSocketServer(
   app.addHook("preClose", async () => {
     clearInterval(sweep);
     io.local.disconnectSockets(true);
+    viewNamespace(io).local.disconnectSockets(true);
     io.engine.close();
   });
 
@@ -317,10 +343,13 @@ export function attachSocketServer(
   app.decorate("delivery", delivery);
   app.decorate("checkpoints", checkpoints);
   // Before the caller closes the database.
-  app.addHook("onClose", () => checkpoints.close());
+  app.addHook("onClose", async () => {
+    await Promise.all([checkpoints.close(), viewers.close()]);
+  });
   app.decorate("drainRealtime", (timeoutMs: number) => {
     stopping = true;
     io.emit("server:shutdown", {});
+    viewNamespace(io).emit("server:shutdown", {});
     return inFlight.idle(timeoutMs);
   });
 }
