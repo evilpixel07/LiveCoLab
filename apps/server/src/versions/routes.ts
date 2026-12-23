@@ -1,4 +1,8 @@
-import { versionListQuerySchema, versionSaveBodySchema } from "@livecolab/shared";
+import {
+  versionListQuerySchema,
+  versionRestoreBodySchema,
+  versionSaveBodySchema,
+} from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
 import { z } from "zod";
 import { fieldErrors } from "../auth/routes.js";
@@ -8,6 +12,7 @@ import { permissionGuard } from "../permissions/guard.js";
 import { Refused } from "../refused.js";
 import { sendVersionsCreated } from "./checkpoints.js";
 import { listVersions, readVersion, saveNamedVersion } from "./history.js";
+import { readRestorePlan, restoreVersion } from "./restore.js";
 
 const NOT_FOUND = { error: "not_found" } as const;
 
@@ -17,11 +22,12 @@ const versionParamsSchema = z.object({
 
 /**
  * Version history (ARCHITECTURE.md section 9): the list and a read-only preview for everyone who
- * may view the chart, and named versions for its editors. Previewing tells nobody.
+ * may view the chart, and named versions and restores for its editors. Previewing tells nobody.
  */
 export function versionRoutes({ db }: { db: Db }) {
   const view = permissionGuard(db, "chart.view", chartLoader(db));
   const save = permissionGuard(db, "version.saveNamed", chartLoader(db));
+  const restore = permissionGuard(db, "version.restore", chartLoader(db));
 
   return async function versionPlugin(app: FastifyInstance): Promise<void> {
     app.get("/charts/:id/versions", { preHandler: view.preHandler }, async (request, reply) => {
@@ -53,6 +59,34 @@ export function versionRoutes({ db }: { db: Db }) {
         const saved = await saveNamedVersion(db, chartId, session.user.id, body.data.label);
         sendVersionsCreated(app.io, [saved.created]);
         return await reply.code(201).send({ version: saved.entry });
+      } catch (err) {
+        if (err instanceof Refused) return reply.code(err.status).send(err.body);
+        throw err;
+      }
+    });
+
+    const RESTORE = "/charts/:id/versions/:n/restore";
+    app.get(RESTORE, { preHandler: restore.preHandler }, async (request, reply) => {
+      const { session, resource } = restore.access(request);
+      const params = versionParamsSchema.safeParse(request.params);
+      const plan = params.success
+        ? await readRestorePlan(db, resource, params.data.n, session.user.id)
+        : null;
+      return plan ?? reply.code(404).send(NOT_FOUND);
+    });
+
+    app.post(RESTORE, { preHandler: restore.preHandler }, async (request, reply) => {
+      const { session, resource } = restore.access(request);
+      const params = versionParamsSchema.safeParse(request.params);
+      if (!params.success) return reply.code(404).send(NOT_FOUND);
+      const body = versionRestoreBodySchema.safeParse(request.body ?? {});
+      if (!body.success) {
+        return reply.code(400).send({ error: "invalid_input", fields: fieldErrors(body.error) });
+      }
+      try {
+        const deps = { db, io: app.io, delivery: app.delivery };
+        const version = await restoreVersion(deps, resource.chartId, params.data.n, session.user);
+        return { version };
       } catch (err) {
         if (err instanceof Refused) return reply.code(err.status).send(err.body);
         throw err;

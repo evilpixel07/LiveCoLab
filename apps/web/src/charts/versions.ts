@@ -1,8 +1,11 @@
 import {
+  chartRestoredPayloadSchema,
+  restorePlanSchema,
   versionCreatedPayloadSchema,
   versionListResponseSchema,
   versionPreviewResponseSchema,
   versionSavedResponseSchema,
+  type RestorePlan,
   type VersionEntry,
   type VersionPreview,
   type VersionSummary,
@@ -227,6 +230,81 @@ export function usePreview(chartId: string) {
   return { preview: state?.chartId === chartId ? state : null, open, close };
 }
 
+export type PlanAnswer = { ok: true; plan: RestorePlan } | { ok: false; error: string };
+
+const RESTORE_FAILED = "The version could not be restored. Check your connection and try again.";
+const RESTORE_REFUSED = "You can no longer edit this chart.";
+
+/** What restoring the version would do with the data now, to confirm it. */
+export async function loadRestorePlan(chartId: string, number: number): Promise<PlanAnswer> {
+  try {
+    const { status, body } = await getJson(`${versionsPath(chartId)}/${number}/restore`);
+    const parsed = restorePlanSchema.safeParse(body);
+    if (status === 200 && parsed.success) return { ok: true, plan: parsed.data };
+    return { ok: false, error: status === 403 ? RESTORE_REFUSED : RESTORE_FAILED };
+  } catch {
+    return { ok: false, error: RESTORE_FAILED };
+  }
+}
+
+/** Restores the version for everyone; the message to show, or null once it is done. */
+export async function restoreVersion(chartId: string, number: number): Promise<string | null> {
+  try {
+    const { status, body } = await postJson(`${versionsPath(chartId)}/${number}/restore`);
+    if (status === 200) return null;
+    return status === 403 ? RESTORE_REFUSED : serverMessage(body, RESTORE_FAILED);
+  } catch {
+    return RESTORE_FAILED;
+  }
+}
+
+/** What a restore does, in the words of its confirmation. */
+export function planText(plan: RestorePlan): string[] {
+  const { datasetName, otherCharts, hiddenCharts } = plan;
+  const lines = [
+    "Everyone will see that version’s title, settings, and data. The chart as it is now stays in History.",
+  ];
+  if (plan.data !== "copy") return lines;
+  if (plan.publicSource) {
+    lines.push(
+      `“${datasetName}” comes from a public source, so the older data goes into a copy for this chart. The copy can be edited and is not refreshed.`,
+    );
+  } else {
+    lines.push(
+      `Other charts use “${datasetName}”, so the older data goes into a copy for this chart.`,
+    );
+  }
+  const others = otherCharts.map(({ title }) => `“${title}”`);
+  if (hiddenCharts > 0) {
+    lines.push(
+      `These stay as they are: ${listText([...others, counted(hiddenCharts, "chart you can’t see", "charts you can’t see")])}.`,
+    );
+  } else if (others.length > 0) lines.push(`These stay as they are: ${listText(others)}.`);
+  return lines;
+}
+
+/** "Mira restored version 12.", to everyone on the chart when it happens, until dismissed. */
+export function useRestoredNotice(socket: Socket | null, chartId: string) {
+  const [notice, setNotice] = useState<{ chartId: string; text: string } | null>(null);
+  useEffect(() => {
+    if (socket === null) return;
+    const onRestored = (payload: unknown) => {
+      const parsed = chartRestoredPayloadSchema.safeParse(payload);
+      if (!parsed.success || parsed.data.chartId !== chartId) return;
+      const { version, restoredBy } = parsed.data;
+      setNotice({ chartId, text: `${restoredBy.name} restored version ${version}.` });
+    };
+    socket.on("chart:restored", onRestored);
+    return () => {
+      socket.off("chart:restored", onRestored);
+    };
+  }, [socket, chartId]);
+  return {
+    text: notice?.chartId === chartId ? notice.text : null,
+    dismiss: () => setNotice(null),
+  };
+}
+
 const SETTING_NAMES: Readonly<Record<string, string>> = {
   title: "title",
   type: "chart type",
@@ -262,6 +340,7 @@ const DATA_TEXT = {
   import: "New data was imported",
   refresh: "The data was refreshed",
   switch: "The chart switched to another dataset",
+  restore: "Brought back that version’s data",
 } as const;
 
 /** What changed since the version before, in one or more short sentences. */
@@ -293,10 +372,11 @@ export function summaryText(summary: VersionSummary): string {
 const personName = ({ name }: { name: string | null }) => name ?? "Someone who left";
 
 /** Who the list names for a version: who saved it, and who made its changes. */
-export function peopleText({ savedBy, authors, summary }: VersionEntry): string | null {
+export function peopleText({ kind, savedBy, authors, summary }: VersionEntry): string | null {
   const names = authors.map(personName);
   if (savedBy !== null) {
     const others = authors.filter(({ id }) => id !== savedBy.id).map(personName);
+    if (kind === "restore") return `Restored by ${personName(savedBy)}`;
     const saved = `Saved by ${personName(savedBy)}`;
     return others.length === 0 ? saved : `${saved}, with changes by ${listText(others)}`;
   }

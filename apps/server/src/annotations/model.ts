@@ -460,6 +460,48 @@ export async function orphanAnnotations(
   return stored.map(summaryOf);
 }
 
+/**
+ * Fits a restored chart's annotations to the data it has now (PRD D60): one whose point or
+ * category is there is attached to it, also when it was orphaned before or the data is in a copy,
+ * whose rows and columns keep their IDs; any other is orphaned. A category in a column that a
+ * step makes counts as there while the dataset has that step. Returns the changed annotations.
+ */
+export async function reattachAnnotations(
+  tx: Prisma.TransactionClient,
+  chartId: string,
+): Promise<AnnotationSummary[]> {
+  const changed = await tx.$queryRaw<{ id: string }[]>`
+    WITH placed AS (
+      SELECT a.id, c.dataset_id, CASE WHEN a.anchor->>'kind' = 'point' THEN EXISTS (
+          SELECT 1 FROM dataset_rows AS r
+          WHERE r.dataset_id = d.id AND r.row_id = (a.anchor->>'rowId')::uuid)
+        WHEN EXISTS (
+          SELECT 1 FROM jsonb_array_elements(d.columns) AS col
+          WHERE col->>'id' = a.anchor->>'columnId')
+        THEN EXISTS (
+          SELECT 1 FROM dataset_rows AS r
+          WHERE r.dataset_id = d.id AND r.data -> (a.anchor->>'columnId') = a.anchor->'value')
+        ELSE position(a.anchor->>'columnId' IN d.pipeline::text) > 0 END AS found
+      FROM annotations AS a
+      JOIN charts AS c ON c.id = a.chart_id
+      JOIN datasets AS d ON d.id = c.dataset_id
+      WHERE a.chart_id = ${chartId}::uuid AND a.anchor->>'kind' IN ('point', 'category')
+    )
+    UPDATE annotations AS a
+    SET orphaned = NOT p.found, version = a.version + 1, updated_at = now(),
+      dataset_id = CASE WHEN p.found THEN p.dataset_id ELSE a.dataset_id END
+    FROM placed AS p
+    WHERE a.id = p.id AND (a.orphaned = p.found OR (p.found AND a.dataset_id <> p.dataset_id))
+    RETURNING a.id`;
+  if (changed.length === 0) return [];
+  const stored = await tx.annotation.findMany({
+    where: { id: { in: changed.map((row) => row.id) } },
+    orderBy: { number: "asc" },
+    select: annotationSelect,
+  });
+  return stored.map(summaryOf);
+}
+
 /** Sends `annotation:updated` for annotations a committed change orphaned, to their charts' rooms. */
 export function sendAnnotationsUpdated(io: RealtimeServer, annotations: AnnotationSummary[]): void {
   for (const annotation of annotations) {

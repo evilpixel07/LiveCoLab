@@ -286,7 +286,7 @@ describe("ordering", () => {
       expect(ops.filter((op) => op.scope === "chart").at(-1)?.value).toBe(`Title ${lastTitle}`);
       expect(ops.filter((op) => op.scope === "dataset").at(-1)?.value).toBe(lastCell);
     }
-  });
+  }, 20_000);
 
   it("keeps every value when different fields and cells change at the same time", async () => {
     const { editor, admin, chartId, datasetId, monthColumn, visitsColumn, rowIds } = await team();

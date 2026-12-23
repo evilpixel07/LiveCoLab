@@ -20,6 +20,7 @@ import {
   type OpRejectedPayload,
   type PresenceCursorEvent,
   type PresenceStatePayload,
+  type ChartRestoredPayload,
   type VersionCreatedPayload,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
@@ -70,6 +71,7 @@ export interface ServerToClientEvents {
   "comment:deleted": (payload: CommentPayload) => void;
   "presence:state": (payload: PresenceStatePayload) => void;
   "presence:cursor": (payload: PresenceCursorEvent) => void;
+  "chart:restored": (payload: ChartRestoredPayload) => void;
   "chart:version_created": (payload: VersionCreatedPayload) => void;
   "chat:message": (payload: ChatMessage) => void;
   "chat:closed": (payload: ChatClosedPayload) => void;

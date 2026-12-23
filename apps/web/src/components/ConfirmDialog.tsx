@@ -11,6 +11,7 @@ export function ConfirmDialog({
   confirmLabel,
   onConfirm,
   onCancel,
+  danger = true,
   children,
 }: {
   open: boolean;
@@ -18,6 +19,8 @@ export function ConfirmDialog({
   confirmLabel: string;
   onConfirm: () => void;
   onCancel: () => void;
+  /** False for an action that loses nothing. */
+  danger?: boolean;
   children: ReactNode;
 }) {
   const ref = useRef<HTMLDialogElement>(null);
@@ -60,12 +63,18 @@ export function ConfirmDialog({
       <h2 id={titleId} className="panel-title">
         {title}
       </h2>
-      <p id={bodyId}>{children}</p>
+      <div id={bodyId} className="confirm-dialog-body">
+        {children}
+      </div>
       <div className="confirm-dialog-actions">
         <button ref={cancel} type="button" className="button" onClick={onCancel}>
           Cancel
         </button>
-        <button type="button" className="button button-danger" onClick={onConfirm}>
+        <button
+          type="button"
+          className={`button ${danger ? "button-danger" : "button-primary"}`}
+          onClick={onConfirm}
+        >
           {confirmLabel}
         </button>
       </div>

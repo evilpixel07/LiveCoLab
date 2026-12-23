@@ -22,7 +22,7 @@ import { lockChart, lockDataset, saveVersion } from "./model.js";
 
 const storedColumnsSchema = z.array(datasetColumnSchema);
 
-const ENTRY_SELECT = {
+export const ENTRY_SELECT = {
   number: true,
   kind: true,
   label: true,
@@ -35,7 +35,10 @@ const ENTRY_SELECT = {
 
 type StoredEntry = Prisma.ChartVersionGetPayload<{ select: typeof ENTRY_SELECT }>;
 
-async function toEntries(db: DbClient, stored: readonly StoredEntry[]): Promise<VersionEntry[]> {
+export async function toEntries(
+  db: DbClient,
+  stored: readonly StoredEntry[],
+): Promise<VersionEntry[]> {
   const ids = new Set(
     stored.flatMap(({ authorIds, savedBy }) =>
       savedBy === null ? authorIds : [...authorIds, savedBy],

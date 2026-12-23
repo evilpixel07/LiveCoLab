@@ -194,8 +194,13 @@ button {
   margin: 0 0 var(--space-2);
 }
 
-.confirm-dialog p {
-  margin: 0 0 var(--space-6);
+.confirm-dialog-body {
+  margin-bottom: var(--space-6);
+  overflow-wrap: anywhere;
+}
+
+.confirm-dialog-body p {
+  margin: 0 0 var(--space-2);
 }
 
 .confirm-dialog-actions {

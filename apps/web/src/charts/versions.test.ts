@@ -4,6 +4,7 @@ import {
   VersionStore,
   mergeNewest,
   peopleText,
+  planText,
   summaryText,
   type VersionsAnswer,
 } from "./versions";
@@ -140,6 +141,35 @@ describe("summaryText", () => {
   });
 });
 
+describe("planText", () => {
+  const plan = {
+    data: "copy" as const,
+    datasetName: "Sales",
+    publicSource: false,
+    otherCharts: [
+      { id: "a", title: "North" },
+      { id: "b", title: "South" },
+    ],
+    hiddenCharts: 0,
+  };
+  it("says a copy is made and which charts stay as they are", () => {
+    expect(planText(plan).slice(1)).toEqual([
+      "Other charts use “Sales”, so the older data goes into a copy for this chart.",
+      "These stay as they are: “North” and “South”.",
+    ]);
+    expect(planText({ ...plan, hiddenCharts: 1 }).at(-1)).toBe(
+      "These stay as they are: “North”, “South”, and 1 chart you can’t see.",
+    );
+    expect(planText({ ...plan, publicSource: true, otherCharts: [] }).slice(1)).toEqual([
+      "“Sales” comes from a public source, so the older data goes into a copy for this chart. The copy can be edited and is not refreshed.",
+    ]);
+  });
+  it("says nothing about a copy when there is none", () => {
+    expect(planText({ ...plan, data: "replace", otherCharts: [] })).toHaveLength(1);
+    expect(planText({ ...plan, data: "keep" })).toHaveLength(1);
+  });
+});
+
 describe("peopleText", () => {
   it("tells who saved a version from who made its changes", () => {
     const ana = { id: "a", name: "Ana" };
@@ -153,6 +183,9 @@ describe("peopleText", () => {
       peopleText(entry(1, { authors: [ana], summary: { ...NOTHING, start: "created" } })),
     ).toBe("Created by Ana");
     expect(peopleText(entry(2, { savedBy: ana, authors: [ana] }))).toBe("Saved by Ana");
+    expect(peopleText(entry(2, { kind: "restore", savedBy: ana, authors: [ana] }))).toBe(
+      "Restored by Ana",
+    );
     expect(peopleText(entry(2, { savedBy: ana, authors: [ana, ben] }))).toBe(
       "Saved by Ana, with changes by Ben",
     );

@@ -2,6 +2,7 @@ import { isDeepStrictEqual } from "node:util";
 import type { VersionCreatedPayload, VersionKind, VersionSummary } from "@livecolab/shared";
 import type { DatasetReplace } from "../datasets/replaceHook.js";
 import { writeDatasetSnapshot } from "../datasets/snapshots.js";
+import type { DbClient } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
 
 // Chart versions (COL-03, ARCHITECTURE.md section 12, PRD D58). Every change to a chart, or to the
@@ -144,10 +145,12 @@ export async function saveVersion(
   {
     start = "existing",
     named = null,
+    restored = null,
   }: {
     /** What the chart's first version records. */
     start?: "created" | "existing";
     named?: { label: string; savedBy: string } | null;
+    restored?: { version: number; savedBy: string } | null;
   } = {},
 ): Promise<VersionCreatedPayload> {
   const chart = await tx.chart.findUniqueOrThrow({
@@ -191,6 +194,13 @@ export async function saveVersion(
           rowsRemoved: 0,
         }
       : await summarize(tx, previous, content);
+  // Which data came back, whichever dataset now holds it.
+  if (
+    restored !== null &&
+    (previous?.datasetId !== content.datasetId || previous.datasetRevision !== datasetRevision)
+  ) {
+    summary.data = "restore";
+  }
   const number = chart.versionSeq + 1;
   await tx.chartVersion.create({
     data: {
@@ -201,7 +211,8 @@ export async function saveVersion(
       number,
       kind,
       label: named?.label ?? null,
-      savedBy: named?.savedBy ?? null,
+      savedBy: (named ?? restored)?.savedBy ?? null,
+      restoredFromVersion: restored?.version ?? null,
       chartRevision: chart.revision,
       authorIds: chart.versionAuthorIds,
       summary: summary as unknown as Prisma.InputJsonObject,
@@ -217,11 +228,12 @@ export async function saveVersion(
 
 /**
  * The forced checkpoint (`BeforeDatasetReplace`): saves each chart as it is before its data is
- * replaced or it moves to another dataset, unless nothing changed since its last version.
+ * replaced, it moves to another dataset, or an older version is restored, unless nothing changed
+ * since its last version.
  */
 export async function forceVersions(
   tx: Prisma.TransactionClient,
-  { datasetId, chartIds }: DatasetReplace,
+  { datasetId, chartIds }: Pick<DatasetReplace, "datasetId" | "chartIds">,
 ): Promise<VersionCreatedPayload[]> {
   const created: VersionCreatedPayload[] = [];
   for (const chartId of [...chartIds].sort()) {
@@ -231,4 +243,23 @@ export async function forceVersions(
     created.push(await saveVersion(tx, chartId, "forced"));
   }
   return created;
+}
+
+/**
+ * Whether a restore moved the chart away from this dataset: an edit still aimed at it was made
+ * before the restore. The version before a restore always has the dataset the chart used then.
+ */
+export async function leftByRestore(
+  db: DbClient,
+  chartId: string,
+  datasetId: string,
+): Promise<boolean> {
+  const found = await db.$queryRaw<unknown[]>`
+    SELECT 1 FROM chart_versions AS after
+    JOIN chart_versions AS before
+      ON before.chart_id = after.chart_id AND before.number = after.number - 1
+    WHERE after.chart_id = ${chartId}::uuid AND after.kind = 'restore'
+      AND before.dataset_id = ${datasetId}::uuid AND after.dataset_id <> before.dataset_id
+    LIMIT 1`;
+  return found.length > 0;
 }

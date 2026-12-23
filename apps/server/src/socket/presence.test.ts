@@ -21,9 +21,10 @@ const client = new PrismaClient({
   adapter: new PrismaPg({ connectionString: process.env.DATABASE_URL ?? "" }),
   log: [{ emit: "event", level: "query" }],
 });
-let queries = 0;
-client.$on("query", () => {
-  queries += 1;
+const queries: string[] = [];
+client.$on("query", ({ query }) => {
+  // The version checkpoints look for idle charts every 10 s, whatever the cursors do.
+  if (!/FROM charts\s+WHERE last_op_at IS NOT NULL/.test(query)) queries.push(query);
 });
 const db = client as unknown as Db;
 const app = await buildApp({ appOrigin: TEST_APP_ORIGIN, db, authRateLimits: NO_AUTH_RATE_LIMITS });
@@ -231,15 +232,15 @@ describe("presence:cursor", () => {
   it("passes a cursor to the chart's other viewers only, and never asks the database", async () => {
     const chartId = await createChart();
     const otherChartId = await createChart();
-    const before = queries;
+    const before = queries.length;
     const vic = await joined(viewer, chartId);
     const eve = await joined(editor, chartId);
     const elsewhere = await joined(admin, otherChartId);
     // Joining reads the chart, so the counter does see this client's queries.
-    expect(queries).toBeGreaterThan(before);
+    expect(queries.length).toBeGreaterThan(before);
     await listOf(vic, chartId, exactly(["Eve Editor", "Vic Viewer"]));
 
-    const quiet = queries;
+    const quiet = queries.length;
     vic.socket.emit("presence:cursor", { chartId, x: 2.25, y: 41.5 });
     vic.socket.emit("presence:cursor", { chartId, x: null, y: null });
     await sleep(200);
@@ -250,7 +251,7 @@ describe("presence:cursor", () => {
     ]);
     expect(vic.cursors).toEqual([]);
     expect(elsewhere.cursors).toEqual([]);
-    expect(queries).toBe(quiet);
+    expect(queries.slice(quiet)).toEqual([]);
   });
 
   it("drops cursors for charts not joined and payloads that do not fit", async () => {
@@ -285,7 +286,7 @@ describe("presence:cursor", () => {
     const vic = await joined(viewer, chartId);
     await listOf(eve, chartId, exactly(["Eve Editor", "Vic Viewer"]));
 
-    const quiet = queries;
+    const quiet = queries.length;
     // 60 cursors in about 300 ms, 200 a second: spaced a little, so that what is missing was
     // dropped by the limit and not by a busy connection (moves are volatile).
     const started = performance.now();
@@ -312,6 +313,6 @@ describe("presence:cursor", () => {
     }
     await sleep(200);
     expect(eve.cursors.map((cursor) => cursor.x)).toEqual([...Array(20).keys()]);
-    expect(queries).toBe(quiet);
+    expect(queries.slice(quiet)).toEqual([]);
   });
 });

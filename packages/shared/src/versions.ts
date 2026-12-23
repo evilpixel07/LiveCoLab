@@ -22,8 +22,11 @@ export const versionSummarySchema = z.object({
   start: z.enum(["created", "existing"]).nullable(),
   /** Settings whose value differs: `title`, `type`, or a config path such as `encoding.x`. */
   settings: z.array(z.string()),
-  /** The data was replaced by an `import` or `refresh`, or the chart moved to another dataset. */
-  data: z.enum(["import", "refresh", "switch"]).nullable(),
+  /**
+   * The data was replaced by an `import` or `refresh`, the chart moved to another dataset, or a
+   * `restore` brought older data back.
+   */
+  data: z.enum(["import", "refresh", "switch", "restore"]).nullable(),
   /** The dataset's transformation steps differ. */
   steps: z.boolean(),
   cellsChanged: z.int().nonnegative(),
@@ -72,7 +75,7 @@ export const versionEntrySchema = z.object({
   kind: z.enum(VERSION_KINDS),
   label: z.string().nullable(),
   createdAt: z.string(),
-  /** Who saved a `named` version; null for the others, which the server saves by itself. */
+  /** Who saved a `named` version or made a `restore`; null for those the server saves by itself. */
   savedBy: versionPersonSchema.nullable(),
   /** Who made the changes since the version before. */
   authors: z.array(versionPersonSchema),
@@ -85,6 +88,40 @@ export type VersionEntry = z.infer<typeof versionEntrySchema>;
 export const versionListResponseSchema = z.object({ versions: z.array(versionEntrySchema) });
 
 export const versionSavedResponseSchema = z.object({ version: versionEntrySchema });
+
+/** Body of `POST /api/charts/:id/versions/:n/restore`: a restore has no options (D1). */
+export const versionRestoreBodySchema = z.strictObject({});
+
+/**
+ * `GET /api/charts/:id/versions/:n/restore`: what a restore would do with the data now, for its
+ * confirmation. The restore decides again when it runs.
+ */
+export const restorePlanSchema = z.object({
+  /**
+   * `keep`: the version's dataset still has this data; `replace`: the older data goes back into
+   * the dataset, which no other chart uses; `copy`: it goes into a new dataset for this chart only.
+   */
+  data: z.enum(["keep", "replace", "copy"]),
+  datasetName: z.string(),
+  /** Fetched from a public source, so it is never written: a refresh would undo the restore. */
+  publicSource: z.boolean(),
+  /** The other charts that use the dataset and stay as they are, as far as the caller sees them. */
+  otherCharts: z.array(z.object({ id: z.string(), title: z.string() })),
+  hiddenCharts: z.int().nonnegative(),
+});
+export type RestorePlan = z.infer<typeof restorePlanSchema>;
+
+/**
+ * `chart:restored`, to the chart's room after commit. Clients join again for the new state, which
+ * each gets with their own level.
+ */
+export const chartRestoredPayloadSchema = z.object({
+  chartId: z.string(),
+  /** The version that was restored. */
+  version: z.int().positive(),
+  restoredBy: z.object({ id: z.string(), name: z.string() }),
+});
+export type ChartRestoredPayload = z.infer<typeof chartRestoredPayloadSchema>;
 
 /**
  * `GET /api/charts/:id/versions/:n`: the chart as the version saved it, for a read-only preview.

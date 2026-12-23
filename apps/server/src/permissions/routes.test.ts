@@ -78,6 +78,8 @@ const EXPECTED: Record<string, string> = {
   "GET /api/charts/:id/versions": "chart.view",
   "GET /api/charts/:id/versions/:n": "chart.view",
   "POST /api/charts/:id/versions": "version.saveNamed",
+  "GET /api/charts/:id/versions/:n/restore": "version.restore",
+  "POST /api/charts/:id/versions/:n/restore": "version.restore",
   "PATCH /api/annotations/:id": "annotation.resolve",
   "DELETE /api/annotations/:id": "annotation.resolve",
   "POST /api/annotations/:id/comments": "comment.create",

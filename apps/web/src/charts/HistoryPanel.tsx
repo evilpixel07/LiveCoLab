@@ -109,8 +109,17 @@ export function HistoryPanel({
     list = (
       <>
         <ol className="versions" aria-label="Versions, newest first" reversed>
-          {view.versions.map((version) => {
-            const { number, label, kind, createdAt, summary } = version;
+          {view.versions.map((version, index) => {
+            const { number, kind, createdAt, summary, restoredFromVersion } = version;
+            const label =
+              restoredFromVersion === null
+                ? version.label
+                : `Restored version ${restoredFromVersion}`;
+            // Saved for the restore that comes right after it, which may have changed no data.
+            const kindLabel =
+              kind === "forced" && view.versions[index - 1]?.kind === "restore"
+                ? "Before restore"
+                : KIND_LABELS[kind];
             const people = peopleText(version);
             const selected = number === previewing;
             return (
@@ -125,7 +134,7 @@ export function HistoryPanel({
                     <span className="version-name">
                       {label === null ? `Version ${number}` : `Version ${number}: ${label}`}
                     </span>
-                    <span className="version-kind">{KIND_LABELS[kind]}</span>
+                    <span className="version-kind">{kindLabel}</span>
                   </span>
                   <span className="meta">
                     <time dateTime={createdAt}>{versionTime(createdAt)}</time>

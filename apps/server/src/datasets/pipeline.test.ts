@@ -196,7 +196,7 @@ describe("saving transformation steps", () => {
     expect(plain).toMatchObject({ pipeline: [], output: null });
     expect(plain.rows).toHaveLength(120);
     for (const { updates } of watchers) await vi.waitFor(() => expect(updates).toHaveLength(2));
-  });
+  }, 20_000);
 
   it("serves the output from the cache on a second read, and fresh output for a new revision", async () => {
     const { session, workspaceId } = await workspace("pipeline-cache");

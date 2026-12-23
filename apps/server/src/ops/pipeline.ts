@@ -30,7 +30,7 @@ import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { positionBetween } from "./positions.js";
 import type { Checkpoints } from "../versions/checkpoints.js";
-import { markChanged, type ChangedChart } from "../versions/model.js";
+import { leftByRestore, markChanged, type ChangedChart } from "../versions/model.js";
 
 /** How long an operation may wait for a pooled connection, and how long its transaction may run. */
 export interface OpTransactionLimits {
@@ -142,7 +142,12 @@ async function editableChart(
         dataset: { workspaceId: resource.workspaceId },
       },
     });
-    if (bound === 0) return null;
+    if (bound === 0) {
+      if (await leftByRestore(db, op.chartId, op.target.datasetId)) {
+        throw new OpRejected("stale_after_restore");
+      }
+      return null;
+    }
   }
   return resource.workspaceId;
 }
@@ -191,7 +196,8 @@ function withPath(
  * `switchChartType` says. Shared filters and the comparison are each saved as a whole, so a save
  * based on a revision before their last change is refused with `conflict` instead of dropping
  * that change. A comparison may only name a dataset of the chart's workspace that the author can
- * read (`invalid`).
+ * read (`invalid`). An edit based on a revision before the chart's last restore is refused with
+ * `stale_after_restore`, so it never lands on settings its author did not see.
  */
 async function applyChartOp(
   tx: Prisma.TransactionClient,
@@ -208,15 +214,17 @@ async function applyChartOp(
       config: Prisma.JsonValue;
       filters_revision: number;
       comparison_revision: number;
+      restore_revision: number | null;
     }[]
   >`
     UPDATE charts SET revision = revision + 1, updated_at = now()
     WHERE id = ${op.chartId}::uuid AND workspace_id = ${workspaceId}::uuid
     RETURNING revision, type::text AS type, config, shared_filters_revision AS filters_revision,
-      comparison_revision`;
+      comparison_revision, last_restore_revision AS restore_revision`;
   // Deleted since the permission check.
   if (locked === undefined) throw new OpRejected("forbidden");
   await afterLock();
+  if (op.baseRevision < (locked.restore_revision ?? 0)) throw new OpRejected("stale_after_restore");
   const changesFilters = op.target === "filters.shared";
   if (
     (changesFilters && op.baseRevision < locked.filters_revision) ||
@@ -429,15 +437,27 @@ async function applyDatasetOp(
 }> {
   const { datasetId } = op.target;
   const [locked] = await tx.$queryRaw<
-    { revision: number; columns: Prisma.JsonValue; read_only: boolean; row_count: number }[]
+    {
+      revision: number;
+      columns: Prisma.JsonValue;
+      read_only: boolean;
+      row_count: number;
+      restore_revision: number | null;
+    }[]
   >`
     UPDATE datasets AS d SET revision = d.revision + 1, updated_at = now()
     FROM charts AS c
     WHERE d.id = ${datasetId}::uuid AND d.workspace_id = ${workspaceId}::uuid
       AND c.id = ${op.chartId}::uuid AND c.dataset_id = d.id AND c.workspace_id = d.workspace_id
-    RETURNING d.revision, d.columns, d.read_only, d.row_count`;
-  if (locked === undefined) throw new OpRejected("forbidden");
+    RETURNING d.revision, d.columns, d.read_only, d.row_count,
+      d.last_restore_revision AS restore_revision`;
+  if (locked === undefined) {
+    throw new OpRejected(
+      (await leftByRestore(tx, op.chartId, datasetId)) ? "stale_after_restore" : "forbidden",
+    );
+  }
   await afterLock();
+  if (op.baseRevision < (locked.restore_revision ?? 0)) throw new OpRejected("stale_after_restore");
   if (locked.read_only) throw new OpRejected("invalid");
   const columns = storedColumnsSchema.parse(locked.columns);
   // Every chart on the dataset shows the change (PRD D58).

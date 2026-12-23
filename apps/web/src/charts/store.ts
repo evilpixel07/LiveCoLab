@@ -2,6 +2,7 @@ import {
   OP_RATE_LIMIT,
   applyPipeline,
   chartReplayPayloadSchema,
+  chartRestoredPayloadSchema,
   chartSnapshotPayloadSchema,
   datasetCheckedPayloadSchema,
   datasetRefreshFailedPayloadSchema,
@@ -192,6 +193,8 @@ export interface ChartChannelHandlers {
   refreshFailed: (payload: unknown) => void;
   /** `dataset:checked`: the dataset was refreshed and its data had not changed. */
   sourceChecked: (payload: unknown) => void;
+  /** `chart:restored`: an older version is the current chart now. */
+  restored: (payload: unknown) => void;
   /** The connection came up, at first or after a drop; the socket is in no chart room yet. */
   connected: () => void;
   /** The connection dropped; Socket.IO keeps trying to reconnect. */
@@ -521,6 +524,7 @@ export class ChartStore {
       datasetUpdated: (payload) => this.onDatasetUpdated(payload),
       refreshFailed: (payload) => this.onRefreshFailed(payload),
       sourceChecked: (payload) => this.onSourceChecked(payload),
+      restored: (payload) => this.onRestored(payload),
       connected: () => this.onConnected(),
       disconnected: () => this.onDisconnected(),
       serverShutdown: () => this.onServerShutdown(),
@@ -885,6 +889,17 @@ export class ChartStore {
       return;
     }
     if (datasetId === confirmed.datasetId && datasetRevision > this.datasetRevision) this.join();
+  }
+
+  /**
+   * `chart:restored`: rejoin for the restored chart, in full, since its settings and perhaps its
+   * dataset changed without operations. Edits made before it are still sent, and the server
+   * refuses them (`stale_after_restore`), so each is named in the notice.
+   */
+  private onRestored(payload: unknown): void {
+    const parsed = chartRestoredPayloadSchema.safeParse(payload);
+    if (!parsed.success || parsed.data.chartId !== this.chartId) return;
+    if (this.confirmed !== null && this.online && !this.serverStopping) this.join(true);
   }
 
   /** `dataset:refresh_failed`: the data stays, and everyone sees why it is not newer. */

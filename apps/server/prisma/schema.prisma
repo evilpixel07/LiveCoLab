@@ -210,6 +210,8 @@ model Chart {
   sharedFiltersRevision Int            @default(0) @map("shared_filters_revision")
   /// The same for the dataset comparison.
   comparisonRevision    Int            @default(0) @map("comparison_revision")
+  /// The revision a restore last wrote; edits based on an older one are refused. Null before any.
+  lastRestoreRevision   Int?           @map("last_restore_revision")
   /// The number of the chart's last annotation; numbers are never reused (PRD D54).
   annotationSeq         Int            @default(0) @map("annotation_seq")
   /// Restricted charts are hidden from members without an override (ARCHITECTURE.md section 6.1).
@@ -557,7 +559,7 @@ model ChartVersion {
   pipeline            Json
   /// Who changed the chart since the version before, in the order they first did.
   authorIds           String[]        @map("author_ids") @db.Uuid
-  /// Who saved a `named` version, whoever made its changes.
+  /// Who saved a `named` version or made a `restore`, whoever made its changes.
   savedBy             String?         @map("saved_by") @db.Uuid
   /// `VersionSummary` in shared.
   summary             Json

@@ -5,6 +5,7 @@ import {
   type AnnotationAnchor,
   type DatasetColumn,
   type FilterCondition,
+  type RestorePlan,
   type VersionPreview,
 } from "@livecolab/shared";
 import {
@@ -35,6 +36,7 @@ import {
   SaveStatus,
   ViewOnlyBadge,
 } from "../components/states";
+import { ConfirmDialog } from "../components/ConfirmDialog";
 import { useAuth } from "../auth/AuthContext";
 import { chartChannel, useRealtime } from "../realtime/socket";
 import { PresenceAvatars } from "./PresenceAvatars";
@@ -92,7 +94,17 @@ import {
   type ChartView,
   type EditOutcome,
 } from "./store";
-import { listText, usePreview, useVersions, versionTime, type PreviewState } from "./versions";
+import {
+  listText,
+  loadRestorePlan,
+  planText,
+  restoreVersion,
+  usePreview,
+  useRestoredNotice,
+  useVersions,
+  versionTime,
+  type PreviewState,
+} from "./versions";
 
 const LOADING_VIEW: ChartView = {
   status: "loading",
@@ -672,8 +684,87 @@ function PreviewCanvas({
   );
 }
 
-/** Says which version is on screen, that only this viewer sees it, and leads back. */
-function PreviewBanner({ preview, onClose }: { preview: PreviewState; onClose: () => void }) {
+/**
+ * Restores the previewed version for everyone, after a confirmation that says what happens to the
+ * data and names the charts that stay as they are (AC-COL-04-1, AC-COL-04-3).
+ */
+function RestoreAction({
+  preview: { chartId, number },
+  waiting,
+  onRestored,
+}: {
+  preview: PreviewState;
+  /** Edits made here are not saved yet; a restore now would discard them. */
+  waiting: boolean;
+  onRestored: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [plan, setPlan] = useState<RestorePlan | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const review = async () => {
+    if (busy || waiting) return;
+    setBusy(true);
+    setError(null);
+    const answer = await loadRestorePlan(chartId, number);
+    setBusy(false);
+    if (answer.ok) setPlan(answer.plan);
+    else setError(answer.error);
+  };
+  const confirm = async () => {
+    if (busy) return;
+    setPlan(null);
+    setBusy(true);
+    const refused = await restoreVersion(chartId, number);
+    setBusy(false);
+    if (refused === null) onRestored();
+    else setError(refused);
+  };
+  return (
+    <>
+      <button
+        type="button"
+        className="button button-primary"
+        aria-disabled={busy || waiting || undefined}
+        onClick={() => void review()}
+      >
+        Restore this version
+      </button>
+      {waiting ? (
+        <p className="meta preview-banner-note">You can restore once your edits are saved.</p>
+      ) : null}
+      {error === null ? null : (
+        <div className="form-error preview-banner-note" role="alert">
+          <AlertIcon />
+          <p>{error}</p>
+        </div>
+      )}
+      <ConfirmDialog
+        open={plan !== null}
+        title={`Restore version ${number}?`}
+        confirmLabel="Restore for everyone"
+        danger={false}
+        onConfirm={() => void confirm()}
+        onCancel={() => setPlan(null)}
+      >
+        {plan === null ? null : planText(plan).map((line) => <p key={line}>{line}</p>)}
+      </ConfirmDialog>
+    </>
+  );
+}
+
+/**
+ * Says which version is on screen, that only this viewer sees it, and leads back. Restoring it,
+ * for editors, is a separate action with its own confirmation.
+ */
+function PreviewBanner({
+  preview,
+  onClose,
+  children,
+}: {
+  preview: PreviewState;
+  onClose: () => void;
+  children: ReactNode;
+}) {
   const version = preview.status === "ready" ? preview.data.version : null;
   const label = version?.label ?? null;
   return (
@@ -692,6 +783,7 @@ function PreviewBanner({ preview, onClose }: { preview: PreviewState; onClose: (
       <button type="button" className="button" onClick={onClose}>
         Back to current chart
       </button>
+      {children}
     </div>
   );
 }
@@ -1062,6 +1154,14 @@ export function ChartEditorPage({
     previewed?.comparison ?? NO_COMPARISON,
   );
   const currentRef = useRef<HTMLDivElement>(null);
+  const showCurrent = () => {
+    closePreview();
+    // The button goes with the preview; the current chart takes the focus.
+    requestAnimationFrame(() => currentRef.current?.focus());
+  };
+  const restored = useRestoredNotice(socket, chartId);
+  // Edits made here that a saved version would miss, or a restore would discard.
+  const waiting = view.pendingCount > 0 || view.connection !== "online";
 
   // Annotations (EXP-05): the threads, this viewer's comment mode, selected thread, new
   // comment, and whether resolved markers are drawn; none of it but the threads is shared.
@@ -1179,7 +1279,7 @@ export function ChartEditorPage({
           view={versions.view}
           previewing={preview?.number ?? null}
           canEdit={canEdit}
-          waiting={view.pendingCount > 0 || view.connection !== "online"}
+          waiting={waiting}
           onPreview={onPreview}
           onSave={versions.save}
           onRetry={versions.reload}
@@ -1233,16 +1333,34 @@ export function ChartEditorPage({
             </p>
           </div>
         ) : null}
+        {/* Always there, so that a screen reader hears a notice that appears in it. */}
+        <div role="status">
+          {restored.text === null ? null : (
+            <div className="restored-notice chart-message">
+              <p>{restored.text}</p>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Dismiss notice"
+                onClick={restored.dismiss}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+          )}
+        </div>
         {preview === null ? null : (
           <>
-            <PreviewBanner
-              preview={preview}
-              onClose={() => {
-                closePreview();
-                // The button goes with the preview; the current chart takes the focus.
-                requestAnimationFrame(() => currentRef.current?.focus());
-              }}
-            />
+            <PreviewBanner preview={preview} onClose={showCurrent}>
+              {canEdit && preview.status === "ready" ? (
+                <RestoreAction
+                  key={preview.number}
+                  preview={preview}
+                  waiting={waiting}
+                  onRestored={showCurrent}
+                />
+              ) : null}
+            </PreviewBanner>
             {previewed !== null && previewDrawing !== null ? (
               <PreviewCanvas
                 key={preview.number}
