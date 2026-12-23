@@ -975,3 +975,111 @@
   line-height: var(--text-meta-line);
   white-space: nowrap;
 }
+
+/* The History inspector and a version's preview (COL-03). */
+.history-panel,
+.version-save {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.version-save {
+  gap: var(--space-2);
+}
+
+.version-save .button,
+.history-panel > .button {
+  align-self: flex-start;
+}
+
+.versions {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.version {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  width: 100%;
+  min-height: var(--touch-target);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font: inherit;
+  text-align: left;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.version:hover,
+.version[aria-pressed="true"] {
+  background: var(--color-surface-selected);
+}
+
+.version[aria-pressed="true"] {
+  border-color: var(--color-primary);
+}
+
+.version-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.version-name,
+.version-shown,
+.preview-banner-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.version-kind {
+  flex: none;
+  font-size: var(--text-meta-size);
+  line-height: var(--text-meta-line);
+}
+
+.version-shown {
+  color: var(--color-primary);
+}
+
+.preview-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-3);
+  margin-bottom: var(--space-6);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-primary);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-selected);
+}
+
+.preview-banner .icon {
+  flex: none;
+  color: var(--color-primary);
+}
+
+.preview-banner-text {
+  flex: 1 1 240px;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.preview-banner-text p,
+.preview-title,
+.preview-filters {
+  margin: 0;
+}
+
+.chart-current:focus {
+  outline: none;
+}

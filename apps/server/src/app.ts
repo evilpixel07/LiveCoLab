@@ -32,6 +32,7 @@ import { workspaceRoutes } from "./workspaces/routes.js";
 import type { BeforeDatasetReplace } from "./datasets/replaceHook.js";
 import type { CheckpointThresholds } from "./versions/checkpoints.js";
 import { forceVersions } from "./versions/model.js";
+import { versionRoutes } from "./versions/routes.js";
 import { importConfirmRoutes } from "./import/confirm.js";
 import { apiSourceRoutes } from "./connectors/routes.js";
 import type { FetchLimits } from "./connectors/fetch.js";
@@ -222,6 +223,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   await app.register(chartRoutes({ db: options.db, beforeDatasetReplace }), { prefix: "/api" });
   await app.register(chartAccessRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(annotationRoutes({ db: options.db }), { prefix: "/api" });
+  await app.register(versionRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(datasetRoutes({ db: options.db }), { prefix: "/api" });
   await app.register(
     importRoutes({

@@ -134,7 +134,7 @@ async function startHistory(
     data: { ...data, versionAuthorIds: [userId] },
     select: summarySelect,
   });
-  await saveVersion(tx, chart.id, "auto", "created");
+  await saveVersion(tx, chart.id, "auto", { start: "created" });
   return chart;
 }
 

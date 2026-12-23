@@ -361,7 +361,17 @@ export {
 } from "./chat.js";
 export {
   VERSION_KINDS,
+  VERSION_LABEL_MAX_LENGTH,
+  VERSION_PAGE,
+  versionCreatedPayloadSchema,
+  versionListQuerySchema,
+  versionListResponseSchema,
+  versionPreviewResponseSchema,
+  versionSaveBodySchema,
+  versionSavedResponseSchema,
   type VersionCreatedPayload,
+  type VersionEntry,
   type VersionKind,
+  type VersionPreview,
   type VersionSummary,
 } from "./versions.js";

@@ -321,7 +321,7 @@ function insertRow(state: ChartState, change: Extract<Change, { kind: "insertRow
 }
 
 /** The snapshot's steps, parsed, and its output; unreadable steps show as an error. */
-function snapshotPipeline(
+export function snapshotPipeline(
   pipeline: unknown,
   output: PipelineOutput | null,
 ): Pick<ChartState, "pipeline" | "output"> {

@@ -39,6 +39,8 @@ export interface Checkpoints {
    * made before version history. Call it before a change, outside its transaction.
    */
   ensureStarted(target: { chartId: string } | { datasetId: string }): Promise<void>;
+  /** Resolves when no scan runs and every version it asked for is saved or has failed. */
+  settled(): Promise<void>;
   /** Stops the timer and waits for the version being saved. Unsaved ones are found after a restart. */
   close(): Promise<void>;
 }
@@ -138,7 +140,13 @@ export function createCheckpoints({
   }, CHECKPOINT_SCAN_MS);
   timer.unref();
 
+  async function settled(): Promise<void> {
+    await scanning;
+    await worker;
+  }
+
   return {
+    settled,
     changed(charts) {
       enqueue(charts.filter((chart) => chart.changes >= maxOps).map((chart) => chart.id));
     },
@@ -159,8 +167,7 @@ export function createCheckpoints({
     async close() {
       closed = true;
       clearInterval(timer);
-      await scanning;
-      await worker;
+      await settled();
     },
   };
 }

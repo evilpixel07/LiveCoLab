@@ -5,6 +5,7 @@ import {
   type AnnotationAnchor,
   type DatasetColumn,
   type FilterCondition,
+  type VersionPreview,
 } from "@livecolab/shared";
 import {
   useEffect,
@@ -20,6 +21,7 @@ import {
   AlertIcon,
   CloseIcon,
   CommentIcon,
+  EyeIcon,
   LockIcon,
   ZoomInIcon,
   ZoomOutIcon,
@@ -78,25 +80,19 @@ import { filterRows, filtersText, sharedFilters } from "./filters";
 import { loadDatasetRows } from "../datasets/pipeline";
 import { SourceStatus } from "../datasets/SourceStatus";
 import { StepChips } from "../datasets/StepChips";
+import { HistoryPanel } from "./HistoryPanel";
 import { browserSessionStorage } from "./pendingStorage";
 import {
   ChartStore,
   PENDING_LIMIT,
   chartData,
+  snapshotPipeline,
   type ChartEdit,
   type ChartState,
   type ChartView,
   type EditOutcome,
 } from "./store";
-
-/** History until its task fills it. */
-const laterSections: Pick<InspectorContent, "history"> = {
-  history: (
-    <EmptyState title="No versions yet" headingLevel={3}>
-      Saved versions of this chart appear here.
-    </EmptyState>
-  ),
-};
+import { listText, usePreview, useVersions, versionTime, type PreviewState } from "./versions";
 
 const LOADING_VIEW: ChartView = {
   status: "loading",
@@ -112,15 +108,10 @@ const LOADING_VIEW: ChartView = {
 };
 
 const NO_FILTERS: readonly FilterCondition[] = [];
+const NO_COMPARISON: ComparisonView = { status: "none" };
 
 const noSubscription = () => () => undefined;
 const loadingView = () => LOADING_VIEW;
-
-/** "a, b, and c" */
-function listText(items: readonly string[]): string {
-  if (items.length <= 2) return items.join(" and ");
-  return `${items.slice(0, -1).join(", ")}, and ${items.at(-1) ?? ""}`;
-}
 
 /**
  * The chart's drawing, the mappings it still needs, where the dataset's steps stopped, or that
@@ -551,9 +542,10 @@ function ChartRows({
 
 /**
  * The dataset's transformation steps, read-only, so everyone on the chart sees what the chart
- * draws; they change on the Datasets screen, which the link opens.
+ * draws; they change on the Datasets screen, which the link opens. A version's own steps may no
+ * longer be the ones there, so they are not `linked`.
  */
-function DatasetSteps({ chart }: { chart: ChartState }) {
+function DatasetSteps({ chart, linked = true }: { chart: ChartState; linked?: boolean }) {
   const headingId = useId();
   if (chart.pipeline.length === 0) return null;
   const path = `/w/${encodeURIComponent(chart.workspaceId)}/datasets?${new URLSearchParams({ dataset: chart.datasetId }).toString()}`;
@@ -563,15 +555,150 @@ function DatasetSteps({ chart }: { chart: ChartState }) {
         <h3 id={headingId} className="field-label">
           Dataset steps
         </h3>
-        <Link to={path}>Open the dataset</Link>
+        {linked ? <Link to={path}>Open the dataset</Link> : null}
       </div>
       <StepChips columns={chart.columns} steps={chart.pipeline} label="Dataset steps" />
     </section>
   );
 }
 
+/** A version as a chart nobody can edit; its comparison is loaded with it. */
+function previewedChart(
+  { chart, config, columns, rows, pipeline, output }: VersionPreview,
+  workspaceId: string,
+): ChartState {
+  return {
+    workspaceId,
+    title: chart.title,
+    type: chart.type,
+    config,
+    datasetId: chart.dataset.id,
+    datasetName: chart.dataset.name,
+    datasetReadOnly: false,
+    datasetSource: null,
+    columns,
+    rows: rows ?? [],
+    rawRows: rows === null ? "none" : "loaded",
+    ...snapshotPipeline(pipeline, output),
+  };
+}
+
+function previewedComparison(comparison: VersionPreview["comparison"]): ComparisonView {
+  if (comparison === null) return { status: "none" };
+  return comparison.status === "ok"
+    ? { status: "ready", data: comparison }
+    : { status: "unavailable" };
+}
+
+const notEditable = () => null;
+
+/**
+ * A version's chart, read-only and as it was saved: its shared filters, the whole range, and no
+ * comments or cursors, which belong to the current chart (PRD D59).
+ */
+function PreviewCanvas({
+  chart,
+  drawing: { result, theme, columns, compared, comparisonProblem },
+  comparison,
+}: {
+  chart: ChartState;
+  drawing: Drawing;
+  comparison: ComparisonView;
+}) {
+  const [ranges, setRanges] = useZoom(
+    chart,
+    result.kind === "chart" ? result.exploration.zoomAxes : null,
+  );
+  const [wheelZoom, setWheelZoom] = useState(false);
+  const [asTable, setAsTable] = useState(false);
+  const saved = savedComparison(chart.config);
+  const filters = filtersText(sharedFilters(chart.config), NO_FILTERS, columns);
+  return (
+    <div className="chart-editor">
+      <h2 className="panel-title preview-title">{chart.title}</h2>
+      {result.kind === "chart" ? (
+        <div className="chart-toolbar">
+          <button
+            type="button"
+            className="button chart-table-toggle"
+            aria-pressed={asTable}
+            onClick={() => setAsTable(!asTable)}
+          >
+            View as table
+          </button>
+          {asTable ? null : (
+            <ZoomControls
+              axes={result.exploration.zoomAxes}
+              ranges={ranges}
+              onRanges={setRanges}
+              wheelZoom={wheelZoom}
+              onWheelZoom={setWheelZoom}
+            />
+          )}
+        </div>
+      ) : null}
+      {saved === null ? null : (
+        <section className="comparison" aria-label="Comparison">
+          <ComparisonSummary
+            chart={chart}
+            columns={columns}
+            saved={saved}
+            view={comparison}
+            compared={compared}
+            problem={comparisonProblem}
+            canEdit={false}
+            onRetry={notEditable}
+          />
+          <p className="meta">The other dataset is shown with its current data.</p>
+        </section>
+      )}
+      {filters === "" ? null : <p className="meta preview-filters">{filters}</p>}
+      <ChartDrawing
+        comments={undefined}
+        result={result}
+        theme={theme}
+        ranges={ranges}
+        onRanges={setRanges}
+        wheelZoom={wheelZoom}
+        names={compared?.names ?? null}
+        clear={null}
+        asTable={asTable}
+        filterNote={filters}
+        presence={null}
+      />
+      <DatasetSteps chart={chart} linked={false} />
+      <ChartRows chart={chart} editable={false} onEdit={notEditable} />
+    </div>
+  );
+}
+
+/** Says which version is on screen, that only this viewer sees it, and leads back. */
+function PreviewBanner({ preview, onClose }: { preview: PreviewState; onClose: () => void }) {
+  const version = preview.status === "ready" ? preview.data.version : null;
+  const label = version?.label ?? null;
+  return (
+    <div className="preview-banner">
+      <EyeIcon />
+      <div className="preview-banner-text" role="status">
+        <p className="preview-banner-name">
+          Previewing version {preview.number}
+          {label === null ? null : `: ${label}`}
+        </p>
+        <p className="meta">
+          {version === null ? null : `Saved ${versionTime(version.createdAt)}. `}
+          Read-only, and only you see it. The current chart is unchanged.
+        </p>
+      </div>
+      <button type="button" className="button" onClick={onClose}>
+        Back to current chart
+      </button>
+    </div>
+  );
+}
+
 /** The title field, the toolbar, the chart, and the editable data table. */
 function ChartCanvas({
+  covered,
   chart,
   drawing: { result, theme, columns, rows, counts, compared, comparisonProblem },
   canEdit,
@@ -587,6 +714,8 @@ function ChartCanvas({
   comments,
   presence,
 }: {
+  /** A preview is shown instead: everything here is kept, but nothing is drawn. */
+  covered: boolean;
   chart: ChartState;
   drawing: Drawing;
   /** Annotations, and whether comment mode is on; null when this person cannot comment. */
@@ -801,23 +930,25 @@ function ChartCanvas({
             "Select a point to comment on it, or drag across the chart to comment on a range."}
         </p>
       ) : null}
-      <ChartDrawing
-        comments={
-          comments?.figure === undefined
-            ? undefined
-            : { ...comments.figure, commenting: comments.commenting }
-        }
-        result={result}
-        theme={theme}
-        ranges={ranges}
-        onRanges={setRanges}
-        wheelZoom={wheelZoom}
-        names={compared?.names ?? null}
-        clear={clear}
-        asTable={asTable}
-        filterNote={filtersText(shared, mine, columns)}
-        presence={presence}
-      />
+      {covered ? null : (
+        <ChartDrawing
+          comments={
+            comments?.figure === undefined
+              ? undefined
+              : { ...comments.figure, commenting: comments.commenting }
+          }
+          result={result}
+          theme={theme}
+          ranges={ranges}
+          onRanges={setRanges}
+          wheelZoom={wheelZoom}
+          names={compared?.names ?? null}
+          clear={clear}
+          asTable={asTable}
+          filterNote={filtersText(shared, mine, columns)}
+          presence={presence}
+        />
+      )}
       <DatasetSteps chart={chart} />
       <ChartRows chart={chart} editable={editable} onEdit={onEdit} />
     </div>
@@ -912,6 +1043,26 @@ export function ChartEditorPage({
     return outcome.ok ? null : outcome.error;
   };
 
+  // Version history (COL-03): the list, and the version only this viewer previews, if any. The
+  // current chart stays loaded and live underneath.
+  const versions = useVersions(socket, chartId);
+  const { preview, open: openPreview, close: closePreview } = usePreview(chartId);
+  // A chart that is no longer theirs takes its versions with it.
+  if (view.status === "not_found" && preview !== null) closePreview();
+  const previewed = useMemo(() => {
+    if (preview?.status !== "ready") return null;
+    return {
+      chart: previewedChart(preview.data, workspaceId),
+      comparison: previewedComparison(preview.data.comparison),
+    };
+  }, [preview, workspaceId]);
+  const previewDrawing = useDrawing(
+    previewed?.chart ?? null,
+    NO_FILTERS,
+    previewed?.comparison ?? NO_COMPARISON,
+  );
+  const currentRef = useRef<HTMLDivElement>(null);
+
   // Annotations (EXP-05): the threads, this viewer's comment mode, selected thread, new
   // comment, and whether resolved markers are drawn; none of it but the threads is shared.
   const annotations = useAnnotations(socket, chartId);
@@ -922,9 +1073,10 @@ export function ChartEditorPage({
   const [draft, setDraft] = useState<CommentDraft | null>(null);
   const [showResolved, setShowResolved] = useState(false);
   const [commentHint, setCommentHint] = useState<string | null>(null);
-  const [openSection, setOpenSection] = useState<{ id: InspectorSectionId; seq: number } | null>(
-    null,
-  );
+  const [openSection, setOpenSection] = useState<{
+    id: InspectorSectionId | null;
+    seq: number;
+  } | null>(null);
   const markStyle = useMemo(() => readMarkStyle(), []);
   const drawn = drawing?.result.kind === "chart" ? drawing.result : null;
   const places = drawn?.places ?? null;
@@ -940,8 +1092,18 @@ export function ChartEditorPage({
       }),
     [annotations.view.annotations, places, drawing, selectedNote, showResolved],
   );
-  const showComments = () =>
-    setOpenSection((asked) => ({ id: "comments", seq: (asked?.seq ?? 0) + 1 }));
+  const showSection = (id: InspectorSectionId | null) =>
+    setOpenSection((asked) => ({ id, seq: (asked?.seq ?? 0) + 1 }));
+  const showComments = () => showSection("comments");
+  const onPreview = (number: number | null) => {
+    if (number === null) closePreview();
+    else {
+      setCommenting(false);
+      openPreview(number);
+    }
+    // On a narrow page the list covers the chart.
+    showSection(null);
+  };
   const startComment = (anchor: AnnotationAnchor | null) => {
     if (anchor === null || places === null) {
       setCommentHint("That point can’t take a comment. Choose another one.");
@@ -973,7 +1135,8 @@ export function ChartEditorPage({
         view={annotations.view}
         actions={annotations.actions}
         states={states}
-        axes={places?.axes ?? null}
+        // A range is chosen on the current chart, not on a version.
+        axes={preview === null ? (places?.axes ?? null) : null}
         userId={userId}
         canEdit={canEdit}
         isAdmin={view.level === "manage"}
@@ -992,16 +1155,37 @@ export function ChartEditorPage({
       chart === null || drawing === null ? (
         <LoadingSkeleton shape="table" label="Loading the chart settings" />
       ) : (
-        <ConfigurePanel
-          chart={chart}
-          columns={drawing.columns}
-          missing={drawing.result.kind === "empty" ? drawing.result.missing : []}
-          editable={editable}
-          viewOnly={!canEdit}
-          onEdit={(target, value) => onEdit({ kind: "setField", target, value })}
+        <>
+          {preview === null ? null : (
+            <p className="meta preview-settings">
+              Settings of version {preview.number}. Go back to the current chart to change them.
+            </p>
+          )}
+          <ConfigurePanel
+            chart={previewed?.chart ?? chart}
+            columns={(previewDrawing ?? drawing).columns}
+            missing={
+              preview === null && drawing.result.kind === "empty" ? drawing.result.missing : []
+            }
+            editable={editable && preview === null}
+            viewOnly={!canEdit}
+            onEdit={(target, value) => onEdit({ kind: "setField", target, value })}
+          />
+        </>
+      ),
+    history:
+      view.status === "not_found" ? null : (
+        <HistoryPanel
+          view={versions.view}
+          previewing={preview?.number ?? null}
+          canEdit={canEdit}
+          waiting={view.pendingCount > 0 || view.connection !== "online"}
+          onPreview={onPreview}
+          onSave={versions.save}
+          onRetry={versions.reload}
+          onOlder={versions.loadOlder}
         />
       ),
-    ...laterSections,
   };
 
   const message =
@@ -1049,52 +1233,95 @@ export function ChartEditorPage({
             </p>
           </div>
         ) : null}
-        <ChartCanvas
-          chart={view.chart}
-          drawing={drawing}
-          canEdit={canEdit}
-          editable={editable}
-          canRefresh={canRefresh}
-          mine={mine}
-          onMine={(filters) => setMyView({ key: viewKey, filters })}
-          onApplied={(applied) =>
-            setMyView(({ key, filters }) => ({
-              key,
-              filters: filters.filter((filter) => !applied.includes(filter)),
-            }))
-          }
-          savingFilters={view.savingFilters}
-          onShared={(value, onOutcome) => {
-            const edit = { kind: "setField", target: "filters.shared", value } as const;
-            const result = store.edit(edit, { reviewed: view.revision, onOutcome });
-            return result.ok ? null : result.error;
-          }}
-          comparison={{
-            ...comparison,
-            revision: view.revision,
-            saving: view.savingComparison,
-            onSave: (value, reviewed, onOutcome) => {
-              const edit = { kind: "setField", target: "comparison", value } as const;
-              const result = store.edit(edit, { reviewed, onOutcome });
-              return result.ok ? null : result.error;
-            },
-          }}
-          onEdit={onEdit}
-          comments={
-            annotations.actions === null
-              ? null
-              : {
-                  figure: figureComments,
-                  commenting,
-                  onCommenting: (on) => {
-                    setCommenting(on);
-                    setCommentHint(null);
-                  },
-                  hint: commentHint,
+        {preview === null ? null : (
+          <>
+            <PreviewBanner
+              preview={preview}
+              onClose={() => {
+                closePreview();
+                // The button goes with the preview; the current chart takes the focus.
+                requestAnimationFrame(() => currentRef.current?.focus());
+              }}
+            />
+            {previewed !== null && previewDrawing !== null ? (
+              <PreviewCanvas
+                key={preview.number}
+                chart={previewed.chart}
+                drawing={previewDrawing}
+                comparison={previewed.comparison}
+              />
+            ) : preview.status === "loading" ? (
+              <LoadingSkeleton shape="chart" label="Loading the version" />
+            ) : (
+              <FailedState
+                title={
+                  preview.status === "gone"
+                    ? "This version isn’t available"
+                    : "Could not load this version"
                 }
-          }
-          presence={presence.store}
-        />
+                onRetry={() => openPreview(preview.number)}
+              >
+                Check your connection and try again.
+              </FailedState>
+            )}
+          </>
+        )}
+        <div
+          ref={currentRef}
+          tabIndex={-1}
+          className="chart-current"
+          hidden={preview !== null}
+          role="group"
+          aria-label="Current chart"
+        >
+          <ChartCanvas
+            covered={preview !== null}
+            chart={view.chart}
+            drawing={drawing}
+            canEdit={canEdit}
+            editable={editable}
+            canRefresh={canRefresh}
+            mine={mine}
+            onMine={(filters) => setMyView({ key: viewKey, filters })}
+            onApplied={(applied) =>
+              setMyView(({ key, filters }) => ({
+                key,
+                filters: filters.filter((filter) => !applied.includes(filter)),
+              }))
+            }
+            savingFilters={view.savingFilters}
+            onShared={(value, onOutcome) => {
+              const edit = { kind: "setField", target: "filters.shared", value } as const;
+              const result = store.edit(edit, { reviewed: view.revision, onOutcome });
+              return result.ok ? null : result.error;
+            }}
+            comparison={{
+              ...comparison,
+              revision: view.revision,
+              saving: view.savingComparison,
+              onSave: (value, reviewed, onOutcome) => {
+                const edit = { kind: "setField", target: "comparison", value } as const;
+                const result = store.edit(edit, { reviewed, onOutcome });
+                return result.ok ? null : result.error;
+              },
+            }}
+            onEdit={onEdit}
+            comments={
+              annotations.actions === null
+                ? null
+                : {
+                    figure: figureComments,
+                    commenting,
+                    onCommenting: (on) => {
+                      setCommenting(on);
+                      setCommentHint(null);
+                    },
+                    hint: commentHint,
+                  }
+            }
+            presence={presence.store}
+          />
+        </div>
       </>
     );
   }

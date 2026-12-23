@@ -557,6 +557,8 @@ model ChartVersion {
   pipeline            Json
   /// Who changed the chart since the version before, in the order they first did.
   authorIds           String[]        @map("author_ids") @db.Uuid
+  /// Who saved a `named` version, whoever made its changes.
+  savedBy             String?         @map("saved_by") @db.Uuid
   /// `VersionSummary` in shared.
   summary             Json
   /// The version a `restore` went back to.

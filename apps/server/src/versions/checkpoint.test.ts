@@ -39,6 +39,11 @@ async function start(checkpoints?: CheckpointThresholds) {
 const { app, url } = await start();
 const { register, workspace, preview } = uploadHelpers(app, db);
 
+beforeAll(async () => {
+  // Charts that other test files changed would be due as well, and be saved before the ones here.
+  await db.$executeRaw`
+    UPDATE charts SET last_op_at = NULL, ops_since_version = 0 WHERE last_op_at IS NOT NULL`;
+});
 afterEach(() => {
   for (const socket of sockets.splice(0)) socket.close();
 });
@@ -54,7 +59,7 @@ async function elapse(ms: number) {
     UPDATE charts SET last_op_at = last_op_at - make_interval(secs => ${ms / 1000}::float8)
     WHERE last_op_at IS NOT NULL`;
   vi.advanceTimersByTime(CHECKPOINT_SCAN_MS);
-  await pause(300);
+  await Promise.all(apps.map((each) => each.checkpoints.settled()));
 }
 
 function call(session: string, method: "POST" | "PATCH" | "PUT", path: string, payload: object) {
@@ -221,8 +226,10 @@ describe("after a pause", () => {
     expect(snapshot?.rows.map((row) => row.id)).not.toContain(rowIds[1]);
     expect(snapshot?.rows.find((row) => row.id === rowIds[0])?.data[visits]).toBe(2);
     const told = [{ chartId, version: 2, kind: "auto", label: null }];
-    expect(a.created).toEqual(told);
-    expect(b.created).toEqual(told);
+    await vi.waitFor(() => {
+      expect(a.created).toEqual(told);
+      expect(b.created).toEqual(told);
+    });
     // Saving a version is not an edit: the overview's "last updated" stays.
     const after = await db.chart.findUniqueOrThrow({ where: { id: chartId } });
     expect(after.updatedAt).toEqual(before.updatedAt);

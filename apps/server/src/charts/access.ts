@@ -3,7 +3,8 @@ import { z } from "zod";
 import type { Db, DbClient } from "../db.js";
 import type { ResourceLoader } from "../permissions/guard.js";
 
-const chartParamsSchema = z.strictObject({ id: z.uuid() });
+// Routes below a chart have more parameters, such as a version's number, and check those themselves.
+const chartParamsSchema = z.object({ id: z.uuid() });
 
 /**
  * The user's stored per-chart overrides (`chart_access`) on the given charts, by chart ID.

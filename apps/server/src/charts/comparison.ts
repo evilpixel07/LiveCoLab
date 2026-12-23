@@ -61,37 +61,47 @@ export async function readChartComparison(
         where: { id: chart.chartId },
         select: { config: true },
       });
-      const datasetId = storedConfigSchema.safeParse(stored?.config).data?.comparison?.datasetId;
-      if (datasetId === undefined) return null;
-      const { workspaceId } = chart;
-      const resource = { kind: "dataset", workspaceId, datasetId } as const;
-      const dataset = await tx.dataset.findFirst({
-        where: { id: datasetId, workspaceId },
-        select: { id: true, name: true, revision: true, columns: true, pipeline: true },
-      });
-      if (dataset === null || !(await authorize(tx, userId, "dataset.read", resource)).ok) {
-        return { status: "unavailable" };
-      }
-      const columns = storedColumnsSchema.parse(dataset.columns);
-      const readRows = async () =>
-        (
-          await tx.datasetRow.findMany({
-            where: { datasetId },
-            orderBy: [{ position: "asc" }, { rowId: "asc" }],
-            select: { rowId: true, data: true },
-          })
-        ).map((row) => ({
-          id: row.rowId,
-          data: row.data as Record<string, string | number | boolean | null>,
-        }));
-      const { id, name, revision, pipeline } = dataset;
-      const output = (await transformedOutput(
-        outputCache,
-        { id, revision, pipeline, columns },
-        readRows,
-      )) ?? { ok: true, columns, rows: await readRows() };
-      return { status: "ok", datasetId, name, revision, output };
+      return readComparisonOf(tx, outputCache, chart.workspaceId, stored?.config, userId);
     },
     { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
   );
+}
+
+/** The same for any settings of a chart in `workspaceId`, such as a version's. */
+export async function readComparisonOf(
+  tx: DbClient,
+  outputCache: OutputCache,
+  workspaceId: string,
+  config: unknown,
+  userId: string,
+): Promise<ChartComparison | null> {
+  const datasetId = storedConfigSchema.safeParse(config).data?.comparison?.datasetId;
+  if (datasetId === undefined) return null;
+  const resource = { kind: "dataset", workspaceId, datasetId } as const;
+  const dataset = await tx.dataset.findFirst({
+    where: { id: datasetId, workspaceId },
+    select: { id: true, name: true, revision: true, columns: true, pipeline: true },
+  });
+  if (dataset === null || !(await authorize(tx, userId, "dataset.read", resource)).ok) {
+    return { status: "unavailable" };
+  }
+  const columns = storedColumnsSchema.parse(dataset.columns);
+  const readRows = async () =>
+    (
+      await tx.datasetRow.findMany({
+        where: { datasetId },
+        orderBy: [{ position: "asc" }, { rowId: "asc" }],
+        select: { rowId: true, data: true },
+      })
+    ).map((row) => ({
+      id: row.rowId,
+      data: row.data as Record<string, string | number | boolean | null>,
+    }));
+  const { id, name, revision, pipeline } = dataset;
+  const output = (await transformedOutput(
+    outputCache,
+    { id, revision, pipeline, columns },
+    readRows,
+  )) ?? { ok: true, columns, rows: await readRows() };
+  return { status: "ok", datasetId, name, revision, output };
 }

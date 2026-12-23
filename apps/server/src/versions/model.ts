@@ -141,7 +141,14 @@ export async function saveVersion(
   tx: Prisma.TransactionClient,
   chartId: string,
   kind: VersionKind,
-  start: "created" | "existing" = "existing",
+  {
+    start = "existing",
+    named = null,
+  }: {
+    /** What the chart's first version records. */
+    start?: "created" | "existing";
+    named?: { label: string; savedBy: string } | null;
+  } = {},
 ): Promise<VersionCreatedPayload> {
   const chart = await tx.chart.findUniqueOrThrow({
     where: { id: chartId },
@@ -193,6 +200,8 @@ export async function saveVersion(
       chartId,
       number,
       kind,
+      label: named?.label ?? null,
+      savedBy: named?.savedBy ?? null,
       chartRevision: chart.revision,
       authorIds: chart.versionAuthorIds,
       summary: summary as unknown as Prisma.InputJsonObject,
@@ -203,7 +212,7 @@ export async function saveVersion(
     UPDATE charts SET version_seq = ${number}, ops_since_version = 0, last_op_at = NULL,
       version_author_ids = '{}'
     WHERE id = ${chartId}::uuid`;
-  return { chartId, version: number, kind, label: null };
+  return { chartId, version: number, kind, label: named?.label ?? null };
 }
 
 /**

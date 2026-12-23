@@ -70,8 +70,9 @@ export function AppShell({
   share?: ReactNode;
   links: RailLinks;
   inspector: InspectorContent;
-  /** Opens a section when the page asks, such as Comments for a new comment; a new `seq` asks again. */
-  openSection?: { id: InspectorSectionId; seq: number } | null;
+  /** Opens a section when the page asks, such as Comments for a new comment; a new `seq` asks again.
+   * A null `id` closes the sheet over a narrow page, to show the chart. */
+  openSection?: { id: InspectorSectionId | null; seq: number } | null;
   children: ReactNode;
 }) {
   const narrow = useMediaQuery(NARROW_QUERY);
@@ -87,8 +88,8 @@ export function AppShell({
   const [askedSeq, setAskedSeq] = useState(0);
   if (openSection !== null && openSection.seq !== askedSeq) {
     setAskedSeq(openSection.seq);
-    setActiveSection(openSection.id);
-    if (narrow) setSheetOpen(true);
+    if (openSection.id !== null) setActiveSection(openSection.id);
+    if (narrow) setSheetOpen(openSection.id !== null);
   }
 
   // The chat takes the inspector's place while it is open; the inspector stays as it was, hidden.
