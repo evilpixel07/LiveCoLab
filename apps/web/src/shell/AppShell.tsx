@@ -1,7 +1,16 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
-import { ChartIcon, DatasetIcon, MenuIcon, SettingsIcon } from "../components/icons";
+import { ChatPanel } from "../chat/ChatPanel";
+import { useChat } from "../chat/ChatContext";
+import {
+  ChartIcon,
+  ChatIcon,
+  CloseIcon,
+  DatasetIcon,
+  MenuIcon,
+  SettingsIcon,
+} from "../components/icons";
 import { Sheet } from "../components/Sheet";
 import { useMediaQuery } from "../lib/useMediaQuery";
 import { AccountMenu } from "./AccountMenu";
@@ -82,6 +91,47 @@ export function AppShell({
     if (narrow) setSheetOpen(true);
   }
 
+  // The chat takes the inspector's place while it is open; the inspector stays as it was, hidden.
+  const chat = useChat();
+  const chatOpen = chat?.view.open === true;
+  const chatStore = chat?.store;
+  const chatButton = useRef<HTMLButtonElement>(null);
+  // Focus moves into the chat only when this person opens it, not when the page changes under it.
+  const [chatFocus, setChatFocus] = useState(false);
+  function toggleChat() {
+    setChatFocus(!chatOpen);
+    chatStore?.setOpen(!chatOpen);
+  }
+  // A section the page asks for, such as Comments for a new comment, must be seen.
+  useEffect(() => {
+    if (askedSeq > 0) chatStore?.setOpen(false);
+  }, [askedSeq, chatStore]);
+
+  // In the header, or beside the inspector's sections where those open as sheets.
+  const chatAction =
+    chat === null ? null : (
+      <button
+        ref={chatButton}
+        type="button"
+        className="button"
+        aria-label={
+          chat.view.unread === 0
+            ? "Chat"
+            : `Chat, ${chat.view.unread} unread ${chat.view.unread === 1 ? "message" : "messages"}`
+        }
+        aria-haspopup={narrow ? "dialog" : undefined}
+        aria-expanded={chatOpen}
+        aria-controls={chatOpen ? "workspace-chat" : undefined}
+        onClick={toggleChat}
+      >
+        <ChatIcon />
+        Chat
+        {chat.view.unread === 0 ? null : (
+          <span className="chat-count">{chat.view.unread > 99 ? "99+" : chat.view.unread}</span>
+        )}
+      </button>
+    );
+
   return (
     <div className="shell">
       <header className="shell-header">
@@ -116,6 +166,7 @@ export function AppShell({
           <div className="shell-slot" data-slot="share">
             {share}
           </div>
+          {narrow ? null : chatAction}
           <AccountMenu />
         </div>
       </header>
@@ -123,24 +174,31 @@ export function AppShell({
         {narrow ? null : <Rail links={links} />}
         <main className="shell-canvas">
           {narrow ? (
-            <div className="inspector-launchers" role="group" aria-label="Inspector sections">
-              {inspectorSections.map((section) => (
-                <button
-                  key={section.id}
-                  type="button"
-                  className="button"
-                  aria-haspopup="dialog"
-                  onClick={() => showSection(section.id)}
-                >
-                  {section.label}
-                </button>
-              ))}
+            <div className="inspector-launchers">
+              <div
+                className="inspector-launcher-sections"
+                role="group"
+                aria-label="Inspector sections"
+              >
+                {inspectorSections.map((section) => (
+                  <button
+                    key={section.id}
+                    type="button"
+                    className="button"
+                    aria-haspopup="dialog"
+                    onClick={() => showSection(section.id)}
+                  >
+                    {section.label}
+                  </button>
+                ))}
+              </div>
+              {chatAction}
             </div>
           ) : null}
           <div className="shell-canvas-surface">{children}</div>
         </main>
         {narrow ? null : (
-          <aside className="shell-inspector" aria-label="Inspector">
+          <aside className="shell-inspector" aria-label="Inspector" hidden={chatOpen}>
             <Inspector
               content={inspector}
               active={activeSection}
@@ -149,6 +207,27 @@ export function AppShell({
             />
           </aside>
         )}
+        {!narrow && chat !== null && chatOpen ? (
+          <aside id="workspace-chat" className="shell-chat" aria-labelledby="workspace-chat-title">
+            <div className="shell-chat-header">
+              <h2 id="workspace-chat-title" className="panel-title">
+                Workspace chat
+              </h2>
+              <button
+                type="button"
+                className="icon-button"
+                aria-label="Close chat"
+                onClick={() => {
+                  chat.store.setOpen(false);
+                  chatButton.current?.focus();
+                }}
+              >
+                <CloseIcon />
+              </button>
+            </div>
+            <ChatPanel store={chat.store} view={chat.view} focus={chatFocus} />
+          </aside>
+        ) : null}
       </div>
       {narrow ? (
         <>
@@ -176,6 +255,17 @@ export function AppShell({
               idPrefix="inspector-sheet"
             />
           </Sheet>
+          {chat === null ? null : (
+            <Sheet
+              id="workspace-chat"
+              side="bottom"
+              title="Workspace chat"
+              open={chatOpen}
+              onClose={() => chat.store.setOpen(false)}
+            >
+              {chatOpen ? <ChatPanel store={chat.store} view={chat.view} focus={false} /> : null}
+            </Sheet>
+          )}
         </>
       ) : null}
     </div>

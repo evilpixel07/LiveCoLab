@@ -117,9 +117,13 @@
   background: var(--color-surface);
 }
 
-.inspector-launchers {
+.inspector-launchers,
+.inspector-launcher-sections {
   display: flex;
   gap: var(--space-2);
+}
+
+.inspector-launchers {
   margin-bottom: var(--space-3);
   overflow-x: auto;
 }
@@ -370,4 +374,16 @@
   height: 12px;
   border-radius: 50%;
   background: var(--presence-color);
+}
+
+/* On a phone the sections and the chat fit one row, so an unread count is in view. */
+@media (max-width: 479px) {
+  .inspector-launchers,
+  .inspector-launcher-sections {
+    gap: var(--space-1);
+  }
+
+  .inspector-launchers .button {
+    padding: 0 var(--space-2);
+  }
 }

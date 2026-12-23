@@ -67,6 +67,7 @@ const EXPECTED: Record<string, string> = {
   "DELETE /api/invites/:inviteId": "member.manage",
   "GET /api/invites/:token": "self",
   "POST /api/invites/:token/accept": "self",
+  "GET /api/workspaces/:id/chat": "chat.read",
   "GET /api/workspaces/:id/charts": "workspace.read",
   "POST /api/workspaces/:id/charts": "chart.create",
   "GET /api/charts/:id": "chart.view",
@@ -190,6 +191,8 @@ describe("the socket event registry", () => {
         "comment:update": "comment.editOwn",
         "comment:delete": "comment.deleteOwn",
         "presence:cursor": "presence.cursor",
+        "chat:join": "chat.read",
+        "chat:send": "chat.send",
       });
     } finally {
       client.close();

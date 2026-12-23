@@ -2,6 +2,7 @@ import { lazy, Suspense, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { generatePath, Link, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { ChatProvider } from "../chat/ChatContext";
 import { ChartsOverview } from "../charts/ChartsOverview";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
 import { DatasetsPage } from "../datasets/DatasetsPage";
@@ -59,10 +60,17 @@ function WorkspaceNotFound() {
 }
 
 export function WorkspacePage() {
-  const { setUser } = useAuth();
   const params = useParams();
   const workspaceId = params.workspaceId ?? "";
-  const section = params["*"] ?? "";
+  return (
+    <ChatProvider workspaceId={workspaceId}>
+      <WorkspaceSection workspaceId={workspaceId} section={params["*"] ?? ""} />
+    </ChatProvider>
+  );
+}
+
+function WorkspaceSection({ workspaceId, section }: { workspaceId: string; section: string }) {
+  const { setUser } = useAuth();
   const [state, setState] = useState<LoadState>({ kind: "loading" });
   const [attempt, setAttempt] = useState(0);
 

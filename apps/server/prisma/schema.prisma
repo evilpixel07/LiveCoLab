@@ -33,6 +33,7 @@ model User {
   pendingUploads    PendingUpload[]
   annotations       Annotation[]
   comments          Comment[]
+  chatMessages      ChatMessage[]
 
   @@map("users")
 }
@@ -74,6 +75,9 @@ model Workspace {
   operations     Operation[]
   importReports  ImportReport[]
   pendingUploads PendingUpload[]
+  /// The `seq` of the newest chat message.
+  chatSeq        Int             @default(0) @map("chat_seq")
+  chatMessages   ChatMessage[]
 
   @@map("workspaces")
 }
@@ -487,4 +491,23 @@ model Comment {
 
   @@unique([annotationId, position])
   @@map("comments")
+}
+
+/// One message in the workspace's chat (COL-02). Never edited or deleted.
+model ChatMessage {
+  id          String    @id @default(uuid()) @db.Uuid
+  workspaceId String    @map("workspace_id") @db.Uuid
+  workspace   Workspace @relation(fields: [workspaceId], references: [id], onDelete: Cascade)
+  /// Per workspace from 1, with no gaps, in commit order (`workspaces.chat_seq`).
+  seq         Int
+  /// The sender's own ID for the message, so sending it again saves it once.
+  clientMsgId String    @map("client_msg_id") @db.Uuid
+  authorId    String    @map("author_id") @db.Uuid
+  author      User      @relation(fields: [authorId], references: [id])
+  body        String
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+
+  @@unique([workspaceId, seq])
+  @@unique([workspaceId, authorId, clientMsgId])
+  @@map("chat_messages")
 }

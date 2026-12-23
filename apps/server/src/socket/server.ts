@@ -1,6 +1,7 @@
 import {
   OP_RATE_LIMIT,
   ANNOTATION_RATE_LIMIT,
+  CHAT_RATE_LIMIT,
   CURSOR_RATE_LIMIT,
   type AccessChangedPayload,
   type AnnotationCreatedPayload,
@@ -8,6 +9,8 @@ import {
   type AnnotationUpdatedPayload,
   type CommentPayload,
   type ChartLevel,
+  type ChatClosedPayload,
+  type ChatMessage,
   type ChartReplayPayload,
   type ComparisonUpdatedPayload,
   type DatasetCheckedPayload,
@@ -33,6 +36,7 @@ import {
   type OpTransactionLimits,
 } from "../ops/pipeline.js";
 import { registerAnnotationHandlers } from "../annotations/events.js";
+import { registerChatHandlers, userWindowLimit } from "../chat/events.js";
 import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
 import { registerPresenceHandlers } from "./presence.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
@@ -59,6 +63,8 @@ export interface ServerToClientEvents {
   "comment:deleted": (payload: CommentPayload) => void;
   "presence:state": (payload: PresenceStatePayload) => void;
   "presence:cursor": (payload: PresenceCursorEvent) => void;
+  "chat:message": (payload: ChatMessage) => void;
+  "chat:closed": (payload: ChatClosedPayload) => void;
 }
 
 /** Events clients send. Payloads and acks are untrusted, so handlers validate both. */
@@ -73,6 +79,8 @@ export interface ClientToServerEvents {
   "comment:update": (payload: unknown, ack: unknown) => void;
   "comment:delete": (payload: unknown, ack: unknown) => void;
   "presence:cursor": (payload: unknown) => void;
+  "chat:join": (payload: unknown, ack: unknown) => void;
+  "chat:send": (payload: unknown, ack: unknown) => void;
 }
 
 /** What the handshake stores on each socket. */
@@ -207,6 +215,7 @@ export function attachSocketServer(
   const allowAnnotation = userTokenBuckets(ANNOTATION_RATE_LIMIT);
   // Cursors past 20 per second per user are dropped (AC-COL-01-2).
   const allowCursor = userTokenBuckets(CURSOR_RATE_LIMIT);
+  const allowChat = userWindowLimit(CHAT_RATE_LIMIT);
   const inFlight = new InFlight();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
@@ -240,6 +249,16 @@ export function attachSocketServer(
       inFlight,
     });
     registerPresenceHandlers(socket, { allowCursor });
+    registerChatHandlers(socket, {
+      db,
+      io,
+      delivery,
+      log: app.log,
+      allowUser: allowChat,
+      currentSession,
+      endSession,
+      inFlight,
+    });
     // The socket has left every room by now, so each chart it was on is told it left.
     socket.on("disconnect", () => {
       for (const chartId of Object.keys(socket.data.charts)) announcePresence(socket.nsp, chartId);

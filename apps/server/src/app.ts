@@ -17,6 +17,7 @@ import {
   type RateLimit,
 } from "./auth/routes.js";
 import type { Config } from "./config.js";
+import { chatRoutes } from "./chat/routes.js";
 import { chartAccessRoutes } from "./charts/accessRoutes.js";
 import { chartRoutes } from "./charts/routes.js";
 import { OutputCache } from "./datasets/output.js";
@@ -200,6 +201,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     { prefix: "/api/auth" },
   );
   await app.register(workspaceRoutes({ db: options.db }), { prefix: "/api/workspaces" });
+  await app.register(chatRoutes({ db: options.db }), { prefix: "/api/workspaces" });
   await app.register(
     inviteRoutes({
       db: options.db,

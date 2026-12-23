@@ -1,5 +1,6 @@
 import type { ChartLevel } from "@livecolab/shared";
 import { SESSION_IDLE_TTL_MS } from "../auth/session.js";
+import { ChatRefused, chatRoom, chatWorkspaces, checkChat } from "../chat/model.js";
 import type { Db } from "../db.js";
 import { chartRoom, chartViewAccess, leaveChart } from "./chart-room.js";
 import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from "./server.js";
@@ -29,6 +30,11 @@ export interface Revocation {
    * that can lower access: role change, member removal, restricted flag, and overrides.
    */
   recomputeChartAccess(scope: AccessScope): Promise<void>;
+  /**
+   * Re-checks the user's sockets in each workspace chat they joined: one that may no longer read
+   * it leaves the room and gets `chat:closed`. Call after a committed member removal.
+   */
+  recheckChat(userId: string): Promise<void>;
   /** Ends the sessions of connected sockets that were revoked or expired. Runs on a timer. */
   sweepEndedSessions(now?: Date): Promise<void>;
 }
@@ -114,6 +120,29 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     );
   }
 
+  async function recheckChat(userId: string): Promise<void> {
+    const sockets = localSockets(io).filter((socket) => socket.rooms.has(userRoom(userId)));
+    const joined = new Set(sockets.flatMap((socket) => chatWorkspaces(socket.rooms)));
+    await Promise.all(
+      [...joined].map(async (workspaceId) => {
+        const allowed = await checkChat(db, userId, "chat.read", workspaceId).then(
+          () => true,
+          (err: unknown) => {
+            if (err instanceof ChatRefused) return false;
+            throw err;
+          },
+        );
+        if (allowed) return;
+        for (const socket of sockets) {
+          if (!socket.rooms.has(chatRoom(workspaceId))) continue;
+          // Leave first, so no message reaches the socket after it is told.
+          await socket.leave(chatRoom(workspaceId));
+          socket.emit("chat:closed", { workspaceId });
+        }
+      }),
+    );
+  }
+
   async function sweepEndedSessions(now = new Date()): Promise<void> {
     const sessionIds = [...new Set(localSockets(io).map((socket) => socket.data.sessionId))];
     if (sessionIds.length === 0) return;
@@ -133,5 +162,5 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     }
   }
 
-  return { endSession, recomputeChartAccess, sweepEndedSessions };
+  return { endSession, recomputeChartAccess, recheckChat, sweepEndedSessions };
 }

@@ -4,8 +4,8 @@ import type { ClientToServerEvents } from "./server.js";
 
 /**
  * How each client event on the `/` namespace is authorized (ARCHITECTURE.md sections 6.3 and
- * 10). A `PermissionAction` is checked with `can()` against the stored chart the event names, on
- * every event; `"self"` acts only on the caller's own subscription. The type requires an entry
+ * 10). A `PermissionAction` is checked with `can()` against the stored chart or workspace the
+ * event names, on every event; `"self"` acts only on the caller's own subscription. The type requires an entry
  * for every event in `ClientToServerEvents`, and `permissions/routes.test.ts` checks that the
  * server listens to no other event.
  */
@@ -26,4 +26,8 @@ export const SOCKET_EVENT_ACCESS = {
   // Against the level `can()` found from stored records at `chart:join`, kept current by live
   // revocation (socket/presence.ts); never saved.
   "presence:cursor": "presence.cursor",
+  // The workspace chat (chat/model.ts), against the stored workspace the event names; a message
+  // is checked inside its transaction.
+  "chat:join": "chat.read",
+  "chat:send": "chat.send",
 } as const satisfies Record<keyof ClientToServerEvents, PermissionAction | RouteAccess>;

@@ -239,7 +239,8 @@ export function workspaceRoutes({ db }: WorkspaceRoutesOptions) {
     );
 
     // Removes a member (admins only, including an admin leaving), with their per-chart
-    // overrides in the workspace. After the commit, their open charts there are closed.
+    // overrides in the workspace. After the commit, their open charts and
+    // the chat there are closed.
     app.delete(
       "/:id/members/:userId",
       { preHandler: manageMembers.preHandler },
@@ -259,6 +260,7 @@ export function workspaceRoutes({ db }: WorkspaceRoutesOptions) {
         if (outcome instanceof MemberChangeRefused)
           return reply.code(outcome.status).send(outcome.body);
         await app.realtime.recomputeChartAccess({ userId: targetUserId });
+        await app.realtime.recheckChat(targetUserId);
         return reply.code(204).send();
       },
     );

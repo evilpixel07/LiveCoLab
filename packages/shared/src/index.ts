@@ -340,3 +340,22 @@ export {
   type PresenceStatePayload,
   type PresenceUser,
 } from "./presence.js";
+export {
+  CHAT_MESSAGE_MAX_LENGTH,
+  CHAT_PAGE,
+  CHAT_PAGE_MAX,
+  CHAT_RATE_LIMIT,
+  chatBodySchema,
+  chatHistoryQuerySchema,
+  chatHistoryResponseSchema,
+  chatJoinPayloadSchema,
+  chatMessageSchema,
+  chatSendPayloadSchema,
+  type ChatAck,
+  type ChatClosedPayload,
+  type ChatErrorCode,
+  type ChatJoinAck,
+  type ChatMessage,
+  type ChatSendAck,
+  type ChatSendPayload,
+} from "./chat.js";

@@ -77,6 +77,10 @@ test.describe("app shell at 1440 px", () => {
 
   test("shows a visible focus ring for keyboard focus", async ({ page }) => {
     await openWorkspace(page);
+    // The chat's action appears once the live connection is there.
+    await expect(page.getByRole("button", { name: "Chat" })).toBeVisible();
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("button", { name: "Chat" }));
     await page.keyboard.press("Tab");
     await expectVisibleFocusRing(page.getByRole("button", { name: "Account menu" }));
     await page.keyboard.press("Tab");
