@@ -398,7 +398,7 @@
   padding: var(--space-4);
 }
 
-/* Chart access (admins): restriction and per-member access, in a dialog. */
+/* Sharing a chart (admins): each member's access, share links, and embeds, in a dialog. */
 .access-dialog {
   display: flex;
   flex-direction: column;
@@ -443,6 +443,126 @@
 
 .access-table .field-input {
   min-width: 200px;
+}
+
+.access-dialog .inspector-tabs {
+  padding: 0 0 var(--space-2);
+}
+
+.access-dialog .inspector-panel {
+  padding: var(--space-4) 0 0;
+}
+
+.access-dialog .share-summary {
+  font-weight: var(--font-weight-semibold);
+}
+
+.share-panel,
+.share-form,
+.share-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+
+.share-form > .button {
+  align-self: flex-start;
+}
+
+.share-form-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.share-form-row .field {
+  flex: 1 1 200px;
+}
+
+.access-dialog textarea.field-input {
+  padding: var(--space-2) var(--space-3);
+  resize: vertical;
+}
+
+.share-any {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: var(--control-height);
+}
+
+.share-any input {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--color-primary);
+}
+
+.share-created {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-selected);
+}
+
+.share-created .meta {
+  color: var(--color-text);
+}
+
+.share-list {
+  gap: var(--space-2);
+}
+
+.share-created .invites-link-row {
+  align-items: flex-start;
+}
+
+.share-list h3 {
+  margin: 0;
+  font-size: inherit;
+}
+
+.share-list summary {
+  min-height: var(--control-height);
+  align-content: center;
+  cursor: pointer;
+}
+
+.share-list ul {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.share-list li {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-3) 0;
+  border-top: 1px solid var(--color-border);
+}
+
+.share-link {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.share-link-text {
+  flex: 1 1 260px;
+  overflow-wrap: anywhere;
+}
+
+.share-link-name {
+  font-weight: var(--font-weight-semibold);
+}
+
+.share-link-actions {
+  display: flex;
+  gap: var(--space-2);
 }
 
 /* The chart's filters: a range slider and a drop-down for "My view", and every filter's chip. */

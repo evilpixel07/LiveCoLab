@@ -41,7 +41,6 @@ import { readChartTheme, readMarkStyle, type FigureComments } from "./ChartFigur
 import { annotationMarks, describeAnchor } from "./annotationMarks";
 import { useAnnotations } from "./annotationStore";
 import { CommentsPanel, type CommentDraft } from "./CommentsPanel";
-import { ChartAccessDialog } from "./ChartAccessDialog";
 import { ChartFilters } from "./ChartFilters";
 import { ChartDrawing, ZoomControls, useZoom, type DrawResult } from "./ChartDrawing";
 import {
@@ -60,6 +59,7 @@ import { filterRows, filtersText, sharedFilters } from "./filters";
 import { loadDatasetRows } from "../datasets/pipeline";
 import { SourceStatus } from "../datasets/SourceStatus";
 import { StepChips } from "../datasets/StepChips";
+import { ShareDialog } from "../share/ShareDialog";
 import { HistoryPanel } from "./HistoryPanel";
 import { browserSessionStorage } from "./pendingStorage";
 import {
@@ -893,20 +893,20 @@ export function ChartEditorPage({
     else status = <ViewOnlyBadge />;
   }
 
-  // Admins manage who may see and edit the chart; share links join this dialog later.
-  const [accessOpen, setAccessOpen] = useState(false);
+  // Admins manage who may see and edit the chart, its share links, and its embeds.
+  const [shareOpen, setShareOpen] = useState(false);
   const share =
     view.status === "ready" && view.level === "manage" ? (
       <>
-        <button type="button" className="button" onClick={() => setAccessOpen(true)}>
+        <button type="button" className="button" onClick={() => setShareOpen(true)}>
           <LockIcon small />
           Share
         </button>
-        <ChartAccessDialog
+        <ShareDialog
           chartId={chartId}
           workspaceId={workspaceId}
-          open={accessOpen}
-          onClose={() => setAccessOpen(false)}
+          open={shareOpen}
+          onClose={() => setShareOpen(false)}
         />
       </>
     ) : null;

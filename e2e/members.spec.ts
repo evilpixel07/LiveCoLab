@@ -179,7 +179,7 @@ test("restricting a chart states that its dataset stays visible, and closes it f
     const page = await admin.newPage();
     await openChart(page, path, title);
     await page.getByRole("banner").getByRole("button", { name: "Share" }).click();
-    const access = page.getByRole("dialog", { name: "Chart access" });
+    const access = page.getByRole("dialog", { name: "Share chart" });
     await expect(access).toBeVisible();
     // The editor keeps the chart through their own access.
     await access.getByLabel(`Access for ${editor.name}`).selectOption("edit");
