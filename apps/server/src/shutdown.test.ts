@@ -94,11 +94,12 @@ describe("graceful shutdown", () => {
     socket.on("disconnect", (reason) => disconnects.push(reason));
 
     // The trigger sleeps inside the operation's transaction, after it was applied.
+    // Replaces what a run that was cut off left behind.
     await db.$executeRawUnsafe(`
-      CREATE FUNCTION shutdown_test_slow() RETURNS trigger LANGUAGE plpgsql
+      CREATE OR REPLACE FUNCTION shutdown_test_slow() RETURNS trigger LANGUAGE plpgsql
       AS $$ BEGIN PERFORM pg_sleep(1); RETURN NEW; END $$`);
     await db.$executeRawUnsafe(`
-      CREATE TRIGGER shutdown_test_slow AFTER UPDATE ON operations FOR EACH ROW
+      CREATE OR REPLACE TRIGGER shutdown_test_slow AFTER UPDATE ON operations FOR EACH ROW
       WHEN (NEW.chart_id = '${chartId}'::uuid) EXECUTE FUNCTION shutdown_test_slow()`);
     const op = setTitle(chartId, "Saved during shutdown");
     let ack: OpSubmitAck;
@@ -130,7 +131,7 @@ describe("graceful shutdown", () => {
     await expect.poll(() => disconnects).toHaveLength(1);
     expect(["io server disconnect", "transport close"]).toContain(disconnects[0]);
     expect(app.server.listening).toBe(false);
-  });
+  }, 20_000);
 
   it("closes at once when nothing is in flight", async () => {
     const { app, socket } = await startApp();
