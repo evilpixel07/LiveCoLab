@@ -5,8 +5,8 @@ test("opens / in two isolated browser contexts", async ({ twoContexts }) => {
 
   await Promise.all([a.page.goto("/"), b.page.goto("/")]);
   for (const { page } of [a, b]) {
-    await expect(page).toHaveTitle("LiveCoLab");
-    await expect(page.getByRole("heading", { level: 1, name: "LiveCoLab" })).toBeVisible();
+    await expect(page).toHaveTitle("LiveCoLab: build charts together, in real time");
+    await expect(page.getByRole("heading", { level: 1 })).toBeVisible();
   }
 
   // A cookie set in one context must not be visible in the other.

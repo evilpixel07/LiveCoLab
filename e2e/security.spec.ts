@@ -33,7 +33,7 @@ test("the built app renders under the strict CSP without violations", async ({ p
     ).toEqual([]);
   }
 
-  await visit("/", "LiveCoLab");
+  await visit("/", "Build charts together, in real time.");
   await visit(sharedWorkspacePath(), "Charts");
   await page.context().clearCookies();
   await visit("/signin", "Sign in");

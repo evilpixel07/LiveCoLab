@@ -8,22 +8,23 @@ import { SharedChartPage } from "./share/SharedChartPage";
 import { WorkspaceHome } from "./workspace/WorkspaceHome";
 import { WorkspacePage } from "./workspace/WorkspacePage";
 
-// Placeholder pages for the planned routes. Later tasks replace each one.
-function Placeholder({ title }: { title: string }) {
+function NotFoundPage() {
   return (
     <main className="placeholder-page">
       <p>
-        <Link to="/">{APP_NAME}</Link>
+        <Link to="/" reloadDocument>
+          {APP_NAME}
+        </Link>
       </p>
-      <h1 className="page-title">{title}</h1>
+      <h1 className="page-title">Page not found</h1>
     </main>
   );
 }
 
+/** The app's pages. `/` is not one of them: the landing page is its own document (landing.html). */
 export function AppRoutes() {
   return (
     <Routes>
-      <Route path="/" element={<Placeholder title={APP_NAME} />} />
       <Route path="/signin" element={<SignInPage />} />
       <Route path="/register" element={<RegisterPage />} />
       <Route
@@ -45,7 +46,7 @@ export function AppRoutes() {
       <Route path="/invite/:token" element={<InvitePage />} />
       <Route path="/s/:token" element={<SharedChartPage />} />
       <Route path="/embed/:token" element={<EmbedPage />} />
-      <Route path="*" element={<Placeholder title="Page not found" />} />
+      <Route path="*" element={<NotFoundPage />} />
     </Routes>
   );
 }

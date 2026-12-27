@@ -279,6 +279,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (webDistDir !== undefined) {
     await app.register(fastifyStatic, {
       root: webDistDir,
+      // `/` is the landing page; the app's own pages fall back to index.html below.
+      index: "landing.html",
       // Also applies to the index.html fallback below, which must always revalidate.
       setHeaders: (reply, filePath) => {
         // Vite puts content-hashed files under assets/; everything else must revalidate.

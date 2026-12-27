@@ -79,7 +79,7 @@ function CreateWorkspacePage() {
       <div className="standalone-header">
         <AccountMenu />
       </div>
-      <Link to="/" className="auth-wordmark">
+      <Link to="/" reloadDocument className="auth-wordmark">
         {APP_NAME}
       </Link>
       <section className="auth-card" aria-labelledby="create-workspace-title">

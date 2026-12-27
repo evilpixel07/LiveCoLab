@@ -154,7 +154,7 @@ function AuthForm<K extends string>({
 
   return (
     <main className="auth-page">
-      <Link to="/" className="auth-wordmark">
+      <Link to="/" reloadDocument className="auth-wordmark">
         {APP_NAME}
       </Link>
       <section className="auth-card" aria-labelledby="auth-title">

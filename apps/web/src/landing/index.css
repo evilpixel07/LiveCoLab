@@ -1,0 +1,414 @@
+/* The landing page's own stylesheet; the app's screens never load it. */
+@import "@fontsource-variable/inter";
+@import "../styles/tokens.css";
+@import "../styles/base.css";
+
+.landing {
+  --landing-gutter: 20px;
+  --landing-header: 64px;
+  --control-height: var(--touch-target);
+
+  background: var(--color-surface);
+  font-size: 16px;
+  line-height: 26px;
+}
+
+html:has(.landing) {
+  scroll-behavior: smooth;
+  scroll-padding-top: 64px;
+}
+
+.landing [hidden] {
+  display: none;
+}
+
+.landing main:focus {
+  outline: none;
+}
+
+.landing-skip {
+  position: absolute;
+  top: var(--space-2);
+  left: var(--space-4);
+  z-index: 3;
+  padding: var(--space-2) var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  font-weight: var(--font-weight-semibold);
+  transform: translateY(-200%);
+}
+
+.landing-skip:focus {
+  transform: none;
+}
+
+/* Header */
+.landing-header {
+  position: sticky;
+  top: 0;
+  z-index: 2;
+  border-bottom: 1px solid var(--color-border);
+  background: var(--color-surface);
+}
+
+.landing-header-row,
+.landing-columns,
+.landing-footer {
+  max-width: calc(1200px + 2 * var(--landing-gutter));
+  margin: 0 auto;
+  padding-inline: var(--landing-gutter);
+}
+
+.landing-header-row,
+.landing-header nav {
+  display: flex;
+  align-items: center;
+}
+
+.landing-header-row {
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: var(--landing-header);
+}
+
+.landing-header nav {
+  gap: var(--space-2);
+}
+
+.landing-wordmark,
+.landing-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--touch-target);
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+  text-decoration: none;
+  white-space: nowrap;
+}
+
+.landing-wordmark {
+  font-size: 18px;
+}
+
+.landing-link {
+  padding-inline: var(--space-2);
+}
+
+.landing-header .button {
+  padding-inline: var(--space-3);
+  white-space: nowrap;
+}
+
+/* All three items fit beside each other from 360 px. */
+@media (max-width: 639px) {
+  .landing-header-row {
+    padding-inline: var(--space-4);
+  }
+
+  .landing-header nav {
+    gap: var(--space-1);
+    font-size: 14px;
+  }
+
+  .landing-header .button {
+    padding-inline: 10px;
+  }
+}
+
+/* On a phone the hero's "See how it works", just below, has the same target. */
+.landing-how {
+  display: none;
+}
+
+/* Chapters: the copy above its picture, then beside it. */
+.landing-hero {
+  background: linear-gradient(var(--color-surface), var(--color-surface-selected));
+}
+
+.landing-chapter:nth-of-type(odd) {
+  background: var(--color-canvas);
+}
+
+.landing-closing {
+  background: var(--color-surface-selected);
+}
+
+.landing-columns {
+  display: grid;
+  gap: var(--space-8);
+  padding-block: 56px;
+}
+
+.landing-copy {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 20px;
+  min-width: 0;
+}
+
+.landing-copy > p {
+  max-width: 34em;
+  color: var(--color-text-muted);
+  font-size: 18px;
+  line-height: 28px;
+}
+
+.landing h1 {
+  font-size: clamp(34px, 5vw, 64px);
+  line-height: 1.08;
+  letter-spacing: -0.025em;
+  text-wrap: balance;
+}
+
+.landing h2 {
+  font-size: clamp(26px, 3.4vw, 42px);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+  text-wrap: balance;
+}
+
+.landing h3 {
+  font-size: 16px;
+  line-height: 24px;
+}
+
+.landing-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+  margin-top: var(--space-2);
+}
+
+.landing-panel {
+  width: 100%;
+  max-width: 400px;
+  padding: var(--space-4) var(--space-6);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+.landing-file {
+  font-weight: var(--font-weight-semibold);
+}
+
+.landing-table {
+  width: 100%;
+  border-collapse: collapse;
+  font-variant-numeric: tabular-nums;
+}
+
+.landing-table caption {
+  padding-bottom: var(--space-2);
+  color: var(--color-text-muted);
+  font-size: 14px;
+  text-align: left;
+}
+
+.landing-table th,
+.landing-table td {
+  padding: 6px 0;
+  border-top: 1px solid var(--color-border);
+  font-weight: var(--font-weight-regular);
+  text-align: left;
+}
+
+.landing-table thead th {
+  color: var(--color-text-muted);
+}
+
+.landing-table td,
+.landing-table th:last-child:not([scope="row"]) {
+  text-align: right;
+}
+
+.landing-steps {
+  display: grid;
+  gap: var(--space-2);
+  margin: var(--space-2) 0 0;
+  padding-left: 20px;
+}
+
+.landing-mira {
+  color: var(--color-series-indigo);
+}
+
+.landing-dev {
+  color: var(--color-series-teal);
+}
+
+.landing-comment {
+  display: flex;
+  gap: var(--space-3);
+}
+
+.landing-pin {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 28px;
+  height: 28px;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  font-size: 14px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.landing-footer {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: space-between;
+  gap: var(--space-2) var(--space-6);
+  padding-block: var(--space-6);
+  color: var(--color-text-muted);
+  font-size: 14px;
+}
+
+/* The space of the scene is reserved at the pictures' shape, so nothing moves as it loads. */
+.landing-scene {
+  align-self: center;
+  aspect-ratio: 4 / 3;
+  min-width: 0;
+}
+
+.landing-scene-framed {
+  overflow: hidden;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-card);
+  background: var(--color-surface);
+}
+
+/* Pictures */
+.poster {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.poster-grid {
+  stroke: var(--color-border);
+  stroke-width: 1.5;
+}
+
+.poster-plane {
+  fill: var(--color-canvas);
+}
+
+.poster-floor {
+  fill: var(--color-surface-subtle);
+}
+
+.poster-label {
+  fill: var(--color-text-muted);
+  font-size: 19px;
+}
+
+.poster-value {
+  fill: var(--color-text);
+  font-size: 19px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.poster-name {
+  fill: var(--color-on-primary);
+  font-size: 17px;
+  font-weight: var(--font-weight-semibold);
+}
+
+.poster-bar-front {
+  fill: var(--color-primary);
+}
+
+.poster-bar-side {
+  fill: color-mix(in srgb, var(--color-primary) 78%, var(--color-text));
+}
+
+.poster-bar-top {
+  fill: color-mix(in srgb, var(--color-primary) 60%, var(--color-surface));
+}
+
+.poster-faded {
+  opacity: 0.12;
+}
+
+.poster-line {
+  fill: none;
+  stroke: var(--color-primary);
+  stroke-linejoin: round;
+  stroke-width: 5;
+}
+
+.poster-point {
+  fill: var(--color-surface);
+  stroke: var(--color-primary);
+  stroke-width: 4;
+}
+
+.poster-selected {
+  fill: none;
+  stroke: var(--color-series-teal);
+  stroke-width: 3;
+}
+
+.poster-tooltip {
+  fill: var(--color-surface);
+  stroke: var(--color-border);
+  stroke-width: 1.5;
+}
+
+.poster-cursor,
+.poster-pin {
+  fill: var(--color-primary);
+}
+
+.poster-cursor-second {
+  fill: var(--color-series-teal);
+}
+
+.poster-shadow {
+  fill: var(--color-primary);
+  opacity: 0.1;
+}
+
+.poster-dot {
+  fill: var(--color-primary);
+}
+
+.poster-dot-far {
+  opacity: 0.45;
+}
+
+.poster-dot-light {
+  fill: var(--color-surface);
+  opacity: 0.5;
+}
+
+@media (min-width: 640px) {
+  .landing-how {
+    display: inline-flex;
+  }
+
+  .landing-header nav {
+    gap: var(--space-4);
+  }
+}
+
+@media (min-width: 900px) {
+  .landing {
+    --landing-gutter: 32px;
+  }
+
+  .landing-columns {
+    grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
+    align-items: center;
+    gap: 64px;
+    padding-block: 96px;
+  }
+
+  .landing-hero .landing-columns {
+    min-height: min(760px, calc(100vh - var(--landing-header)));
+    padding-block: 48px;
+  }
+}

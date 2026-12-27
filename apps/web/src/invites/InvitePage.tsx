@@ -34,7 +34,7 @@ function InviteLayout({ children }: { children: ReactNode }) {
       <div className="standalone-header">
         <AccountMenu />
       </div>
-      <Link to="/" className="auth-wordmark">
+      <Link to="/" reloadDocument className="auth-wordmark">
         {APP_NAME}
       </Link>
       {children}
