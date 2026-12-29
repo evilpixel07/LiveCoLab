@@ -10,6 +10,7 @@ import type { ActiveSession } from "../auth/session.js";
 import type { Db } from "../db.js";
 import type { InFlight } from "../ops/in-flight.js";
 import type { OrderedDelivery } from "../ops/ordered-delivery.js";
+import type { UserLimit } from "../ops/shared-limits.js";
 import { replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
 import { ChatRefused, chatRoom, checkChat, sendChatMessage } from "./model.js";
@@ -20,7 +21,7 @@ export interface ChatEventDeps {
   delivery: OrderedDelivery;
   log: FastifyBaseLogger;
   /** Whether the user may send another message now (`CHAT_RATE_LIMIT`). */
-  allowUser: (userId: string) => boolean;
+  allowUser: UserLimit;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
   inFlight: InFlight;
@@ -103,19 +104,17 @@ export function registerChatHandlers(socket: RealtimeSocket, deps: ChatEventDeps
   let previous: Promise<void> = Promise.resolve();
   socket.on("chat:send", (payload, ack) => {
     const reply = replier<ChatSendAck>(ack);
-    if (!allowUser(socket.data.userId)) {
-      reply({ ok: false, code: "rate_limited" });
-      return;
-    }
+    const allowed = allowUser(socket.data.userId);
     const parsed = chatSendPayloadSchema.safeParse(payload);
-    if (!parsed.success) {
-      reply({ ok: false, code: "invalid" });
-      return;
-    }
     previous = previous
-      .then(async () => sendChatMessage(deps, await sessionUser(), parsed.data))
+      .then(async (): Promise<ChatSendAck> => {
+        if (!(await allowed)) return { ok: false, code: "rate_limited" };
+        if (!parsed.success) return { ok: false, code: "invalid" };
+        const message = await sendChatMessage(deps, await sessionUser(), parsed.data);
+        return { ok: true, message };
+      })
       .then(
-        (message) => reply({ ok: true, message }),
+        (answer) => reply(answer),
         (err: unknown) => reply(refusal(err, "chat:send")),
       );
     // A shutdown waits for it, so a message received before the shutdown is saved and acked.

@@ -11,6 +11,7 @@ import type { FastifyBaseLogger } from "fastify";
 import type { z } from "zod";
 import type { ActiveSession } from "../auth/session.js";
 import type { InFlight } from "../ops/in-flight.js";
+import type { UserLimit } from "../ops/shared-limits.js";
 import { replier } from "../socket/chart-room.js";
 import type { ClientToServerEvents, RealtimeSocket } from "../socket/server.js";
 import {
@@ -27,7 +28,7 @@ import {
 export interface AnnotationEventDeps extends AnnotationDeps {
   log: FastifyBaseLogger;
   /** The user's token bucket for annotation and comment events (`ANNOTATION_RATE_LIMIT`). */
-  allowUser: (userId: string) => boolean;
+  allowUser: UserLimit;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
   inFlight: InFlight;
@@ -57,7 +58,7 @@ export function registerAnnotationHandlers(socket: RealtimeSocket, deps: Annotat
           return { ok: false, code: "unauthenticated" };
         }
         const userId = session.user.id;
-        if (!allowUser(userId)) return { ok: false, code: "rate_limited" };
+        if (!(await allowUser(userId))) return { ok: false, code: "rate_limited" };
         const parsed = schema.safeParse(payload);
         if (!parsed.success) return { ok: false, code: "invalid" };
         return { ok: true, ...(await run(userId, parsed.data)) };

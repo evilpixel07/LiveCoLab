@@ -4,7 +4,8 @@ import { ChatRefused, chatRoom, chatWorkspaces, checkChat } from "../chat/model.
 import type { Db } from "../db.js";
 import { endViewers, shareRoom, viewNamespace } from "../share/live.js";
 import { activeShareLink } from "../share/model.js";
-import { chartRoom, chartViewAccess, leaveChart } from "./chart-room.js";
+import { announcePresenceHere, chartRoom, chartViewAccess, leaveChart } from "./chart-room.js";
+import { tellOthers } from "./cluster.js";
 import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from "./server.js";
 
 /**
@@ -15,7 +16,8 @@ import { sessionRoom, userRoom, type RealtimeServer, type RealtimeSocket } from 
 export const SESSION_SWEEP_INTERVAL_MS = 30 * 1000;
 
 /** Whose access changed: one user, every member of one workspace, or everyone on one chart. */
-export type AccessScope = { userId: string } | { workspaceId: string } | { chartId: string };
+export type AccessScope =
+  { userId: string } | { workspaceId: string } | { chartId: string } | { everyone: true };
 
 /** Live cut-off of connected sockets (ARCHITECTURE.md section 6.4). */
 export interface Revocation {
@@ -30,14 +32,21 @@ export interface Revocation {
    * `none`; a socket whose level changed otherwise (edit to view, for example) gets
    * `access:changed` with the new level and stays subscribed. Call after every committed change
    * that can lower access: role change, member removal, restricted flag, and overrides. Viewers
-   * of a members link who lost view are cut off the same way.
+   * of a members link who lost view are cut off the same way. Resolves when this instance is
+   * done; the others do the same as soon as they are told.
    */
   recomputeChartAccess(scope: AccessScope): Promise<void>;
+  /** `recomputeChartAccess` for this instance's sockets only. */
+  recomputeHere(scope: AccessScope): Promise<void>;
   /**
    * Re-checks the user's sockets in each workspace chat they joined: one that may no longer read
    * it leaves the room and gets `chat:closed`. Call after a committed member removal.
    */
   recheckChat(userId: string): Promise<void>;
+  /** `recheckChat` for this instance's sockets only. */
+  recheckChatHere(userId: string): Promise<void>;
+  /** Re-checks charts, chats, and presence of every socket here. Runs on a timer in a cluster. */
+  recheckEveryone(): Promise<void>;
   /** Ends the sessions of connected sockets that were revoked or expired. Runs on a timer. */
   sweepEndedSessions(now?: Date): Promise<void>;
   /**
@@ -53,8 +62,8 @@ export interface Revocation {
 }
 
 /**
- * This instance's sockets. A multi-instance deployment (ARCHITECTURE.md section 13) must run
- * these functions on every instance.
+ * This instance's sockets. Each instance looks after its own and tells the others to do the same
+ * (`socket/cluster.ts`).
  */
 function localSockets(io: RealtimeServer): RealtimeSocket[] {
   return [...io.of("/").sockets.values()];
@@ -84,6 +93,9 @@ async function affectedSockets(
       .filter((socket) => socket.rooms.has(room))
       .map((socket) => ({ socket, chartIds: Object.keys(socket.data.charts) }));
   }
+  if ("everyone" in scope) {
+    return sockets.map((socket) => ({ socket, chartIds: Object.keys(socket.data.charts) }));
+  }
   const joined = [...new Set(sockets.flatMap((socket) => Object.keys(socket.data.charts)))];
   if (joined.length === 0) return [];
   const inWorkspace = await db.chart.findMany({
@@ -106,7 +118,12 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     endViewers(io, room, "unauthenticated");
   }
 
-  async function recomputeChartAccess(scope: AccessScope): Promise<void> {
+  function recomputeChartAccess(scope: AccessScope): Promise<void> {
+    tellOthers(io, "access:recompute", scope);
+    return recomputeHere(scope);
+  }
+
+  async function recomputeHere(scope: AccessScope): Promise<void> {
     const targets = await affectedSockets(io, db, scope);
     // One lookup per user and chart, however many of that user's sockets joined it.
     const levels = new Map<string, Promise<ChartLevel>>();
@@ -148,7 +165,23 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
     );
   }
 
-  async function recheckChat(userId: string): Promise<void> {
+  function recheckChat(userId: string): Promise<void> {
+    tellOthers(io, "chat:recheck", userId);
+    return recheckChatHere(userId);
+  }
+
+  async function recheckEveryone(): Promise<void> {
+    await recomputeHere({ everyone: true });
+    const sockets = localSockets(io);
+    for (const userId of new Set(sockets.map((socket) => socket.data.userId))) {
+      await recheckChatHere(userId);
+    }
+    for (const chartId of new Set(sockets.flatMap((socket) => Object.keys(socket.data.charts)))) {
+      announcePresenceHere(io.of("/"), chartId);
+    }
+  }
+
+  async function recheckChatHere(userId: string): Promise<void> {
     const sockets = localSockets(io).filter((socket) => socket.rooms.has(userRoom(userId)));
     const joined = new Set(sockets.flatMap((socket) => chatWorkspaces(socket.rooms)));
     await Promise.all(
@@ -213,7 +246,10 @@ export function createRevocation({ io, db }: { io: RealtimeServer; db: Db }): Re
   return {
     endSession,
     recomputeChartAccess,
+    recomputeHere,
     recheckChat,
+    recheckChatHere,
+    recheckEveryone,
     sweepEndedSessions,
     endShareLink,
     sweepEndedShareLinks,

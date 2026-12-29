@@ -41,6 +41,7 @@ import { importConfirmRoutes } from "./import/confirm.js";
 import { apiSourceRoutes } from "./connectors/routes.js";
 import type { FetchLimits } from "./connectors/fetch.js";
 import type { ProviderRegistry } from "./connectors/providers.js";
+import { connectRedis } from "./socket/cluster.js";
 
 export interface AppOptions {
   /** Database client. The caller owns it and disconnects it after the app closes. */
@@ -94,6 +95,8 @@ export interface AppOptions {
    * datasets, inside that transaction (the forced checkpoint). Default: `forceVersions`.
    */
   beforeDatasetReplace?: BeforeDatasetReplace;
+  /** Redis, when there are several instances (`Config.redisUrl`). Default: this is the only one. */
+  redisUrl?: string;
   /** Called for every route as it is registered, so tests can walk the route registry. */
   onRoute?: (route: RouteOptions) => void;
 }
@@ -194,6 +197,8 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
 
   // No global limit; routes opt in through `config.rateLimit`.
+  // Counted on each instance, also when there are several: a limit on guessing passwords must not
+  // depend on Redis answering.
   await app.register(fastifyRateLimit, { global: false });
 
   // Ready only when the database answers SELECT 1, so Render routes traffic to healthy instances.
@@ -209,9 +214,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   const sharedViewRateLimit = options.sharedViewRateLimit ?? SHARED_VIEW_RATE_LIMIT;
   app.decorate("outputCache", new OutputCache());
+  const redis = options.redisUrl === undefined ? null : connectRedis(options.redisUrl, app.log);
+  // Closing runs in reverse order, so this comes after the sockets are gone.
+  app.addHook("onClose", () => redis?.close());
   // Before the routes, so they can reach `app.realtime` to cut off sockets after a change.
   attachSocketServer(app, {
     db: options.db,
+    redis,
     appOrigin: options.appOrigin,
     sessionSweepIntervalMs: options.sessionSweepIntervalMs,
     opTransactionLimits: options.opTransactionLimits,

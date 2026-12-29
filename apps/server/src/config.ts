@@ -19,6 +19,12 @@ const envSchema = z.object({
   CHECKPOINT_MAX_OPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
   TRUST_PROXY_HOPS: z.preprocess(emptyToUndefined, z.coerce.number().int().min(0).default(0)),
   DATA_ENCRYPTION_KEY: z.preprocess(emptyToUndefined, z.string().optional()),
+  REDIS_URL: z.preprocess(
+    emptyToUndefined,
+    z
+      .url({ protocol: /^rediss?$/, error: "REDIS_URL must be a redis:// or rediss:// URL" })
+      .optional(),
+  ),
   TEST_API_ORIGIN: z.preprocess(emptyToUndefined, z.string().optional()),
   TEST_API_REFRESH_INTERVAL_MS: z.preprocess(
     emptyToUndefined,
@@ -82,6 +88,8 @@ export interface Config {
    * test.
    */
   testApiOrigin?: string;
+  /** Redis, which joins several instances together (`REDIS_URL`). Unset: this is the only one. */
+  redisUrl?: string;
   /** Milliseconds between fetches of one API source instead of 30 s; only in NODE_ENV test. */
   testApiRefreshIntervalMs?: number;
   /**
@@ -162,6 +170,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
       maxOps: parsed.CHECKPOINT_MAX_OPS ?? DEFAULT_CHECKPOINTS.maxOps,
     },
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
+    redisUrl: parsed.REDIS_URL,
     testRegisterLimitPerHour: isTest ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
     testInviteLimit: isTest ? parsed.TEST_INVITE_LIMIT : undefined,
     testApiOrigin: isTest ? parseTestApiOrigin(parsed.TEST_API_ORIGIN) : undefined,

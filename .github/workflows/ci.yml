@@ -39,6 +39,7 @@ jobs:
       DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab
       TEST_DATABASE_URL: postgresql://postgres:postgres@localhost:5432/livecolab_test
       OP_RETENTION: "1000"
+      TEST_REDIS_SERVER: /usr/bin/redis-server
       # Throwaway: 32 zero bytes, base64. Not a secret; CI stores no credentials.
       DATA_ENCRYPTION_KEY: AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=
 
@@ -54,6 +55,13 @@ jobs:
 
       - name: Install dependencies
         run: pnpm install --frozen-lockfile
+
+      # The tests of two instances start and stop a Redis of their own.
+      - name: Install Redis
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y redis-server
+          sudo systemctl stop redis-server
 
       - name: Create the test database
         run: psql "postgresql://postgres:postgres@localhost:5432/postgres" -c "CREATE DATABASE livecolab_test"

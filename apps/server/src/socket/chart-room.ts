@@ -20,6 +20,7 @@ import type { Db } from "../db.js";
 import { authorize } from "../permissions/guard.js";
 import { readChartReplay } from "./replay.js";
 import type { RealtimeSocket, SocketData } from "./server.js";
+import { tellOthers } from "./cluster.js";
 
 export interface ChartRoomDeps {
   db: Db;
@@ -113,17 +114,26 @@ const presenceSends = new WeakMap<RealtimeSocket["nsp"], Map<string, Promise<voi
 
 /**
  * Sends a chart's room its current `presence:state` after someone joined or left. The list is
- * read from the room through the adapter (`fetchSockets`), so it covers every instance, and
+ * read from the room through the adapter (`fetchSockets`), so it covers every instance. Each
+ * instance reads it after it was told of the change and sends it to its own sockets, so two people
+ * joining on two instances at once cannot leave an older list as the last one sent. On an instance
  * one chart's sends run one after another, so a later list is never overtaken by an earlier one.
  * Presence is best effort: a failed send is dropped, and the next join or leave sends it all.
  */
 export function announcePresence(nsp: RealtimeSocket["nsp"], chartId: string): void {
+  tellOthers(nsp.server, "presence:changed", chartId);
+  announcePresenceHere(nsp, chartId);
+}
+
+/** `announcePresence` for this instance's sockets only. */
+export function announcePresenceHere(nsp: RealtimeSocket["nsp"], chartId: string): void {
+  const room = chartRoom(chartId);
+  if (!nsp.adapter.rooms.has(room)) return;
   let byChart = presenceSends.get(nsp);
   if (byChart === undefined) {
     byChart = new Map();
     presenceSends.set(nsp, byChart);
   }
-  const room = chartRoom(chartId);
   const send = (byChart.get(chartId) ?? Promise.resolve())
     .then(async () => {
       const sockets = await nsp.in(room).fetchSockets();
@@ -131,7 +141,7 @@ export function announcePresence(nsp: RealtimeSocket["nsp"], chartId: string): v
         sockets.map((member) => member.data),
         chartId,
       );
-      nsp.to(room).emit("presence:state", { chartId, users });
+      nsp.local.to(room).emit("presence:state", { chartId, users });
     })
     .catch(() => undefined);
   byChart.set(chartId, send);

@@ -81,6 +81,10 @@ export function createCheckpoints({
   /** Saves a version if `due` says so once the chart is locked. */
   async function checkpoint(chartId: string, due: (chart: VersionState) => boolean): Promise<void> {
     const version = await db.$transaction(async (tx: Prisma.TransactionClient) => {
+      // Another instance is saving this chart; if it stays due, the next scan finds it again.
+      const [job] = await tx.$queryRaw<{ mine: boolean }[]>`
+        SELECT pg_try_advisory_xact_lock(hashtextextended(${`checkpoint:${chartId}`}, 0)) AS mine`;
+      if (job?.mine !== true) return null;
       const found = await tx.chart.findUnique({
         where: { id: chartId },
         select: { datasetId: true },

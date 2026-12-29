@@ -8,6 +8,7 @@ import type { OutputCache } from "../datasets/output.js";
 import type { Db } from "../db.js";
 import { userTokenBuckets } from "../ops/pipeline.js";
 import { chartRoom } from "../socket/chart-room.js";
+import { tellOthers } from "../socket/cluster.js";
 import { sessionRoom, type RealtimeServer, type RealtimeSocket } from "../socket/server.js";
 import { openShareLink, readSharedChart, viewVersion } from "./view.js";
 
@@ -74,6 +75,12 @@ const changeListeners = new WeakMap<RealtimeServer, (chartId: string) => void>()
 
 /** Sends the charts of these rooms to their link viewers again. Call after commit. */
 export function viewersChanged(io: RealtimeServer, rooms: readonly string[]): void {
+  tellOthers(io, "viewers:changed", [...rooms]);
+  viewersChangedHere(io, rooms);
+}
+
+/** `viewersChanged` for this instance's viewers only. */
+export function viewersChangedHere(io: RealtimeServer, rooms: readonly string[]): void {
   const { rooms: viewed } = viewNamespace(io).adapter;
   for (const room of rooms) {
     if (viewed.has(room)) changeListeners.get(io)?.(room.slice(chartRoom("").length));
@@ -132,7 +139,7 @@ export function attachViewers(deps: ViewerDeps): { close: () => Promise<void> } 
     update.changed = false;
     inOrder(chartId, async () => {
       const chart = await read(chartId);
-      if (chart !== null) viewers.to(chartRoom(chartId)).emit("view:chart", chart);
+      if (chart !== null) viewers.local.to(chartRoom(chartId)).emit("view:chart", chart);
       return pause((chart?.rows.length ?? 0) * (chart?.columns.length ?? 0));
     }).catch((err: unknown) => {
       log.error({ err, chartId }, "sending a chart to its viewers failed");

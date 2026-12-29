@@ -38,6 +38,7 @@ const app = await buildApp({
   opRetention: config.opRetention,
   checkpoints: config.checkpoints,
   trustProxyHops: config.trustProxyHops,
+  redisUrl: config.redisUrl,
   apiProviders: config.testApiOrigin === undefined ? undefined : providersAt(config.testApiOrigin),
   apiRefreshIntervalMs: config.testApiRefreshIntervalMs,
   inviteCreateLimit:

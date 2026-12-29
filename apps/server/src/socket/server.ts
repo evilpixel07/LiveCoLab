@@ -1,5 +1,5 @@
 import type { IncomingHttpHeaders } from "node:http";
-import { attachViewers, viewNamespace } from "../share/live.js";
+import { attachViewers, viewersChangedHere, viewNamespace } from "../share/live.js";
 import { SHARED_VIEW_RATE_LIMIT } from "../share/publicRoutes.js";
 import type { RateLimit } from "../auth/routes.js";
 import {
@@ -49,9 +49,11 @@ import {
   type Checkpoints,
   type CheckpointThresholds,
 } from "../versions/checkpoints.js";
-import { announcePresence, registerChartRoomHandlers } from "./chart-room.js";
+import { announcePresence, announcePresenceHere, registerChartRoomHandlers } from "./chart-room.js";
 import { registerPresenceHandlers } from "./presence.js";
 import { SESSION_SWEEP_INTERVAL_MS, createRevocation, type Revocation } from "./revocation.js";
+import { isClustered, joinCluster, type InterServerEvents, type RedisClients } from "./cluster.js";
+import { sharedLimits } from "../ops/shared-limits.js";
 
 /** Events the server sends on the `/` namespace (ARCHITECTURE.md section 10). */
 export interface ServerToClientEvents {
@@ -107,7 +109,12 @@ export interface SocketData {
   charts: Record<string, ChartLevel>;
 }
 
-export type RealtimeServer = Server<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
+export type RealtimeServer = Server<
+  ClientToServerEvents,
+  ServerToClientEvents,
+  InterServerEvents,
+  SocketData
+>;
 export type RealtimeSocket = Socket<ClientToServerEvents, ServerToClientEvents, object, SocketData>;
 
 declare module "fastify" {
@@ -147,6 +154,8 @@ export interface SocketServerOptions {
   sharedViewRateLimit?: RateLimit;
   /** As `AppOptions.trustProxyHops`. */
   trustProxyHops?: number;
+  /** Connections to Redis, when there are several instances. Default: this is the only one. */
+  redis?: RedisClients | null;
   /** How often to end the sessions of sockets whose session expired. Default: 30 s. */
   sessionSweepIntervalMs?: number;
   /** Overrides the operation transaction limits. Default: `OP_TRANSACTION_LIMITS`. */
@@ -196,6 +205,7 @@ export function attachSocketServer(
     checkpoints: thresholds = DEFAULT_CHECKPOINTS,
     sharedViewRateLimit = SHARED_VIEW_RATE_LIMIT,
     trustProxyHops = 0,
+    redis = null,
   }: SocketServerOptions,
 ) {
   // Set by `drainRealtime`: no new connections on an instance that is shutting down.
@@ -211,6 +221,8 @@ export function attachSocketServer(
       callback(null, !stopping && request.headers.origin === appOrigin);
     },
   });
+
+  if (redis !== null) joinCluster(io, redis);
 
   /** The active session for the socket's handshake cookie, validated as for HTTP requests. */
   async function currentSession(
@@ -251,12 +263,18 @@ export function attachSocketServer(
 
   const delivery = new OrderedDelivery();
   const checkpoints = createCheckpoints({ db, io, log: app.log, thresholds });
-  const allowUser = userTokenBuckets(OP_RATE_LIMIT);
+  const limits = sharedLimits(redis?.commands ?? null, app.log);
+  const allowUser = limits.bucket("ops", OP_RATE_LIMIT, userTokenBuckets(OP_RATE_LIMIT));
   // Annotations and comments draw from a bucket of their own, so they never slow down edits.
-  const allowAnnotation = userTokenBuckets(ANNOTATION_RATE_LIMIT);
-  // Cursors past 20 per second per user are dropped (AC-COL-01-2).
+  const allowAnnotation = limits.bucket(
+    "annotations",
+    ANNOTATION_RATE_LIMIT,
+    userTokenBuckets(ANNOTATION_RATE_LIMIT),
+  );
+  // Cursors past 20 per second per user are dropped (AC-COL-01-2). Counted on each instance: a
+  // request to Redis for every move would cost more than the move.
   const allowCursor = userTokenBuckets(CURSOR_RATE_LIMIT);
-  const allowChat = userWindowLimit(CHAT_RATE_LIMIT);
+  const allowChat = limits.window("chat", CHAT_RATE_LIMIT, userWindowLimit(CHAT_RATE_LIMIT));
   const inFlight = new InFlight();
   io.on("connection", (socket) => {
     void socket.join([sessionRoom(socket.data.sessionId), userRoom(socket.data.userId)]);
@@ -321,6 +339,12 @@ export function attachSocketServer(
   // Sessions that expire, rather than log out, have no event to react to, so a timer finds them.
   // Share links that expire are found the same way.
   const sweep = setInterval(() => {
+    // In case something another instance said was lost.
+    if (isClustered(io)) {
+      realtime.recheckEveryone().catch((err: unknown) => {
+        app.log.error({ err }, "socket access sweep failed");
+      });
+    }
     realtime.sweepEndedSessions().catch((err: unknown) => {
       app.log.error({ err }, "socket session sweep failed");
     });
@@ -329,6 +353,19 @@ export function attachSocketServer(
     });
   }, sessionSweepIntervalMs);
   sweep.unref();
+
+  io.on("access:recompute", (scope) => {
+    realtime.recomputeHere(scope).catch((err: unknown) => {
+      app.log.error({ err }, "access change from another instance failed");
+    });
+  });
+  io.on("chat:recheck", (userId) => {
+    realtime.recheckChatHere(userId).catch((err: unknown) => {
+      app.log.error({ err }, "chat access change from another instance failed");
+    });
+  });
+  io.on("viewers:changed", (rooms) => viewersChangedHere(io, rooms));
+  io.on("presence:changed", (chartId) => announcePresenceHere(io.of("/"), chartId));
 
   // Upgraded connections are not tracked by the HTTP server, so close them before it closes.
   app.addHook("preClose", async () => {
@@ -348,8 +385,9 @@ export function attachSocketServer(
   });
   app.decorate("drainRealtime", (timeoutMs: number) => {
     stopping = true;
-    io.emit("server:shutdown", {});
-    viewNamespace(io).emit("server:shutdown", {});
+    // Only this instance's: the others stay.
+    io.local.emit("server:shutdown", {});
+    viewNamespace(io).local.emit("server:shutdown", {});
     return inFlight.idle(timeoutMs);
   });
 }

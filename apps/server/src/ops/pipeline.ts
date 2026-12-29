@@ -29,6 +29,7 @@ import type { InFlight } from "./in-flight.js";
 import type { DeliverySlot, OrderedDelivery } from "./ordered-delivery.js";
 import { orphanAnnotations, sendAnnotationsUpdated } from "../annotations/model.js";
 import { positionBetween } from "./positions.js";
+import type { UserLimit } from "./shared-limits.js";
 import type { Checkpoints } from "../versions/checkpoints.js";
 import { viewersChanged } from "../share/live.js";
 import { leftByRestore, markChanged, type ChangedChart } from "../versions/model.js";
@@ -51,7 +52,7 @@ export interface OpPipelineDeps {
   /** Told how many changes each chart has gathered since its last version. */
   checkpoints: Checkpoints;
   /** Shared by every socket, so each user has one operation budget on this instance. */
-  allowUser: (userId: string) => boolean;
+  allowUser: UserLimit;
   transactionLimits: OpTransactionLimits;
   currentSession: (socket: RealtimeSocket) => Promise<ActiveSession | null>;
   endSession: (socket: RealtimeSocket) => void;
@@ -72,8 +73,8 @@ class OpRejected extends Error {
 /**
  * One token bucket per user ID: `burst` operations at once, refilled at `perSecond`. Returns
  * whether one more operation by that user may go ahead. Every socket and session of a user
- * draws from the same bucket on this instance; with more than one instance the buckets move to
- * Redis (ARCHITECTURE.md section 14). Uses the server's monotonic clock only. Buckets that have
+ * draws from the same bucket on this instance; with more than one instance the limit is in Redis
+ * (`shared-limits.ts`) and this one stands in while Redis is away. Uses the server's monotonic clock only. Buckets that have
  * refilled are dropped about once a minute, since a full bucket and a new one behave the same.
  */
 export function userTokenBuckets(
@@ -612,7 +613,7 @@ export function registerOpHandlers(socket: RealtimeSocket, deps: OpPipelineDeps)
         endSession(socket);
         return;
       }
-      if (!allowUser(session.user.id)) {
+      if (!(await allowUser(session.user.id))) {
         reject("rate_limited");
         return;
       }
