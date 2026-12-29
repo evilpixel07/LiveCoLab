@@ -1,6 +1,7 @@
 packages:
   - "apps/*"
   - "packages/*"
+  - "load"
 allowBuilds:
   # argon2's install script picks its prebuilt native binary (or compiles one if none matches).
   argon2: true

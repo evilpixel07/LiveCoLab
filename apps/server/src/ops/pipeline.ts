@@ -17,12 +17,12 @@ import {
 import type { FastifyBaseLogger } from "fastify";
 import { z } from "zod";
 import type { ActiveSession } from "../auth/session.js";
-import { loadChartResource } from "../charts/access.js";
+import { loadChartStanding } from "../charts/access.js";
 import { comparisonRooms, sendComparisonUpdated } from "../charts/comparison.js";
 import { SOCKET_EVENT_ACCESS } from "../socket/events.js";
 import type { Db } from "../db.js";
 import { Prisma } from "../generated/prisma/client.js";
-import { authorize } from "../permissions/guard.js";
+import { authorize, judge } from "../permissions/guard.js";
 import { chartRoom, replier } from "../socket/chart-room.js";
 import type { RealtimeServer, RealtimeSocket } from "../socket/server.js";
 import type { InFlight } from "./in-flight.js";
@@ -131,24 +131,16 @@ async function editableChart(
   userId: string,
 ): Promise<string | null> {
   if (!Object.hasOwn(socket.data.charts, op.chartId)) return null;
-  const resource = await loadChartResource(db, op.chartId, userId);
-  if (resource === null) return null;
-  const access = await authorize(db, userId, SOCKET_EVENT_ACCESS["op:submit"], resource);
-  if (!access.ok) return null;
-  if (op.scope === "dataset") {
-    const bound = await db.chart.count({
-      where: {
-        id: op.chartId,
-        datasetId: op.target.datasetId,
-        dataset: { workspaceId: resource.workspaceId },
-      },
-    });
-    if (bound === 0) {
-      if (await leftByRestore(db, op.chartId, op.target.datasetId)) {
-        throw new OpRejected("stale_after_restore");
-      }
-      return null;
+  const standing = await loadChartStanding(db, op.chartId, userId);
+  if (standing === null) return null;
+  const { resource, role } = standing;
+  if (!judge(userId, role, SOCKET_EVENT_ACCESS["op:submit"], resource).ok) return null;
+  // A chart's dataset is always in its workspace (a composite foreign key).
+  if (op.scope === "dataset" && op.target.datasetId !== standing.datasetId) {
+    if (await leftByRestore(db, op.chartId, op.target.datasetId)) {
+      throw new OpRejected("stale_after_restore");
     }
+    return null;
   }
   return resource.workspaceId;
 }
@@ -171,10 +163,13 @@ async function assertStillEditable(
     JOIN memberships AS m ON m.workspace_id = c.workspace_id AND m.user_id = ${userId}::uuid
     WHERE c.id = ${chartId}::uuid
     FOR SHARE`;
-  const resource = await loadChartResource(tx, chartId, userId);
-  if (resource?.workspaceId !== workspaceId) throw new OpRejected("forbidden");
-  const access = await authorize(tx, userId, SOCKET_EVENT_ACCESS["op:submit"], resource);
-  if (!access.ok) throw new OpRejected("forbidden");
+  // A statement of its own, so it sees everything committed before the locks were granted.
+  const standing = await loadChartStanding(tx, chartId, userId);
+  if (standing?.resource.workspaceId !== workspaceId) throw new OpRejected("forbidden");
+  const { resource, role } = standing;
+  if (!judge(userId, role, SOCKET_EVENT_ACCESS["op:submit"], resource).ok) {
+    throw new OpRejected("forbidden");
+  }
 }
 
 /** `config` with `value` at `path`, creating objects along the way. */

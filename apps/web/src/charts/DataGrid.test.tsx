@@ -52,6 +52,18 @@ describe("data grid", () => {
     for (const control of controls(html)) expect(control).not.toContain("disabled");
   });
 
+  it("shows a long dataset a page at a time, and a short one whole", () => {
+    const rows = Array.from({ length: 250 }, (_, index) => ({
+      id: `r${index}`,
+      data: { [MONTH]: null, [VISITS]: index },
+    }));
+    const html = grid(chart({ rows }));
+    expect(html.match(/aria-label="Delete row /g)).toHaveLength(100);
+    expect(html).toContain('aria-label="Delete row 100"');
+    expect(html).toContain("Rows 1–100 of 250");
+    expect(grid(chart())).not.toContain("Next data rows");
+  });
+
   it("scrolls in its own keyboard-reachable region", () => {
     expect(grid(chart())).toMatch(
       /<div class="data-grid-scroll" tabindex="0" role="region" aria-label="Sample data rows">/,

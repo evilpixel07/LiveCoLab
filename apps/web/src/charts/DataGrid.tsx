@@ -3,6 +3,7 @@ import { useId, useRef, useState } from "react";
 import { ConfirmDialog } from "../components/ConfirmDialog";
 import { LockIcon, PlusIcon, TrashIcon } from "../components/icons";
 import { cellValue } from "./cellValue";
+import { TABLE_PAGE_SIZE, TablePages } from "./ChartTables";
 import { CommitInput } from "./CommitInput";
 import { rowName, type ChartEdit, type ChartState } from "./store";
 
@@ -14,7 +15,8 @@ function cellText(value: CellValue | undefined): string {
  * The data grid (RTV-03): the chart's dataset, one editable field per cell, with Add row, an
  * insert-below and a delete action on each row. Cell edits, inserts, and deletes are dataset
  * operations addressed by row ID; a delete asks for confirmation first. The grid scrolls in its
- * own container. Read-only datasets show their data with every control disabled.
+ * own container, a page of rows at a time: thousands of rows of fields would hold up the page.
+ * Read-only datasets show their data with every control disabled.
  */
 export function DataGrid({
   chart,
@@ -33,6 +35,14 @@ export function DataGrid({
   const noticeId = useId();
   const [confirming, setConfirming] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [page, setPage] = useState(0);
+  // The row being typed in. Its page stays open when rows added or deleted elsewhere move it, so
+  // that nobody else's change takes away what is typed.
+  const [typingIn, setTypingIn] = useState<string | null>(null);
+  const typingAt = typingIn === null ? -1 : rows.findIndex((row) => row.id === typingIn);
+  const lastPage = Math.max(0, Math.ceil(rows.length / TABLE_PAGE_SIZE) - 1);
+  const at = typingAt === -1 ? Math.min(page, lastPage) : Math.floor(typingAt / TABLE_PAGE_SIZE);
+  const first = at * TABLE_PAGE_SIZE;
   const confirmingRow = rows.find((row) => row.id === confirming);
   const labelOf = (row: (typeof rows)[number], index: number) =>
     rowName(columns, row) ?? `row ${index + 1}`;
@@ -41,8 +51,19 @@ export function DataGrid({
     setError(onEdit(edit));
   }
 
-  function insertAfter(afterRowId: string | null) {
-    send({ kind: "insertRow", rowId: newRowId(), afterRowId, values: {} });
+  /** Adds a row at `index`, and opens the page it is on. */
+  function insertAt(index: number) {
+    send({
+      kind: "insertRow",
+      rowId: newRowId(),
+      afterRowId: rows[index - 1]?.id ?? null,
+      values: {},
+    });
+    const to = Math.floor(index / TABLE_PAGE_SIZE);
+    if (to === at) return;
+    setPage(to);
+    // The button pressed may be on the page that closes; keep focus in the grid.
+    scroller.current?.focus();
   }
 
   function confirmDelete() {
@@ -63,7 +84,7 @@ export function DataGrid({
           type="button"
           className="button"
           disabled={!canEdit}
-          onClick={() => insertAfter(rows.at(-1)?.id ?? null)}
+          onClick={() => insertAt(rows.length)}
         >
           <PlusIcon small />
           Add row
@@ -106,10 +127,20 @@ export function DataGrid({
             </tr>
           </thead>
           <tbody>
-            {rows.map((row, index) => {
+            {rows.slice(first, first + TABLE_PAGE_SIZE).map((row, offset) => {
+              const index = first + offset;
               const name = labelOf(row, index);
               return (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  onFocus={(event) => {
+                    if (event.target instanceof HTMLInputElement) setTypingIn(row.id);
+                  }}
+                  onBlur={() => {
+                    setPage(at);
+                    setTypingIn(null);
+                  }}
+                >
                   {columns.map((column) => (
                     <td key={column.id}>
                       <CommitInput
@@ -143,7 +174,7 @@ export function DataGrid({
                       className="icon-button"
                       aria-label={`Insert a row after ${name}`}
                       disabled={!canEdit}
-                      onClick={() => insertAfter(row.id)}
+                      onClick={() => insertAt(index + 1)}
                     >
                       <PlusIcon small />
                     </button>
@@ -164,6 +195,9 @@ export function DataGrid({
         </table>
         {rows.length === 0 ? <p className="meta data-grid-empty">No rows yet. Add one.</p> : null}
       </div>
+      {lastPage > 0 ? (
+        <TablePages rows={rows.length} page={at} onTurn={setPage} noun="data rows" />
+      ) : null}
       <ConfirmDialog
         // Closes by itself if someone else deletes the row first.
         open={confirmingRow !== undefined && canEdit}

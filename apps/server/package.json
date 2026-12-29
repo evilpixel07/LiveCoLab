@@ -4,6 +4,9 @@
   "private": true,
   "description": "Fastify server: API, health check, and the built web app.",
   "type": "module",
+  "exports": {
+    "./src/*.js": "./src/*.ts"
+  },
   "scripts": {
     "dev": "tsx watch src/index.ts",
     "build": "node build.js",

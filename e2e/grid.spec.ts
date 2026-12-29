@@ -162,3 +162,66 @@ test("cell edits, inserts, and deletes through one chart reach another chart on 
   await expectNoAxeViolations(b.page);
   await attachScreenshot(b.page, testInfo, "grid in B after edits");
 });
+
+/** A bar chart on a new dataset of `count` rows, Day 1 and on; returns its path. */
+async function longChart(request: APIRequestContext, count: number): Promise<string> {
+  const lines = Array.from({ length: count }, (_, index) => `Day ${index + 1},${index}`);
+  const { token } = (await (await request.get("/api/auth/csrf")).json()) as { token: string };
+  const upload = await request.post(`/api/workspaces/${workspaceId()}/datasets/uploads`, {
+    headers: { "x-csrf-token": token },
+    multipart: {
+      file: {
+        name: "Long.csv",
+        mimeType: "text/csv",
+        buffer: Buffer.from(["Day,Visits", ...lines].join("\n")),
+      },
+    },
+  });
+  expect(upload.status()).toBe(201);
+  const { upload: preview } = (await upload.json()) as { upload: { id: string } };
+  const confirmed = await post(request, `/api/uploads/${preview.id}/confirm`, {
+    columns: [{ type: "string" }, { type: "number" }],
+  });
+  expect(confirmed.ok()).toBe(true);
+  const { dataset } = (await confirmed.json()) as { dataset: { id: string } };
+  const created = await post(request, `/api/workspaces/${workspaceId()}/charts`, {
+    type: "bar",
+    datasetId: dataset.id,
+  });
+  const { chart } = (await created.json()) as { chart: { id: string } };
+  return `${sharedWorkspacePath()}/c/${chart.id}`;
+}
+
+test("a long dataset is edited a page at a time, and nobody else's row takes away what is typed", async ({
+  twoContexts,
+}) => {
+  const { a, b }: TwoContexts = twoContexts;
+  const rows = (page: Page) => page.getByRole("region", { name: "Long rows" });
+  await Promise.all([a.context.addCookies(stateA.cookies), b.context.addCookies(stateB.cookies)]);
+  const path = await longChart(a.context.request, 150);
+  await Promise.all([a.page.goto(path), b.page.goto(path)]);
+  await Promise.all([saved(a.page), saved(b.page)]);
+  await expect(rows(a.page).getByRole("button", { name: /^Delete / })).toHaveCount(100);
+  await expect(rows(b.page).getByRole("button", { name: /^Delete / })).toHaveCount(100);
+  const pages = (page: Page) => page.locator(".data-grid");
+  await expect(pages(a.page).getByText("Rows 1–100 of 150")).toBeVisible();
+
+  // A types in the last row of the page; B's new first row moves it to the next one.
+  const typing = rows(a.page).getByLabel("Visits, Day 100", { exact: true });
+  await typing.fill("4321");
+  await rows(b.page).getByRole("button", { name: "Insert a row after Day 1", exact: true }).click();
+  await expect(pages(a.page).getByText("Rows 101–151 of 151")).toBeVisible();
+  await expect(typing).toBeFocused();
+  await expect(typing).toHaveValue("4321");
+  await typing.press("Enter");
+  await pages(b.page).getByRole("button", { name: "Next data rows" }).click();
+  await expect(rows(b.page).getByLabel("Visits, Day 100", { exact: true })).toHaveValue("4321");
+
+  // A new last row opens the page it is on.
+  await pages(a.page).getByRole("button", { name: "Previous data rows" }).click();
+  await expect(pages(a.page).getByText("Rows 1–100 of 151")).toBeVisible();
+  await a.page.getByRole("button", { name: "Add row" }).click();
+  await expect(pages(a.page).getByText("Rows 101–152 of 152")).toBeVisible();
+  await expect(rows(a.page).getByLabel("Day, row 152", { exact: true })).toBeVisible();
+  await expectNoAxeViolations(a.page);
+});

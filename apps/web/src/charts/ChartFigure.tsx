@@ -305,6 +305,10 @@ export function ChartFigure({
     zr.on("globalout", () => wanted.current.presence?.move(null));
     // Drawn again, zoomed, or resized: what is drawn over the chart moves with it.
     instance.on("finished", () => {
+      // Once per page: the load test measures how long opening a chart takes.
+      if (performance.getEntriesByName("chart-drawn").length === 0) {
+        performance.mark("chart-drawn");
+      }
       for (const listener of viewListeners.current) listener();
     });
     zr.on("mousedown", (event) => {

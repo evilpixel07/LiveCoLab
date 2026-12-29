@@ -122,6 +122,9 @@ interface Drawing {
   data: ChartData | null;
 }
 
+/** Larger charts are drawn at once: animating thousands of marks only delays reading them. */
+const MAX_ANIMATED_ROWS = 2_000;
+
 const NO_ROWS = {
   rows: [],
   counts: { shown: 0, all: 0 },
@@ -184,9 +187,11 @@ function useDrawing(
         data: null,
       };
     }
-    const animation = !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const { type, config } = chart;
     const { columns, rows: allRows } = data;
+    const animation =
+      allRows.length <= MAX_ANIMATED_ROWS &&
+      !window.matchMedia("(prefers-reduced-motion: reduce)").matches;
     const rows = filterRows({ columns, rows: base.rows }, mine);
     const { layer, problem, shared, otherColumns } = base;
     const compare = layer === null ? undefined : filterLayer(layer, otherColumns, mine);

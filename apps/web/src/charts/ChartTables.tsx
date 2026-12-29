@@ -23,6 +23,56 @@ function Cell({ cell }: { cell: TableCell }) {
   return <>{typeof cell === "string" ? cell : valueText({ name: "", ...cell })}</>;
 }
 
+/** Which rows of a long table are shown, with buttons for the pages before and after. */
+export function TablePages({
+  rows,
+  page,
+  onTurn,
+  noun = "rows",
+}: {
+  rows: number;
+  page: number;
+  onTurn: (page: number) => void;
+  /** What the buttons turn, so that two sets of pages on one screen have different names. */
+  noun?: string;
+}) {
+  const pages = Math.max(1, Math.ceil(rows / TABLE_PAGE_SIZE));
+  const first = page * TABLE_PAGE_SIZE;
+  const last = Math.min(first + TABLE_PAGE_SIZE, rows);
+  const turn = (to: number) => {
+    if (to >= 0 && to < pages) onTurn(to);
+  };
+  return (
+    <div className="chart-table-pages">
+      <p className="meta" aria-live="polite">
+        {pages > 1
+          ? `Rows ${countFormat.format(first + 1)}–${countFormat.format(last)} of ${countFormat.format(rows)}`
+          : `${countFormat.format(rows)} ${rows === 1 ? "row" : "rows"}`}
+      </p>
+      {pages > 1 ? (
+        <>
+          <button
+            type="button"
+            className="button"
+            aria-disabled={page === 0 || undefined}
+            onClick={() => turn(page - 1)}
+          >
+            Previous {noun}
+          </button>
+          <button
+            type="button"
+            className="button"
+            aria-disabled={page === pages - 1 || undefined}
+            onClick={() => turn(page + 1)}
+          >
+            Next {noun}
+          </button>
+        </>
+      ) : null}
+    </div>
+  );
+}
+
 function OneTable({ table }: { table: ChartTable }) {
   const captionId = useId();
   const [page, setPage] = useState(0);
@@ -32,9 +82,6 @@ function OneTable({ table }: { table: ChartTable }) {
   const at = Math.min(page, pages - 1);
   const first = at * TABLE_PAGE_SIZE;
   const shown = rows.slice(first, first + TABLE_PAGE_SIZE);
-  const turn = (to: number) => {
-    if (to >= 0 && to < pages) setPage(to);
-  };
   return (
     <div className="chart-table">
       {/* Focusable, so the keyboard can scroll a wide or long table. */}
@@ -74,33 +121,7 @@ function OneTable({ table }: { table: ChartTable }) {
       {rows.length === 0 ? (
         <p className="meta">No values to show.</p>
       ) : (
-        <div className="chart-table-pages">
-          <p className="meta" aria-live="polite">
-            {rows.length > TABLE_PAGE_SIZE
-              ? `Rows ${countFormat.format(first + 1)}–${countFormat.format(first + shown.length)} of ${countFormat.format(rows.length)}`
-              : `${countFormat.format(rows.length)} ${rows.length === 1 ? "row" : "rows"}`}
-          </p>
-          {rows.length > TABLE_PAGE_SIZE ? (
-            <>
-              <button
-                type="button"
-                className="button"
-                aria-disabled={at === 0 || undefined}
-                onClick={() => turn(at - 1)}
-              >
-                Previous rows
-              </button>
-              <button
-                type="button"
-                className="button"
-                aria-disabled={at === pages - 1 || undefined}
-                onClick={() => turn(at + 1)}
-              >
-                Next rows
-              </button>
-            </>
-          ) : null}
-        </div>
+        <TablePages rows={rows.length} page={at} onTurn={setPage} />
       )}
     </div>
   );

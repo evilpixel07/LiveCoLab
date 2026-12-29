@@ -1,4 +1,5 @@
 import { createHash, randomBytes } from "node:crypto";
+import type {} from "@fastify/cookie";
 import type { FastifyRequest } from "fastify";
 import type { Db } from "../db.js";
 

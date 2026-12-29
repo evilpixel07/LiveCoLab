@@ -63,8 +63,21 @@ export async function authorize(
     where: { workspaceId_userId: { workspaceId, userId } },
     select: { role: true },
   });
-  if (stored === null) return { ok: false, reason: "not_member" };
-  const membership: Membership = { workspaceId, role: stored.role };
+  return judge(userId, stored?.role ?? null, action, resource);
+}
+
+/**
+ * `authorize` for a caller that has just read `role`: the user's stored role in the workspace
+ * stored on `resource`, or null when they are not a member.
+ */
+export function judge(
+  userId: string,
+  role: Membership["role"] | null,
+  action: PermissionAction,
+  resource: Resource,
+): Authorization {
+  if (role === null) return { ok: false, reason: "not_member" };
+  const membership: Membership = { workspaceId: resourceWorkspaceId(resource), role };
   const principal = { kind: "user", userId, membership } as const;
   if (!can(principal, action, resource)) {
     const chart = chartOf(resource);

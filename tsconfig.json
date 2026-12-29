@@ -4,6 +4,7 @@
     { "path": "./packages/shared" },
     { "path": "./apps/server" },
     { "path": "./apps/web" },
-    { "path": "./e2e" }
+    { "path": "./e2e" },
+    { "path": "./load" }
   ]
 }

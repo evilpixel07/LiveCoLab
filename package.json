@@ -18,6 +18,7 @@
     "test": "vitest run",
     "e2e": "node scripts/pnpm.js build && playwright test --config e2e/playwright.config.ts",
     "budget": "node scripts/landing-budget.js",
+    "load": "node scripts/pnpm.js --filter @livecolab/load run load",
     "db:up": "node scripts/db-up.js",
     "db:migrate": "node scripts/pnpm.js --filter @livecolab/server run db:migrate",
     "db:reset": "node scripts/pnpm.js --filter @livecolab/server run db:reset",
