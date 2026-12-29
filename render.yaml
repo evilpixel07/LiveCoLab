@@ -1,10 +1,11 @@
-# Render Blueprint: one Node web service and one Render Postgres database.
+# Render Blueprint: one Node web service. Its PostgreSQL database is on Neon's free plan, which
+# does not expire as Render's free database does (PRD D72).
 # Reference: https://render.com/docs/blueprint-spec.
 services:
   - type: web
     name: livecolab
     runtime: node
-    # Free for the early deploy checks. The grading demo plan is open (PRD D4).
+    # The free plan is the final choice (PRD D70).
     plan: free
     region: oregon
     # Deploy a commit to main only after its GitHub Actions checks pass.
@@ -27,9 +28,9 @@ services:
       - key: NODE_ENV
         value: production
       - key: DATABASE_URL
-        fromDatabase:
-          name: livecolab-db
-          property: connectionString
+        # Neon's direct connection string (without `-pooler` in the host), set by hand in Render's
+        # dashboard: migrations need a direct connection, and the server has its own pool.
+        sync: false
       - key: SESSION_SECRET
         generateValue: true
       - key: DATA_ENCRYPTION_KEY
@@ -52,13 +53,3 @@ services:
         value: "50"
       - key: COREPACK_ENABLE_DOWNLOAD_PROMPT
         value: "0"
-
-databases:
-  - name: livecolab-db
-    plan: free
-    region: oregon
-    postgresMajorVersion: "18"
-    databaseName: livecolab
-    user: livecolab
-    # Reachable only from services in the same region over Render's private network.
-    ipAllowList: []
