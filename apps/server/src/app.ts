@@ -14,6 +14,7 @@ import Fastify, {
 import {
   AUTH_RATE_LIMITS,
   authRoutes,
+  sessionCookieSetter,
   type AuthRateLimits,
   type RateLimit,
 } from "./auth/routes.js";
@@ -41,6 +42,7 @@ import { importConfirmRoutes } from "./import/confirm.js";
 import { apiSourceRoutes } from "./connectors/routes.js";
 import type { FetchLimits } from "./connectors/fetch.js";
 import type { ProviderRegistry } from "./connectors/providers.js";
+import { demoRoutes } from "./demo/routes.js";
 import { connectRedis } from "./socket/cluster.js";
 
 export interface AppOptions {
@@ -237,6 +239,10 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       rateLimits: options.authRateLimits ?? AUTH_RATE_LIMITS,
     }),
     { prefix: "/api/auth" },
+  );
+  await app.register(
+    demoRoutes({ db: options.db, startSession: sessionCookieSetter(production) }),
+    { prefix: "/api/demo" },
   );
   await app.register(workspaceRoutes({ db: options.db }), { prefix: "/api/workspaces" });
   await app.register(chatRoutes({ db: options.db }), { prefix: "/api/workspaces" });

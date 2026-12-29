@@ -2,6 +2,7 @@ import { APP_NAME } from "@livecolab/shared";
 import { Link, Route, Routes } from "react-router";
 import { RequireAuth } from "./auth/AuthContext";
 import { RegisterPage, SignInPage } from "./auth/AuthScreens";
+import { DemoPage } from "./auth/DemoPage";
 import { InvitePage } from "./invites/InvitePage";
 import { EmbedPage } from "./share/EmbedPage";
 import { SharedChartPage } from "./share/SharedChartPage";
@@ -27,6 +28,7 @@ export function AppRoutes() {
     <Routes>
       <Route path="/signin" element={<SignInPage />} />
       <Route path="/register" element={<RegisterPage />} />
+      <Route path="/demo" element={<DemoPage />} />
       <Route
         path="/w"
         element={

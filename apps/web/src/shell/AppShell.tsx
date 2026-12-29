@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import type { ReactNode } from "react";
 import { NavLink } from "react-router";
+import { useAuth } from "../auth/AuthContext";
 import { ChatPanel } from "../chat/ChatPanel";
 import { useChat } from "../chat/ChatContext";
 import {
@@ -76,6 +77,7 @@ export function AppShell({
   children: ReactNode;
 }) {
   const narrow = useMediaQuery(NARROW_QUERY);
+  const guestExpiresAt = useAuth().user?.guestExpiresAt;
   const [drawerOpen, setDrawerOpen] = useState(false);
   const [sheetOpen, setSheetOpen] = useState(false);
   const [activeSection, setActiveSection] = useState<InspectorSectionId>("configure");
@@ -174,6 +176,16 @@ export function AppShell({
       <div className="shell-body">
         {narrow ? null : <Rail links={links} />}
         <main className="shell-canvas">
+          {guestExpiresAt === undefined ? null : (
+            <p className="shell-demo" role="note">
+              This is your own demo. Things to try are in Chat. It is deleted on{" "}
+              {new Date(guestExpiresAt).toLocaleString(undefined, {
+                dateStyle: "medium",
+                timeStyle: "short",
+              })}
+              .
+            </p>
+          )}
           {narrow ? (
             <div className="inspector-launchers">
               <div

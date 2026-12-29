@@ -55,6 +55,8 @@ export interface SessionUser {
   id: string;
   email: string;
   displayName: string;
+  /** When a demo's guest is deleted; null for an account (PRD D74). */
+  guestExpiresAt: Date | null;
 }
 
 export interface ActiveSession {
@@ -79,7 +81,7 @@ export async function findActiveSession(
       revokedAt: true,
       expiresAt: true,
       lastSeenAt: true,
-      user: { select: { id: true, email: true, displayName: true } },
+      user: { select: { id: true, email: true, displayName: true, guestExpiresAt: true } },
     },
   });
   if (

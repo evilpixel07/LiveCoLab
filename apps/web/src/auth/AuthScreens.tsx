@@ -285,7 +285,8 @@ export function SignInPage() {
       endpoint="/api/auth/login"
       footer={
         <>
-          New to {APP_NAME}? <Link to={withNext("/register", next)}>Create an account</Link>
+          New to {APP_NAME}? <Link to={withNext("/register", next)}>Create an account</Link> or{" "}
+          <Link to="/demo">try the demo</Link>
         </>
       }
     />

@@ -25,6 +25,8 @@ model User {
   memberships       Membership[]
   /// Workspaces this user created. A workspace keeps its creator, so a creator cannot be deleted.
   createdWorkspaces Workspace[]
+  /// Set for a demo's guest: when the account and its workspaces are deleted (PRD D74).
+  guestExpiresAt    DateTime?       @map("guest_expires_at") @db.Timestamptz(3)
   createdInvites    Invite[]        @relation("InviteCreatedBy")
   usedInvites       Invite[]        @relation("InviteUsedBy")
   shareLinks        ShareLink[]
@@ -36,6 +38,7 @@ model User {
   comments          Comment[]
   chatMessages      ChatMessage[]
 
+  @@index([guestExpiresAt])
   @@map("users")
 }
 

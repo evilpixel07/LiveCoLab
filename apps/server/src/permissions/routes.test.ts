@@ -52,6 +52,7 @@ const EXPECTED: Record<string, string> = {
   "GET /healthz": "public",
   "GET /api/auth/csrf": "public",
   "POST /api/auth/register": "public",
+  "POST /api/demo": "public",
   "POST /api/auth/login": "public",
   "POST /api/auth/logout": "self",
   "GET /api/auth/me": "self",

@@ -26,6 +26,15 @@ function PrimaryAction() {
   );
 }
 
+/** A demo workspace without signing up (PRD D74). */
+function DemoAction() {
+  return (
+    <a className="button" href="/demo" rel="nofollow" data-for="visitor">
+      Try the demo
+    </a>
+  );
+}
+
 function Chapter({
   id,
   title,
@@ -80,6 +89,7 @@ export function LandingPage() {
               <p>Import a dataset, explore it with your team, and see changes as they happen.</p>
               <div className="landing-actions">
                 <PrimaryAction />
+                <DemoAction />
                 <a className="button" href="#import">
                   See how it works
                 </a>
@@ -159,6 +169,7 @@ export function LandingPage() {
               <h2 id="start-title">Start your first workspace.</h2>
               <div className="landing-actions">
                 <PrimaryAction />
+                <DemoAction />
                 <a className="button" href="/signin" data-for="visitor">
                   Sign in
                 </a>

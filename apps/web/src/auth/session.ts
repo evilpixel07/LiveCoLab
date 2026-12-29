@@ -1,3 +1,4 @@
+import { chartPath } from "../charts/api";
 import { clearCsrfToken, postJson } from "../lib/api";
 import type { ApiResponse } from "../lib/api";
 import { parseUser } from "./AuthContext";
@@ -15,6 +16,16 @@ export async function startSession(
   const user = response.status === 200 || response.status === 201 ? parseUser(response.body) : null;
   if (user !== null) clearCsrfToken();
   return { user, response };
+}
+
+/** Starts a demo: a guest session, and the path of the chart to open. `user` is null on failure. */
+export async function startDemo(): Promise<{ user: User | null; status: number; path: string }> {
+  const { status, body } = await postJson("/api/demo");
+  const user = status === 201 ? parseUser(body) : null;
+  if (user === null) return { user, status, path: "" };
+  clearCsrfToken();
+  const { workspaceId, chartId } = body as { workspaceId: string; chartId: string };
+  return { user, status, path: chartPath(workspaceId, chartId) };
 }
 
 /**

@@ -40,7 +40,12 @@ describe("GET /api/auth/me", () => {
 
     expect(response.statusCode).toBe(200);
     expect(response.json()).toEqual({
-      user: { id: expect.any(String), email: "me@example.com", displayName: "Me Tester" },
+      user: {
+        id: expect.any(String),
+        email: "me@example.com",
+        displayName: "Me Tester",
+        guestExpiresAt: null,
+      },
       memberships: [],
     });
   });

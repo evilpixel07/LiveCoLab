@@ -22,6 +22,8 @@ export interface User {
   id: string;
   email: string;
   displayName: string;
+  /** When a demo's guest and their workspaces are deleted (ISO 8601); absent for an account. */
+  guestExpiresAt?: string;
 }
 
 /** `undefined` while the first session check runs, `null` when signed out. */
@@ -64,11 +66,16 @@ export function parseUser(body: unknown): User | null {
   if (typeof body !== "object" || body === null || !("user" in body)) return null;
   const user: unknown = body.user;
   if (typeof user !== "object" || user === null) return null;
-  const { id, email, displayName } = user as Record<string, unknown>;
+  const { id, email, displayName, guestExpiresAt } = user as Record<string, unknown>;
   if (typeof id !== "string" || typeof email !== "string" || typeof displayName !== "string") {
     return null;
   }
-  return { id, email, displayName };
+  return {
+    id,
+    email,
+    displayName,
+    ...(typeof guestExpiresAt === "string" ? { guestExpiresAt } : {}),
+  };
 }
 
 /** Holds the signed-in user, starting from the server's answer to `GET /api/auth/me`. */

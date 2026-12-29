@@ -7,6 +7,8 @@ import {
 } from "@livecolab/shared";
 import { expect, it } from "vitest";
 import { AUTH_RATE_LIMITS } from "../auth/routes.js";
+import { DEMO_MAX_GUESTS } from "../demo/model.js";
+import { DEMO_RATE_LIMIT } from "../demo/routes.js";
 import { SHARED_VIEW_RATE_LIMIT } from "../share/publicRoutes.js";
 
 // The limits of ARCHITECTURE.md section 7 as the server runs with them (V-SEC-07-1). That each is
@@ -19,6 +21,8 @@ it("the limits the server runs with are the documented ones", () => {
     loginPerIp: { max: 20, timeWindowMs: minute },
     registerPerIp: { max: 5, timeWindowMs: 60 * minute },
   });
+  expect(DEMO_RATE_LIMIT).toEqual({ max: 10, timeWindowMs: 60 * minute });
+  expect(DEMO_MAX_GUESTS).toBe(200);
   expect(OP_RATE_LIMIT).toEqual({ burst: 30, perSecond: 10 });
   expect(CURSOR_RATE_LIMIT.perSecond).toBe(20);
   expect(CHAT_RATE_LIMIT).toEqual({ max: 5, windowMs: 10_000 });

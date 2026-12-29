@@ -79,18 +79,20 @@ function rateLimitConfig(limit: RateLimit) {
   } as const;
 }
 
-export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions) {
-  const cookieOptions = {
-    path: "/",
-    httpOnly: true,
-    sameSite: "lax",
-    secure: secureCookies,
-  } as const;
+function sessionCookieOptions(secure: boolean) {
+  return { path: "/", httpOnly: true, sameSite: "lax", secure } as const;
+}
 
-  function setSessionCookie(reply: FastifyReply, token: string, expiresAt: Date): void {
-    // The cookie ends at the absolute expiry; the server also enforces the idle expiry.
-    reply.setCookie(SESSION_COOKIE, token, { ...cookieOptions, expires: expiresAt });
-  }
+/** Sets the session cookie. It ends at the absolute expiry; the server also enforces the idle one. */
+export function sessionCookieSetter(secure: boolean) {
+  return (reply: FastifyReply, token: string, expiresAt: Date): void => {
+    reply.setCookie(SESSION_COOKIE, token, { ...sessionCookieOptions(secure), expires: expiresAt });
+  };
+}
+
+export function authRoutes({ db, secureCookies, rateLimits }: AuthRoutesOptions) {
+  const cookieOptions = sessionCookieOptions(secureCookies);
+  const setSessionCookie = sessionCookieSetter(secureCookies);
 
   return async function authPlugin(app: FastifyInstance): Promise<void> {
     // Verified against for unknown emails, so they take as long as a wrong password.
