@@ -48,6 +48,10 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expect(page).toHaveURL(/\/signin$/);
     await page.getByRole("link", { name: "Create an account" }).click();
     await expect(page).toHaveURL(/\/register$/);
+    // The address changes just before the form does, and both forms have an email field.
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your account" }),
+    ).toBeVisible();
 
     await page.getByLabel("Email").fill(email);
     await page.getByLabel("Display name").fill("Ada Lovelace");

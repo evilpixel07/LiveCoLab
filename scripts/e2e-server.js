@@ -42,6 +42,8 @@ const env = {
   NODE_ENV: "test",
   // The suite registers more accounts than the 5-per-hour production limit allows.
   TEST_REGISTER_LIMIT_PER_HOUR: "60",
+  // The shared admin invites the other people of nearly every test.
+  TEST_INVITE_LIMIT: "200",
   // e2e/api-source.spec.ts runs its mock weather and exchange-rate API on this port.
   TEST_API_ORIGIN: "http://127.0.0.1:3101",
   TEST_API_REFRESH_INTERVAL_MS: "0",

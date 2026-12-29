@@ -112,3 +112,16 @@ describe("the end-to-end suite's API mock", () => {
     }
   });
 });
+
+describe("the end-to-end suite's looser limits", () => {
+  it("are honored only in test", () => {
+    const limits = { TEST_REGISTER_LIMIT_PER_HOUR: "60", TEST_INVITE_LIMIT: "200" };
+    const load = (NODE_ENV: string) =>
+      loadConfig({ ...base, ...limits, NODE_ENV, APP_ORIGIN: "https://livecolab.example" });
+    expect(load("test")).toMatchObject({ testRegisterLimitPerHour: 60, testInviteLimit: 200 });
+    for (const NODE_ENV of ["production", "development"]) {
+      expect(load(NODE_ENV).testRegisterLimitPerHour).toBeUndefined();
+      expect(load(NODE_ENV).testInviteLimit).toBeUndefined();
+    }
+  });
+});

@@ -28,6 +28,7 @@ const envSchema = z.object({
     emptyToUndefined,
     z.coerce.number().int().min(1).optional(),
   ),
+  TEST_INVITE_LIMIT: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1).optional()),
 });
 
 /**
@@ -73,6 +74,8 @@ export interface Config {
    * create more accounts than one hour's limit. Honored only when NODE_ENV is test.
    */
   testRegisterLimitPerHour?: number;
+  /** Invites one admin may create at once instead of 30, likewise; only in NODE_ENV test. */
+  testInviteLimit?: number;
   /**
    * A loopback origin the public API connectors call instead of the real providers
    * (`TEST_API_ORIGIN`), so the end-to-end suite can mock them. Honored only when NODE_ENV is
@@ -160,6 +163,7 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     },
     trustProxyHops: parsed.TRUST_PROXY_HOPS,
     testRegisterLimitPerHour: isTest ? parsed.TEST_REGISTER_LIMIT_PER_HOUR : undefined,
+    testInviteLimit: isTest ? parsed.TEST_INVITE_LIMIT : undefined,
     testApiOrigin: isTest ? parseTestApiOrigin(parsed.TEST_API_ORIGIN) : undefined,
     testApiRefreshIntervalMs: isTest ? parsed.TEST_API_REFRESH_INTERVAL_MS : undefined,
     dataEncryptionKey: parseEncryptionKey(parsed.DATA_ENCRYPTION_KEY, parsed.NODE_ENV),

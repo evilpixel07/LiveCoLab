@@ -48,6 +48,10 @@ test.describe("invite links at 1440 px", () => {
       ).toBeVisible();
       await guestPage.getByRole("link", { name: "Create an account" }).click();
       await expect(guestPage).toHaveURL(/\/register\?next=%2Finvite%2F/);
+      // The address changes just before the form does, and both forms have an email field.
+      await expect(
+        guestPage.getByRole("heading", { level: 1, name: "Create your account" }),
+      ).toBeVisible();
       await guestPage.getByLabel("Email").fill(`invitee-${Date.now()}@example.test`);
       await guestPage.getByLabel("Display name").fill("Invited Editor");
       await guestPage.getByLabel("Password").fill("a long enough password");

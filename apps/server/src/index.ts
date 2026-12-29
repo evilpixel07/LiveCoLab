@@ -7,6 +7,7 @@ import { AUTH_RATE_LIMITS } from "./auth/routes.js";
 import { loadConfig } from "./config.js";
 import { providersAt } from "./connectors/registry.js";
 import { createDb } from "./db.js";
+import { INVITE_CREATE_LIMIT } from "./invites/routes.js";
 import { serializeRequest } from "./logging.js";
 import { shutDown } from "./shutdown.js";
 
@@ -39,6 +40,10 @@ const app = await buildApp({
   trustProxyHops: config.trustProxyHops,
   apiProviders: config.testApiOrigin === undefined ? undefined : providersAt(config.testApiOrigin),
   apiRefreshIntervalMs: config.testApiRefreshIntervalMs,
+  inviteCreateLimit:
+    config.testInviteLimit === undefined
+      ? undefined
+      : { ...INVITE_CREATE_LIMIT, burst: config.testInviteLimit },
   authRateLimits:
     config.testRegisterLimitPerHour === undefined
       ? undefined
