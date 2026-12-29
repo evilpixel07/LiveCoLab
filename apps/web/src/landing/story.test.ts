@@ -73,12 +73,13 @@ describe("progress from the scroll position", () => {
       framedProgress(
         frames.map(({ top, height }) => ({ top: top - by, height })),
         640,
+        64,
       );
     expect(scrolled(0)).toEqual({ frame: 0, progress: 0 });
     expect(scrolled(500)).toEqual({ frame: 0, progress: 0 });
-    expect(scrolled(1000)).toEqual({ frame: 1, progress: 1 });
+    expect(scrolled(968)).toEqual({ frame: 1, progress: 1 });
     expect(scrolled(1300)).toEqual({ frame: 1, progress: 1 });
-    expect(scrolled(780).progress).toBeCloseTo(0.5);
+    expect(scrolled(764).progress).toBeCloseTo(0.5);
     expect(scrolled(5000)).toEqual({ frame: 2, progress: 2 });
   });
 });

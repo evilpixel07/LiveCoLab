@@ -7,7 +7,7 @@ import type { Story } from "./story";
 
 /** Wide and tall enough for the scene to stay beside the text; otherwise it sits in the frames. */
 const PINNED = "(min-width: 900px) and (min-height: 600px)";
-const PHONE = "(max-width: 899px) and (pointer: coarse)";
+const TOUCH = "(pointer: coarse)";
 const FINE_POINTER = "(hover: hover) and (pointer: fine)";
 /** How far the pointer turns the view, in radians. */
 const TILT = { yaw: 0.06, pitch: 0.03 };
@@ -84,7 +84,7 @@ export function startScene(): () => void {
   track.append(pinnedPlace);
 
   const pinned = matchMedia(PINNED);
-  const phone = matchMedia(PHONE);
+  const touch = matchMedia(TOUCH);
   const finePointer = matchMedia(FINE_POINTER);
   const pointer = { x: 0, y: 0 };
   const tilt = { x: 0, y: 0 };
@@ -107,7 +107,11 @@ export function startScene(): () => void {
     } else {
       track.remove();
       const spans = frames.map((frame) => frame.getBoundingClientRect());
-      const { frame, progress } = framedProgress(spans, window.innerHeight);
+      const { frame, progress } = framedProgress(
+        spans,
+        window.innerHeight,
+        header?.offsetHeight ?? 0,
+      );
       home = frames[frame] ?? pinnedPlace;
       story = storyAt(progress, 0.4);
     }
@@ -118,7 +122,9 @@ export function startScene(): () => void {
 
   function resize(): void {
     const { clientWidth, clientHeight } = stage;
-    const ratio = Math.min(window.devicePixelRatio, phone.matches ? 1 : 1.5);
+    // A phone, also a wide one on its side, draws fewer pixels; the labels stay sharp as HTML.
+    const phone = touch.matches && !pinned.matches;
+    const ratio = Math.min(window.devicePixelRatio, phone ? 1 : 1.5);
     const next = [clientWidth, clientHeight, ratio].join();
     if (next === size) return;
     size = next;

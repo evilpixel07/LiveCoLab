@@ -147,11 +147,13 @@ export interface Span {
 
 /**
  * The chapter frame that holds the scene, and its progress: the last one that has come into view.
- * It is settled once it reaches the middle of the window; the hero does not move with scrolling.
+ * It is settled once it reaches the middle of the space below the header; the hero does not move
+ * with scrolling.
  */
 export function framedProgress(
   frames: readonly Span[],
   windowHeight: number,
+  header: number,
 ): { frame: number; progress: number } {
   const frame = Math.max(
     frames.findLastIndex(({ top }) => top < windowHeight),
@@ -159,8 +161,7 @@ export function framedProgress(
   );
   const { top, height } = frames[frame] ?? { top: 0, height: 0 };
   if (frame === 0) return { frame, progress: 0 };
-  return {
-    frame,
-    progress: frame - 1 + clamp((windowHeight - top) / ((windowHeight + height) / 2)),
-  };
+  const settledTop = (header + windowHeight - height) / 2;
+  const way = (windowHeight - top) / (windowHeight - settledTop);
+  return { frame, progress: frame - 1 + clamp(way) };
 }

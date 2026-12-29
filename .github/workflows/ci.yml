@@ -76,6 +76,9 @@ jobs:
       - name: End-to-end tests (builds the app first)
         run: pnpm e2e
 
+      - name: Landing page size budget (uses the build of the previous step)
+        run: pnpm budget
+
       - name: Upload Playwright report
         if: failure()
         uses: actions/upload-artifact@v7

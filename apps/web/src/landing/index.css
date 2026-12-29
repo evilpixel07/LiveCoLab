@@ -266,8 +266,11 @@ html:has(.landing) {
   font-size: 14px;
 }
 
-/* The space of the scene is reserved at the pictures' shape, so nothing moves as it loads. */
+/* The space of the scene is reserved at the pictures' shape, so nothing moves as it loads. It fits
+   below the header, also on a phone held sideways. */
 .landing-scene {
+  justify-self: center;
+  width: min(100%, calc((100svh - var(--landing-header) - 2 * var(--space-4)) * 4 / 3));
   position: relative;
   align-self: center;
   aspect-ratio: 4 / 3;
@@ -393,6 +396,7 @@ html:has(.landing) {
 }
 
 .scene-stage {
+  container-type: inline-size;
   position: absolute;
   inset: 0;
   overflow: hidden;
@@ -497,10 +501,14 @@ html:has(.landing) {
   transform: translate(-50%, calc(-50% - 41px * var(--scene-scale)));
 }
 
-@media (max-width: 559px) {
-  .scene-stage {
+@container (max-width: 520px) {
+  .scene-stage > div {
     font-size: 12px;
     line-height: 16px;
+  }
+
+  .scene-tick {
+    transform: translate(calc(-100% + 4px), -50%);
   }
 
   .scene-tooltip {
