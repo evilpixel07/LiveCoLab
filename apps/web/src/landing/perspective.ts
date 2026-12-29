@@ -19,8 +19,9 @@ export const FRAME = { width: 640, height: 480 } as const;
 export const CHART = { width: 4, height: 2.4, front: -0.6, back: 0.3, max: 200 } as const;
 export const TICKS = [0, 50, 100, 150, 200] as const;
 
-const CENTER: Point3 = [CHART.width / 2, 1.05, 0];
-const FOCAL_LENGTH = 1000;
+export const CENTER: Point3 = [CHART.width / 2, 1.05, 0];
+/** In units of the drawing area. */
+export const FOCAL_LENGTH = 1000;
 
 export const heightOf = (visits: number): number => (visits / CHART.max) * CHART.height;
 export const monthX = (index: number): number => ((index + 0.5) / SAMPLE_ROWS.length) * CHART.width;

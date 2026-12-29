@@ -73,9 +73,11 @@ test("reads and leads onward with every script blocked", async ({ page }) => {
 test("shares no page bundle with the app", async ({ page }) => {
   const assets = trackAssets(page);
   await page.goto("/", { waitUntil: "networkidle" });
-  const landing = assets.splice(0).filter((path) => path.includes("landing"));
+  const landing = assets.splice(0).filter((path) => /landing|scene/.test(path));
   expect(landing.some((path) => path.endsWith(".js"))).toBe(true);
   expect(landing.some((path) => path.endsWith(".css"))).toBe(true);
+  // three.js, which only this page loads.
+  expect(landing.some((path) => path.includes("scene"))).toBe(true);
 
   // The app's screens, a share link's page, and an embed's.
   for (const path of ["/signin", "/register", "/w", "/s/none", "/embed/none"]) {

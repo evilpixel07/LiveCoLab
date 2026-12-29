@@ -268,6 +268,7 @@ html:has(.landing) {
 
 /* The space of the scene is reserved at the pictures' shape, so nothing moves as it loads. */
 .landing-scene {
+  position: relative;
   align-self: center;
   aspect-ratio: 4 / 3;
   min-width: 0;
@@ -385,6 +386,137 @@ html:has(.landing) {
   opacity: 0.5;
 }
 
+/* The live scene, in a chapter's frame or in one place beside all of them */
+.landing-scene:has(.scene-stage) .poster,
+.landing-pinned .landing-scene {
+  visibility: hidden;
+}
+
+.scene-stage {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.scene-stage canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
+.scene-stage > div {
+  position: absolute;
+  top: 0;
+  left: 0;
+  white-space: nowrap;
+}
+
+.landing-pinned {
+  position: relative;
+  background: linear-gradient(
+    var(--color-surface),
+    var(--color-surface-selected) 16%,
+    var(--color-surface) 32%,
+    var(--color-canvas) 78%,
+    var(--color-surface-selected) 88%
+  );
+}
+
+.landing-pinned > section[class] {
+  background: none;
+}
+
+.scene-track {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
+.scene-pinned {
+  position: sticky;
+  top: var(--landing-header);
+}
+
+.scene-pinned .scene-stage {
+  position: relative;
+  grid-column: 2;
+  aspect-ratio: 4 / 3;
+}
+
+.scene-tick,
+.scene-month {
+  color: var(--color-text-muted);
+}
+
+.scene-tick {
+  transform: translate(-100%, -50%);
+}
+
+.scene-month {
+  transform: translate(-50%, 8px);
+}
+
+.scene-tooltip {
+  padding: var(--space-2) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text-muted);
+  text-align: center;
+  transform: translate(-50%, calc(-100% - 22px));
+}
+
+.scene-value {
+  color: var(--color-text);
+  font-weight: var(--font-weight-semibold);
+}
+
+.scene-name {
+  padding: 2px 10px;
+  border-radius: var(--radius-pill);
+  color: var(--color-on-primary);
+  font-weight: var(--font-weight-semibold);
+}
+
+.scene-mira {
+  background: var(--color-series-indigo);
+  transform: translate(14px, 22px);
+}
+
+.scene-dev {
+  background: var(--color-series-teal);
+  transform: translate(24px, 34px);
+}
+
+/* On the pin's round head, whose size follows the canvas (--scene-scale) */
+.scene-pin {
+  color: var(--color-on-primary);
+  font-weight: var(--font-weight-semibold);
+  transform: translate(-50%, calc(-50% - 41px * var(--scene-scale)));
+}
+
+@media (max-width: 559px) {
+  .scene-stage {
+    font-size: 12px;
+    line-height: 16px;
+  }
+
+  .scene-tooltip {
+    padding: var(--space-1) var(--space-2);
+    transform: translate(-50%, calc(-100% - 12px));
+  }
+
+  .scene-mira {
+    transform: translate(7px, 12px);
+  }
+
+  .scene-dev {
+    transform: translate(12px, 18px);
+  }
+}
+
 @media (min-width: 640px) {
   .landing-how {
     display: inline-flex;
@@ -404,11 +536,12 @@ html:has(.landing) {
     grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
     align-items: center;
     gap: 64px;
-    padding-block: 96px;
   }
 
-  .landing-hero .landing-columns {
-    min-height: min(760px, calc(100vh - var(--landing-header)));
+  /* A chapter takes about one screen, with or without the live scene, so that nothing moves when
+     it loads and its steps have room to finish. */
+  .landing-columns {
+    min-height: calc(100vh - var(--landing-header));
     padding-block: 48px;
   }
 }

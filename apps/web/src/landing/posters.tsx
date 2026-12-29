@@ -2,17 +2,12 @@ import type { ReactNode } from "react";
 import { barFaces, CHART, FRAME, heightOf, monthX, project, TICKS } from "./perspective";
 import type { Camera, Point2, Point3 } from "./perspective";
 import { MARCH, SAMPLE_ROWS } from "./sample";
+import { CAMERAS, MARCH_INDEX, OPENING_DOTS, OPENING_GRID } from "./story";
 
 // The still picture of each chapter. They are decorative: the same values and steps are in the
 // page's text. Colors come from CSS classes, so they follow the design tokens.
 
-const THREE_QUARTER: Camera = { yaw: 0.42, pitch: 0.3, distance: 8.6 };
-const COLLABORATE: Camera = { yaw: 0.26, pitch: 0.22, distance: 8.3 };
-const ANNOTATE: Camera = { yaw: -0.26, pitch: 0.22, distance: 8.3 };
-const FRONT: Camera = { yaw: 0, pitch: 0.06, distance: 8 };
-const OPENING: Camera = { yaw: 0.5, pitch: 0.5, distance: 9 };
-
-const MARCH_INDEX = SAMPLE_ROWS.indexOf(MARCH);
+const [OPENING, THREE_QUARTER, COLLABORATE, ANNOTATE, FRONT] = CAMERAS;
 
 const path = (points: readonly Point2[]) => points.map((point) => point.join(",")).join(" ");
 
@@ -148,24 +143,11 @@ function Cursor({
 /** Data points floating above the grid, before they settle into a chart. */
 export function HeroPoster() {
   const camera = OPENING;
-  const dots = SAMPLE_ROWS.flatMap(({ visits }, column) =>
-    [0, 1, 2, 3, 4].map((step): Point3 => {
-      const drift = Math.sin(column * 2.1 + step * 1.7);
-      return [
-        monthX(column) + drift * 0.32,
-        heightOf(visits) * (0.35 + step * 0.17) + 0.25,
-        Math.cos(column * 1.3 + step * 2.4) * 0.6,
-      ];
-    }),
-  ).sort((a, b) => b[2] - a[2]);
-  const lines = [-1, -0.4, 0.2, 0.8, 1.4];
+  const dots = [...OPENING_DOTS].sort((a, b) => b[2] - a[2]);
   return (
     <Poster>
-      {lines.map((z) => (
-        <Segment key={`z${z}`} camera={camera} from={[-0.25, 0, z]} to={[4.25, 0, z]} />
-      ))}
-      {[-0.25, 0.65, 1.55, 2.45, 3.35, 4.25].map((x) => (
-        <Segment key={`x${x}`} camera={camera} from={[x, 0, -1]} to={[x, 0, 1.4]} />
+      {OPENING_GRID.map(([from, to]) => (
+        <Segment key={`${from.join()} ${to.join()}`} camera={camera} from={from} to={to} />
       ))}
       {dots.map(([x, y, z]) => {
         const [shadowX, shadowY] = project(camera, [x, 0, z]);
