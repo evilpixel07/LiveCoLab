@@ -13,9 +13,21 @@ concurrency:
 
 jobs:
   checks:
-    name: Lint, typecheck, tests, e2e
+    name: ${{ matrix.name }}
     runs-on: ubuntu-24.04
     timeout-minutes: 30
+
+    # Each part has a machine and a database of its own, so that one slow download (installing the
+    # browser has taken 14 minutes) does not use up the time limit of all the tests.
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: Lint, typecheck, tests
+          - name: End-to-end tests (1 of 2)
+            shard: 1/2
+          - name: End-to-end tests (2 of 2)
+            shard: 2/2
 
     services:
       postgres:
@@ -58,6 +70,7 @@ jobs:
 
       # The tests of two instances start and stop a Redis of their own.
       - name: Install Redis
+        if: ${{ !matrix.shard }}
         run: |
           sudo apt-get update
           sudo apt-get install -y redis-server
@@ -67,31 +80,38 @@ jobs:
         run: psql "postgresql://postgres:postgres@localhost:5432/postgres" -c "CREATE DATABASE livecolab_test"
 
       - name: Lint
+        if: ${{ !matrix.shard }}
         run: pnpm lint
 
       - name: Format check
+        if: ${{ !matrix.shard }}
         run: pnpm format:check
 
       - name: Typecheck
+        if: ${{ !matrix.shard }}
         run: pnpm typecheck
 
       - name: Unit and integration tests
+        if: ${{ !matrix.shard }}
         run: pnpm test
 
       - name: Install Playwright browsers
+        if: ${{ matrix.shard }}
         run: pnpm exec playwright install --with-deps chromium
 
       - name: End-to-end tests (builds the app first)
-        run: pnpm e2e
+        if: ${{ matrix.shard }}
+        run: pnpm e2e --shard=${{ matrix.shard }}
 
       - name: Landing page size budget (uses the build of the previous step)
+        if: ${{ matrix.shard == '1/2' }}
         run: pnpm budget
 
       - name: Upload Playwright report
-        if: failure()
+        if: ${{ failure() && matrix.shard }}
         uses: actions/upload-artifact@v7
         with:
-          name: playwright-report
+          name: playwright-report-${{ strategy.job-index }}
           path: |
             e2e/playwright-report/
             e2e/test-results/
