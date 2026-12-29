@@ -6,6 +6,7 @@ import fastifyHelmet from "@fastify/helmet";
 import fastifyRateLimit from "@fastify/rate-limit";
 import fastifyStatic from "@fastify/static";
 import Fastify, {
+  type FastifyError,
   type FastifyInstance,
   type FastifyServerOptions,
   type RouteOptions,
@@ -131,6 +132,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   if (options.onRoute !== undefined) {
     app.addHook("onRoute", options.onRoute);
   }
+
+  // What failed here goes to the log, never to the caller: a database error names tables and
+  // files. A refused request keeps its own message.
+  app.setErrorHandler((err: FastifyError, request, reply) => {
+    if (err.statusCode !== undefined && err.statusCode < 500) return reply.send(err);
+    request.log.error({ err }, "request failed");
+    return reply.code(500).send({
+      statusCode: 500,
+      error: "Internal Server Error",
+      message: "Something went wrong on our side. Try again.",
+    });
+  });
 
   app.addHook("onRequest", async (request, reply) => {
     reply.header("x-request-id", request.id);
@@ -288,18 +301,18 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
         reply.header("cache-control", hashed ? "public, max-age=31536000, immutable" : "no-cache");
       },
     });
-
-    app.setNotFoundHandler((request, reply) => {
-      const path = request.url.split("?", 1)[0] ?? "/";
-      const isPageRequest = request.method === "GET" || request.method === "HEAD";
-      if (isPageRequest && !isServerPath(path) && !looksLikeFile(path)) {
-        // Whoever has a share link decides who else gets it, not a search engine.
-        if (path.startsWith("/s/")) void reply.header("x-robots-tag", "noindex");
-        return reply.sendFile("index.html");
-      }
-      return reply.code(404).send({ statusCode: 404, error: "Not Found", message: "Not found" });
-    });
   }
+  // Also without the web app: Fastify's own handler logs the whole URL, and with it any token.
+  app.setNotFoundHandler((request, reply) => {
+    const path = request.url.split("?", 1)[0] ?? "/";
+    const isPageRequest = request.method === "GET" || request.method === "HEAD";
+    if (webDistDir !== undefined && isPageRequest && !isServerPath(path) && !looksLikeFile(path)) {
+      // Whoever has a share link decides who else gets it, not a search engine.
+      if (path.startsWith("/s/")) void reply.header("x-robots-tag", "noindex");
+      return reply.sendFile("index.html");
+    }
+    return reply.code(404).send({ statusCode: 404, error: "Not Found", message: "Not found" });
+  });
 
   return app;
 }

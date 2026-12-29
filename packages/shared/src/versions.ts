@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chartTypeSchema } from "./charts.js";
 import { chartComparisonResponseSchema, chartSnapshotPayloadSchema } from "./realtime.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Version history (COL-03, ARCHITECTURE.md section 12, PRD D58): checkpoints of a chart's settings
 // and exact data, numbered from 1 per chart.
@@ -55,7 +56,8 @@ export const versionSaveBodySchema = z.strictObject({
     .min(1, { error: "Enter a name for this version." })
     .max(VERSION_LABEL_MAX_LENGTH, {
       error: `Use a name of at most ${VERSION_LABEL_MAX_LENGTH} characters.`,
-    }),
+    })
+    .refine(isSavable, UNSAVABLE_TEXT),
 });
 
 /** Versions in one answer of the History list (PROPOSAL, PRD D59). */

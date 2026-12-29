@@ -2,6 +2,7 @@ import { z } from "zod";
 import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
 import { mappingIssueSchema } from "./chartMappings.js";
 import { datasetColumnSchema } from "./realtime.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // File imports (ARCHITECTURE.md section 11.1): `POST /api/workspaces/:id/datasets/uploads` parses
 // a file into a preview kept for a while, and a later confirm turns it into a dataset.
@@ -257,7 +258,7 @@ export const CONFIRMABLE_ISSUE_CODES = [
 /** Acknowledges one issue that loses values: by its code and, for column issues, its column. */
 export const importAcknowledgementSchema = z.strictObject({
   code: z.enum(CONFIRMABLE_ISSUE_CODES),
-  column: z.string().max(CELL_TEXT_MAX_LENGTH).optional(),
+  column: z.string().max(CELL_TEXT_MAX_LENGTH).refine(isSavable, UNSAVABLE_TEXT).optional(),
 });
 export type ImportAcknowledgement = z.infer<typeof importAcknowledgementSchema>;
 
@@ -278,6 +279,7 @@ export const importConfirmBodySchema = z
       .max(DATASET_NAME_MAX_LENGTH, {
         error: `Use at most ${DATASET_NAME_MAX_LENGTH} characters.`,
       })
+      .refine(isSavable, UNSAVABLE_TEXT)
       .optional(),
     replaceDatasetId: z.uuid({ error: "Choose a dataset in this workspace." }).optional(),
     expectedDatasetRevision: z.int().positive().optional(),

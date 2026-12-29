@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Charts and the inline Sample data they start with. The chart config schema is in
 // chartConfig.ts; the dataset model with imports arrives later.
@@ -21,7 +22,8 @@ export const chartTitleSchema = z
   .string({ error: "Enter a chart title." })
   .trim()
   .min(1, { error: "Enter a chart title." })
-  .max(80, { error: "Use a chart title of at most 80 characters." });
+  .max(80, { error: "Use a chart title of at most 80 characters." })
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 /** Body of `POST /api/workspaces/:id/charts`. */
 export const chartCreateBodySchema = z.strictObject({

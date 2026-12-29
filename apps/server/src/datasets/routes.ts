@@ -6,6 +6,7 @@ import {
   datasetRowsQuerySchema,
   pipelineSchema,
   pipelineUpdateBodySchema,
+  isSavable,
   type DatasetResource,
 } from "@livecolab/shared";
 import type { FastifyInstance } from "fastify";
@@ -47,7 +48,7 @@ const DUPLICATE_TRANSACTION_LIMITS = { maxWait: 10_000, timeout: 120_000 } as co
 const COPY_SUFFIX = " (copy)";
 
 /** A page cursor: the (position, row ID) of the last row returned, base64url JSON. */
-const cursorSchema = z.tuple([z.string().max(256), z.uuid()]);
+const cursorSchema = z.tuple([z.string().max(256).refine(isSavable), z.uuid()]);
 
 function encodeCursor(position: string, rowId: string): string {
   return Buffer.from(JSON.stringify([position, rowId]), "utf8").toString("base64url");

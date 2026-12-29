@@ -4,6 +4,7 @@ import {
   IMPORT_ISSUE_MAX_VALUES,
   IMPORT_ISSUE_VALUE_MAX_LENGTH,
   MAX_DATASET_COLUMNS,
+  isSavable,
   MAX_DATASET_ROWS,
   MAX_IMPORT_CELLS,
   castImportCell,
@@ -275,6 +276,12 @@ function nameColumns(header: readonly string[]): { names: string[]; issues: Impo
 /** The fatal checks; every one that fails is reported, not just the first. */
 function fatalIssues({ header, rows }: ParsedTable): ImportIssue[] {
   if (header.length === 0) return [errorIssue("empty_file", "The file has no columns of data.")];
+  // First and alone: the other messages quote the file's text, and a report is stored.
+  const unsavable = [header, ...rows].findIndex((row) => !row.every(isSavable));
+  if (unsavable !== -1) {
+    const where = unsavable === 0 ? "The header" : `Row ${count(unsavable)}`;
+    return [errorIssue("unparseable", `${where} has a character we can’t save.`)];
+  }
   const errors: ImportIssue[] = [];
   if (rows.length === 0) {
     errors.push(errorIssue("no_rows", "The file has a header row but no data rows."));

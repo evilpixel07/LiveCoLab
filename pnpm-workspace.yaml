@@ -10,3 +10,7 @@ allowBuilds:
   # Prisma's install scripts prepare the engines used by the CLI and migrations.
   "@prisma/engines": true
   prisma: true
+overrides:
+  # GHSA-37g9-w4hg-h9qr (memory exhaustion); engine.io-client asks for an older ws. Drop this once
+  # it asks for 8.23 or later.
+  "engine.io-client>ws": "^8.23.0"

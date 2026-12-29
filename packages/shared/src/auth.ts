@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Registration and sign-in field rules (PRD decisions D12 and D13). The server's request
 // schemas and the web app's inline checks both use these, so they accept and reject the same
@@ -17,7 +18,8 @@ export const displayNameSchema = z
   .string({ error: "Enter a display name." })
   .trim()
   .min(3, { error: "Use a display name of at least 3 characters." })
-  .max(80, { error: "Use a display name of at most 80 characters." });
+  .max(80, { error: "Use a display name of at most 80 characters." })
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 /** 8 to 256 characters, not trimmed. */
 export const passwordSchema = z

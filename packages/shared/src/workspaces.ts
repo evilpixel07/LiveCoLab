@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Workspace field rules. The server's request schemas and the web app's inline checks both use
 // these, so they accept and reject the same names with the same messages.
@@ -15,7 +16,8 @@ export const workspaceNameSchema = z
   .string({ error: "Enter a workspace name." })
   .trim()
   .min(1, { error: "Enter a workspace name." })
-  .max(80, { error: "Use a workspace name of at most 80 characters." });
+  .max(80, { error: "Use a workspace name of at most 80 characters." })
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 /** Body of `POST /api/workspaces` and `PATCH /api/workspaces/:id`. */
 export const workspaceBodySchema = z.strictObject({ name: workspaceNameSchema });

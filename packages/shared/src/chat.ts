@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // The workspace chat (COL-02, ARCHITECTURE.md sections 8 to 10, PRD D7 and D57): one conversation
 // per workspace, for every member. Messages are saved and cannot be edited or deleted.
@@ -17,7 +18,7 @@ export const chatBodySchema = z
   .trim()
   .min(1)
   .max(CHAT_MESSAGE_MAX_LENGTH)
-  .refine((body) => !body.includes("\0"), { message: "The message has a character we can’t save" });
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 export const chatMessageSchema = z.object({
   id: z.uuid(),

@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Annotations and their comment threads (EXP-05, ARCHITECTURE.md sections 8 and 10, PRD D54).
 // An annotation marks one point or a region of a chart and starts a thread with its first
@@ -18,11 +19,11 @@ export const ANNOTATION_RATE_LIMIT = { burst: 20, perSecond: 2 } as const;
  * Names the series a point belongs to, built by the client from the chart's settings (the y
  * column, and the series value when the chart is split by series). The server stores it as given.
  */
-const seriesKeySchema = z.string().min(1).max(300);
+const seriesKeySchema = z.string().min(1).max(300).refine(isSavable, UNSAVABLE_TEXT);
 
 /** A category or axis value: text, a finite number, or a boolean, never empty. */
 const anchorValueSchema = z.union([
-  z.string().min(1).max(CELL_TEXT_MAX_LENGTH),
+  z.string().min(1).max(CELL_TEXT_MAX_LENGTH).refine(isSavable, UNSAVABLE_TEXT),
   z.number(),
   z.boolean(),
 ]);
@@ -59,7 +60,12 @@ export const annotationAnchorSchema = z.discriminatedUnion("kind", [
 export type AnnotationAnchor = z.infer<typeof annotationAnchorSchema>;
 
 /** A comment's text: trimmed, never empty. */
-export const commentBodySchema = z.string().trim().min(1).max(COMMENT_MAX_LENGTH);
+export const commentBodySchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(COMMENT_MAX_LENGTH)
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 /** Open, or resolved by the author or someone who may resolve it; either may be reopened. */
 export const ANNOTATION_STATUSES = ["open", "resolved"] as const;

@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { SET_FIELD_SCHEMAS, type SetFieldPath } from "./chartConfig.js";
 import { CELL_TEXT_MAX_LENGTH } from "./charts.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Operations: the small edits clients send with `op:submit` and the server applies in revision
 // order (ARCHITECTURE.md section 4): `setField`, `setCell`, `insertRow`, and `deleteRow`.
@@ -24,6 +25,7 @@ export const cellValueSchema = z.union([
   z
     .string()
     .max(CELL_TEXT_MAX_LENGTH)
+    .refine(isSavable, UNSAVABLE_TEXT)
     .transform((text) => (text === "" ? null : text)),
   z.number(),
   z.boolean(),

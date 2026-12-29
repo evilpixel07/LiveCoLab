@@ -2,6 +2,7 @@ import { z } from "zod";
 import { columnIdSchema, filterConditionSchema, type FilterCondition } from "./chartConfig.js";
 import { compileExpression, EXPRESSION_MAX_LENGTH } from "./expr.js";
 import { castImportCell, DATE_ORDERS, IMPORT_COLUMN_TYPES } from "./imports.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // The transformation pipeline (ARCHITECTURE.md section 11.2, PRD DATA-08 to DATA-10, decision
 // D42): ordered steps that turn a dataset's rows into the rows its charts use. Every step is a
@@ -37,7 +38,8 @@ const columnNameSchema = z
   .string()
   .trim()
   .min(1, { error: "Enter a column name." })
-  .max(COLUMN_NAME_MAX_LENGTH, { error: `Use at most ${COLUMN_NAME_MAX_LENGTH} characters.` });
+  .max(COLUMN_NAME_MAX_LENGTH, { error: `Use at most ${COLUMN_NAME_MAX_LENGTH} characters.` })
+  .refine(isSavable, UNSAVABLE_TEXT);
 
 const distinct = (ids: readonly string[]) => new Set(ids).size === ids.length;
 
@@ -86,7 +88,7 @@ export const pipelineStepSchema = z.discriminatedUnion("type", [
     type: z.literal("computed"),
     id: stepIdSchema,
     name: columnNameSchema,
-    expression: z.string().max(EXPRESSION_MAX_LENGTH),
+    expression: z.string().max(EXPRESSION_MAX_LENGTH).refine(isSavable, UNSAVABLE_TEXT),
   }),
   z.strictObject({
     type: z.literal("groupBy"),

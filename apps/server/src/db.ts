@@ -14,7 +14,8 @@ export function createDb(databaseUrl: string): Db {
     // (PRD D22), so a lower limit here would refuse it early.
     connectionTimeoutMillis: 10_000,
   });
-  return new PrismaClient({ adapter });
+  // Without the arguments of a failed query, which can hold what people typed: errors are logged.
+  return new PrismaClient({ adapter, errorFormat: "minimal" });
 }
 
 /** A health check gives up after 4 s, so it answers within 5 s even when every connection is busy. */

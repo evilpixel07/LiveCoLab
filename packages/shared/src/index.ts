@@ -406,3 +406,4 @@ export {
   type ShareLinkSummary,
 } from "./shareLinks.js";
 export { filterProblem, filterRows } from "./chartFilters.js";
+export { isSavable, UNSAVABLE_TEXT } from "./text.js";

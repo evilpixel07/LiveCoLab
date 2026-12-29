@@ -1,6 +1,7 @@
 import { z } from "zod";
 import { chartTypeSchema } from "./charts.js";
 import { datasetColumnSchema } from "./realtime.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // Share links and embeds of one chart (COL-05, COL-06, PRD D61). Only admins manage them.
 
@@ -103,6 +104,7 @@ export const shareLinkCreateBodySchema = z
       .string()
       .trim()
       .max(SHARE_LINK_NAME_MAX_LENGTH, `Use at most ${SHARE_LINK_NAME_MAX_LENGTH} characters.`)
+      .refine(isSavable, UNSAVABLE_TEXT)
       .transform((name) => (name === "" ? null : name))
       .nullable()
       .default(null),

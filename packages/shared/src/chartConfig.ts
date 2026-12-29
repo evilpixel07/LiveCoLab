@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { CELL_TEXT_MAX_LENGTH, CHART_TYPES, chartTitleSchema, type ChartType } from "./charts.js";
+import { isSavable, UNSAVABLE_TEXT } from "./text.js";
 
 // The chart config schema (ARCHITECTURE.md section 4.1, PRD decision D27): what `charts.config`
 // may hold for each chart type, the `setField` paths that change it with a value schema for each,
@@ -7,7 +8,7 @@ import { CELL_TEXT_MAX_LENGTH, CHART_TYPES, chartTitleSchema, type ChartType } f
 // not in the config. Every key is optional; a renderer uses the default given beside it.
 
 /** Axis labels: at most 80 characters; empty clears the label. */
-export const axisLabelSchema = z.string().max(80);
+export const axisLabelSchema = z.string().max(80).refine(isSavable, UNSAVABLE_TEXT);
 
 /**
  * Color schemes: the DESIGN.md series palette in its order (`default`), or one of its colors on
@@ -49,9 +50,10 @@ export const MAX_SHARED_FILTERS = 20;
 /** Most values one `in` filter lists (PROPOSAL). */
 export const MAX_FILTER_VALUES = 100;
 
-const filterScalarSchema = z.union([z.string().max(CELL_TEXT_MAX_LENGTH), z.number(), z.boolean()]);
+const filterTextSchema = z.string().max(CELL_TEXT_MAX_LENGTH).refine(isSavable, UNSAVABLE_TEXT);
+const filterScalarSchema = z.union([filterTextSchema, z.number(), z.boolean()]);
 /** A bound for ordered comparisons: a number, or text such as an ISO 8601 date. */
-const filterBoundSchema = z.union([z.string().max(CELL_TEXT_MAX_LENGTH), z.number()]);
+const filterBoundSchema = z.union([filterTextSchema, z.number()]);
 
 /**
  * A filter condition on one column: the operators of the pipeline's `filter` step and of shared
@@ -77,7 +79,7 @@ export const filterConditionSchema = z.union([
   z.strictObject({
     columnId: columnIdSchema,
     op: z.literal("contains"),
-    value: z.string().min(1).max(CELL_TEXT_MAX_LENGTH),
+    value: filterTextSchema.min(1),
   }),
   z.strictObject({
     columnId: columnIdSchema,
