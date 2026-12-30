@@ -1,5 +1,7 @@
 /* Inter is bundled and served from our own origin (no font CDN), so a strict CSP holds. */
 @import "@fontsource-variable/inter";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/unbounded";
 @import "./tokens.css";
 @import "./base.css";
 @import "./shell.css";

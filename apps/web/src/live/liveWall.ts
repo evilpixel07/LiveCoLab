@@ -9,7 +9,7 @@ const REDUCED_MOTION = "(prefers-reduced-motion: reduce)";
 /** The value on a bar as tall as the wall. */
 const FULL_VALUE = 200;
 /** About how wide a name is, to put it on the left of a cursor that is near the right edge. */
-const nameRoom = (name: string) => Math.min(60 + 9 * name.length, 190);
+const nameRoom = (name: string) => Math.min(60 + 11 * name.length, 190);
 
 export interface LiveWall {
   /** The bars in play, for what the visitor types. */

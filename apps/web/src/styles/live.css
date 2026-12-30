@@ -27,7 +27,7 @@
   background: var(--color-live-bar);
   color: var(--color-text);
   font-size: 12px;
-  font-weight: 750;
+  font-weight: 800;
   font-variant-numeric: tabular-nums;
   text-align: center;
   will-change: transform;
@@ -89,13 +89,14 @@
   left: 16px;
   max-width: 160px;
   padding: 0 8px;
-  font-size: 12px;
+  font-size: 11px;
   overflow: hidden;
   border: 2px solid var(--color-text);
   border-radius: 4px 14px 14px;
   background: var(--person);
   color: var(--color-text);
-  font-weight: 750;
+  font-family: var(--font-live-display);
+  font-weight: 700;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
@@ -149,7 +150,7 @@
 
   .live-name {
     padding: 4px 12px;
-    font-size: 16px;
+    font-size: 14px;
     line-height: 22px;
   }
 }

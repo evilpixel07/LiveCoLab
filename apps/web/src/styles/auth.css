@@ -17,6 +17,8 @@
 .auth-live {
   --control-height: 52px;
   --radius-control: 14px;
+  --font-sans: var(--font-live-text);
+  font-family: var(--font-sans);
   position: relative;
   display: flex;
   flex-direction: column;
@@ -37,6 +39,9 @@
 }
 
 .auth-sheet .auth-wordmark {
+  font-family: var(--font-live-display);
+  font-weight: 700;
+  letter-spacing: -0.03em;
   align-self: flex-start;
 }
 
@@ -141,10 +146,11 @@
 
 .live-headline {
   grid-column: 1 / -1;
-  font-size: clamp(32px, 9.4vw, 56px);
-  line-height: 1;
-  font-weight: 850;
-  letter-spacing: -0.04em;
+  font-family: var(--font-live-display);
+  font-size: clamp(24px, 7.2vw, 44px);
+  line-height: 1.05;
+  font-weight: 800;
+  letter-spacing: -0.05em;
 }
 
 /* Room for a sheet's rounded corners at the foot. */
@@ -187,9 +193,8 @@
 
   .live-headline {
     max-width: 8em;
-    font-size: clamp(64px, min(8.6vw, 15vh), 148px);
-    line-height: 0.9;
-    letter-spacing: -0.045em;
+    font-size: clamp(46px, min(6.2vw, 11vh), 108px);
+    line-height: 0.98;
   }
 
   .live-line {

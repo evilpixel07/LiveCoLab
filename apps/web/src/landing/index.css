@@ -1,5 +1,6 @@
 /* The landing page's own stylesheet; the app's screens never load it. */
-@import "@fontsource-variable/inter";
+@import "@fontsource-variable/figtree";
+@import "@fontsource-variable/unbounded";
 @import "../styles/tokens.css";
 @import "../styles/base.css";
 @import "../styles/live.css";
@@ -8,6 +9,7 @@
   --landing-gutter: 20px;
   --landing-header: 64px;
   --control-height: var(--touch-target);
+  --font-sans: var(--font-live-text);
 
   background: var(--color-live-wall);
   color: var(--color-text);
@@ -89,7 +91,9 @@ html:has(.landing) {
 }
 
 .landing-wordmark {
-  font-size: 18px;
+  font-family: var(--font-live-display);
+  font-size: 16px;
+  letter-spacing: -0.03em;
 }
 
 .landing-link {
@@ -271,18 +275,20 @@ html:has(.landing) {
 
 .landing h1 {
   max-width: 9em;
-  font-size: clamp(48px, 15.2vw, 104px);
-  line-height: 0.92;
-  font-weight: 850;
-  letter-spacing: -0.045em;
+  font-family: var(--font-live-display);
+  font-size: clamp(32px, 10.9vw, 76px);
+  line-height: 0.98;
+  font-weight: 800;
+  letter-spacing: -0.05em;
   text-wrap: balance;
 }
 
 .landing h2 {
-  font-size: clamp(42px, 5.4vw, 84px);
-  line-height: 0.95;
-  font-weight: 850;
-  letter-spacing: -0.04em;
+  font-family: var(--font-live-display);
+  font-size: clamp(30px, 3.9vw, 60px);
+  line-height: 1;
+  font-weight: 800;
+  letter-spacing: -0.05em;
 }
 
 .landing h3 {
@@ -583,7 +589,9 @@ html:has(.landing) {
   border: 2px solid var(--color-text);
   border-radius: 4px 14px 14px;
   color: var(--color-text);
-  font-weight: 750;
+  font-family: var(--font-live-display);
+  font-size: 0.86em;
+  font-weight: 700;
 }
 
 .scene-mira {
@@ -648,8 +656,8 @@ html:has(.landing) {
 
   .landing h1 {
     max-width: none;
-    font-size: min(9vw, 21svh);
-    line-height: 0.88;
+    font-size: min(7.2vw, 16svh);
+    line-height: 0.96;
   }
 
   .landing-pitch {
