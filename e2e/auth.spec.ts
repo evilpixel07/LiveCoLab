@@ -66,7 +66,7 @@ test.describe("sign-in and registration at 1440 px", () => {
     const menu = page.getByRole("button", { name: "Account menu" });
     await menu.click();
     await expect(menu).toHaveAttribute("aria-expanded", "true");
-    await expect(page.getByText("Ada Lovelace")).toBeVisible();
+    await expect(page.locator(".auth-top").getByText("Ada Lovelace")).toBeVisible();
     await expect(page.getByText(email)).toBeVisible();
     await page.getByRole("button", { name: "Sign out" }).click();
     await expect(page).toHaveURL(/\/signin$/);

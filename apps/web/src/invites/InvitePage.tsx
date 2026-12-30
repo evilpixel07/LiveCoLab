@@ -1,12 +1,11 @@
-import { APP_NAME } from "@livecolab/shared";
 import { useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import { Link, Navigate, useNavigate, useParams } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { LiveLayout } from "../auth/LiveLayout";
 import { AlertIcon } from "../components/icons";
 import { EmptyState, FailedState, LoadingSkeleton } from "../components/states";
 import { getJson, postJson } from "../lib/api";
-import { AccountMenu } from "../shell/AccountMenu";
 import { workspacePath } from "../workspace/api";
 import {
   ROLE_LABELS,
@@ -28,34 +27,47 @@ type LoadState =
   | { kind: "rate-limited" }
   | { kind: "failed" };
 
-function InviteLayout({ children }: { children: ReactNode }) {
+function InviteLayout({
+  headline,
+  line,
+  busy,
+  refusals,
+  children,
+}: {
+  headline: string;
+  line: string;
+  busy?: boolean;
+  refusals?: number;
+  children: ReactNode;
+}) {
+  const { user } = useAuth();
   return (
-    <main className="auth-page">
-      <div className="standalone-header">
-        <AccountMenu />
-      </div>
-      <Link to="/" reloadDocument className="auth-wordmark">
-        {APP_NAME}
-      </Link>
+    <LiveLayout
+      labelledBy="invite-title"
+      headline={headline}
+      line={line}
+      name={user?.displayName}
+      busy={busy}
+      refusals={refusals}
+      account
+    >
       {children}
-    </main>
+    </LiveLayout>
   );
 }
 
 function InviteInvalid() {
   return (
-    <InviteLayout>
-      <section className="auth-card" aria-labelledby="invite-title">
-        <h1 id="invite-title" className="page-title">
-          This invite is no longer valid
-        </h1>
-        <EmptyState
-          title="Ask for a new invite link"
-          action={<Link to="/w">Go to your workspaces</Link>}
-        >
-          The link has expired, was already used, or was revoked by a workspace admin.
-        </EmptyState>
-      </section>
+    <InviteLayout headline="That link is done." line="Whoever sent it can make you a new one.">
+      <h1 id="invite-title" className="page-title">
+        This invite is no longer valid
+      </h1>
+      <EmptyState
+        title="Ask for a new invite link"
+        action={<Link to="/w">Go to your workspaces</Link>}
+      >
+        The link has expired, was already used, or was revoked by a workspace admin.
+      </EmptyState>
     </InviteLayout>
   );
 }
@@ -74,6 +86,12 @@ function InviteDetails({
   const { setUser } = useAuth();
   const [joining, setJoining] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [refusals, setRefusals] = useState(0);
+
+  function refuse(message: string) {
+    setRefusals((count) => count + 1);
+    setError(message);
+  }
 
   async function join() {
     if (joining) return;
@@ -88,9 +106,9 @@ function InviteDetails({
       }
       if (status === 401) setUser(null);
       else if (status === 404) onInvalid();
-      else setError(status === 429 ? RATE_LIMITED : GENERIC_ERROR);
+      else refuse(status === 429 ? RATE_LIMITED : GENERIC_ERROR);
     } catch {
-      setError(NETWORK_ERROR);
+      refuse(NETWORK_ERROR);
     } finally {
       setJoining(false);
     }
@@ -98,47 +116,50 @@ function InviteDetails({
 
   const role = ROLE_LABELS[invite.role];
   return (
-    <InviteLayout>
-      <section className="auth-card" aria-labelledby="invite-title">
-        <h1 id="invite-title" className="page-title">
-          Join {invite.workspaceName}
-        </h1>
-        {invite.memberRole === null ? (
-          <>
-            <p>
-              You’re invited to join this workspace as <strong>{role}</strong>.
-            </p>
-            {error === null ? null : (
-              <div className="form-error" role="alert">
-                <AlertIcon />
-                <p>{error}</p>
-              </div>
-            )}
-            <button
-              type="button"
-              className="button button-primary auth-submit"
-              aria-disabled={joining || undefined}
-              onClick={join}
-            >
-              {joining ? "Joining workspace…" : "Join workspace"}
-            </button>
-          </>
-        ) : (
-          <>
-            <p>
-              You’re already a member of this workspace as{" "}
-              <strong>{ROLE_LABELS[invite.memberRole]}</strong>. The invite is for {role} and
-              doesn’t change your role.
-            </p>
-            <Link
-              className="button button-primary auth-submit"
-              to={workspacePath(invite.workspaceId)}
-            >
-              Open workspace
-            </Link>
-          </>
-        )}
-      </section>
+    <InviteLayout
+      headline={invite.memberRole === null ? "Your spot is ready." : "You’re already in."}
+      line="That yellow cursor is you."
+      busy={joining}
+      refusals={refusals}
+    >
+      <h1 id="invite-title" className="page-title">
+        Join {invite.workspaceName}
+      </h1>
+      {invite.memberRole === null ? (
+        <>
+          <p>
+            You’re invited to join this workspace as <strong>{role}</strong>.
+          </p>
+          {error === null ? null : (
+            <div className="form-error" role="alert">
+              <AlertIcon />
+              <p>{error}</p>
+            </div>
+          )}
+          <button
+            type="button"
+            className="button button-primary auth-submit"
+            aria-disabled={joining || undefined}
+            onClick={join}
+          >
+            {joining ? "Joining workspace…" : "Join workspace"}
+          </button>
+        </>
+      ) : (
+        <>
+          <p>
+            You’re already a member of this workspace as{" "}
+            <strong>{ROLE_LABELS[invite.memberRole]}</strong>. The invite is for {role} and doesn’t
+            change your role.
+          </p>
+          <Link
+            className="button button-primary auth-submit"
+            to={workspacePath(invite.workspaceId)}
+          >
+            Open workspace
+          </Link>
+        </>
+      )}
     </InviteLayout>
   );
 }

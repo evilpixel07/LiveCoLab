@@ -39,6 +39,11 @@ test.describe("workspaces at 1440 px", () => {
     await expect(name).toBeFocused();
     expect(createRequests).toEqual([]);
 
+    // The page behind the form is live: the cursor has the visitor's name, and typing paints bars.
+    await expect(page.locator('.live-cursor[data-owner="you"]')).toHaveText("Grace Hopper");
+    await name.pressSequentially("Res");
+    await expect(page.locator('.live-bar[data-owner="you"]').first()).toBeVisible();
+
     await name.fill("  Research team  ");
     await expect(name).not.toHaveAttribute("aria-invalid", "true");
     await page.getByRole("button", { name: "Create workspace" }).click();
@@ -48,6 +53,9 @@ test.describe("workspaces at 1440 px", () => {
     const overview = page.url();
     await expect(page.getByRole("heading", { level: 1, name: "Charts" })).toBeVisible();
     await expect(page.getByRole("banner")).toContainText("Research team");
+    // Inside, the app keeps its own quiet look.
+    await expect(page.locator(".live-wall")).toHaveCount(0);
+    await expect(page.locator("body")).toHaveCSS("font-family", /^"Inter Variable"/);
     await expect(page.getByRole("heading", { level: 2, name: "No charts yet" })).toBeVisible();
     await expectNoAxeViolations(page);
 

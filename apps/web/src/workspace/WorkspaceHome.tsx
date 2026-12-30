@@ -1,12 +1,12 @@
-import { APP_NAME, workspaceNameSchema } from "@livecolab/shared";
+import { workspaceNameSchema } from "@livecolab/shared";
 import { useEffect, useRef, useState } from "react";
 import type { FormEvent } from "react";
-import { Link, Navigate, useNavigate } from "react-router";
+import { Navigate, useNavigate } from "react-router";
 import { useAuth } from "../auth/AuthContext";
+import { LiveLayout } from "../auth/LiveLayout";
 import { AlertIcon } from "../components/icons";
 import { FailedState, LoadingSkeleton } from "../components/states";
 import { getJson, postJson } from "../lib/api";
-import { AccountMenu } from "../shell/AccountMenu";
 import { parseWorkspace, parseWorkspaces, workspacePath } from "./api";
 import type { Workspace } from "./api";
 
@@ -26,10 +26,12 @@ function serverNameError(body: unknown): string | undefined {
   return typeof message === "string" ? message : undefined;
 }
 
-/** The create-workspace screen: one centered form, like sign-in. */
+/** The create-workspace screen: one form in front of the live wall, like sign-in. */
 function CreateWorkspacePage() {
   const navigate = useNavigate();
-  const { setUser } = useAuth();
+  const { user, setUser } = useAuth();
+  const [keys, setKeys] = useState(0);
+  const [refusals, setRefusals] = useState(0);
   const [name, setName] = useState("");
   const [error, setError] = useState<string | undefined>(undefined);
   const [formError, setFormError] = useState<string | null>(null);
@@ -37,8 +39,14 @@ function CreateWorkspacePage() {
   const input = useRef<HTMLInputElement>(null);
 
   function showError(message: string) {
+    setRefusals((count) => count + 1);
     setError(message);
     input.current?.focus();
+  }
+
+  function refuse(message: string) {
+    setRefusals((count) => count + 1);
+    setFormError(message);
   }
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -65,9 +73,9 @@ function CreateWorkspacePage() {
       }
       const fromServer = serverNameError(body);
       if (fromServer !== undefined) showError(fromServer);
-      else setFormError(GENERIC_ERROR);
+      else refuse(GENERIC_ERROR);
     } catch {
-      setFormError(NETWORK_ERROR);
+      refuse(NETWORK_ERROR);
     } finally {
       setSubmitting(false);
     }
@@ -75,67 +83,69 @@ function CreateWorkspacePage() {
 
   const errorId = error === undefined ? undefined : "name-error";
   return (
-    <main className="auth-page">
-      <div className="standalone-header">
-        <AccountMenu />
-      </div>
-      <Link to="/" reloadDocument className="auth-wordmark">
-        {APP_NAME}
-      </Link>
-      <section className="auth-card" aria-labelledby="create-workspace-title">
-        <h1 id="create-workspace-title" className="page-title">
-          Create your workspace
-        </h1>
-        <p className="auth-switch">Charts, datasets, and members live in a workspace.</p>
-        <form className="auth-form" noValidate onSubmit={submit}>
-          {formError === null ? null : (
-            <div className="form-error" role="alert">
-              <AlertIcon />
-              <p>{formError}</p>
-            </div>
-          )}
-          <div className="field">
-            <label className="field-label" htmlFor="name">
-              Workspace name
-            </label>
-            <input
-              ref={input}
-              id="name"
-              name="name"
-              className="field-input"
-              type="text"
-              autoComplete="off"
-              value={name}
-              aria-invalid={error === undefined ? undefined : true}
-              aria-describedby={["name-hint", errorId].filter(Boolean).join(" ")}
-              onChange={(event) => {
-                setName(event.target.value);
-                if (error !== undefined) setError(checkWorkspaceName(event.target.value));
-              }}
-              onBlur={() => {
-                if (name !== "") setError(checkWorkspaceName(name));
-              }}
-            />
-            <p id="name-hint" className="field-hint meta">
-              Shown to everyone in the workspace. Up to 80 characters.
-            </p>
-            {errorId === undefined ? null : (
-              <p id={errorId} className="field-error">
-                <AlertIcon small />
-                <span>{error}</span>
-              </p>
-            )}
+    <LiveLayout
+      labelledBy="create-workspace-title"
+      headline="Give it a name."
+      line="Every letter you type paints a bar."
+      name={user?.displayName}
+      keys={keys}
+      busy={submitting}
+      refusals={refusals}
+      account
+    >
+      <h1 id="create-workspace-title" className="page-title">
+        Create your workspace
+      </h1>
+      <p className="auth-switch">Charts, datasets, and members live in a workspace.</p>
+      <form className="auth-form" noValidate onSubmit={submit}>
+        {formError === null ? null : (
+          <div className="form-error" role="alert">
+            <AlertIcon />
+            <p>{formError}</p>
           </div>
-          <button
-            type="submit"
-            className="button button-primary auth-submit"
-            aria-disabled={submitting || undefined}
-          >
-            {submitting ? "Creating workspace…" : "Create workspace"}
-          </button>
-        </form>
-      </section>
-    </main>
+        )}
+        <div className="field">
+          <label className="field-label" htmlFor="name">
+            Workspace name
+          </label>
+          <input
+            ref={input}
+            id="name"
+            name="name"
+            className="field-input"
+            type="text"
+            autoComplete="off"
+            value={name}
+            aria-invalid={error === undefined ? undefined : true}
+            aria-describedby={["name-hint", errorId].filter(Boolean).join(" ")}
+            onChange={(event) => {
+              setName(event.target.value);
+              setKeys((count) => count + 1);
+              if (error !== undefined) setError(checkWorkspaceName(event.target.value));
+            }}
+            onBlur={() => {
+              if (name !== "") setError(checkWorkspaceName(name));
+            }}
+          />
+          <p id="name-hint" className="field-hint meta">
+            Shown to everyone in the workspace. Up to 80 characters.
+          </p>
+          {errorId === undefined ? null : (
+            <p id={errorId} className="field-error">
+              <AlertIcon small />
+              <span>{error}</span>
+            </p>
+          )}
+        </div>
+        <button
+          type="submit"
+          className="button button-primary auth-submit"
+          aria-disabled={submitting || undefined}
+        >
+          {submitting ? "Creating workspace…" : "Create workspace"}
+        </button>
+      </form>
+    </LiveLayout>
   );
 }
 

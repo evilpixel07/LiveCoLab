@@ -1,18 +1,6 @@
-/* Screens with one centered card: invites, creating a workspace, and a demo that did not open. */
-.auth-page {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  justify-content: center;
-  gap: var(--space-6);
-  min-height: 100vh;
-  padding: var(--space-8) var(--space-4);
-}
-
 /*
- * Sign-in and registration: the form on a sheet, in front of a live wall of bars. The owner asked
- * for these two screens to leave the app's quiet look behind (PRD D77).
+ * The screens outside a workspace: a sheet in front of a live wall of bars (auth/LiveLayout.tsx).
+ * The owner asked for them to leave the app's quiet look behind (PRD D77, D81).
  */
 .auth-live {
   --control-height: 52px;
@@ -38,11 +26,17 @@
   background: var(--color-surface);
 }
 
+.auth-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-4);
+}
+
 .auth-sheet .auth-wordmark {
   font-family: var(--font-live-display);
   font-weight: 700;
   letter-spacing: -0.03em;
-  align-self: flex-start;
 }
 
 .auth-sheet .page-title {
@@ -218,13 +212,6 @@
   }
 }
 
-/* The account menu on signed-in standalone screens, such as creating a workspace. */
-.standalone-header {
-  position: absolute;
-  top: var(--space-3);
-  right: var(--space-4);
-}
-
 .auth-wordmark {
   font-size: var(--text-panel-title-size);
   line-height: var(--text-panel-title-line);
@@ -235,18 +222,6 @@
 
 .auth-wordmark:hover {
   color: var(--color-primary-hover);
-}
-
-.auth-card {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-6);
-  width: 100%;
-  max-width: 400px;
-  padding: var(--space-8) var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
-  background: var(--color-surface);
 }
 
 .auth-form {

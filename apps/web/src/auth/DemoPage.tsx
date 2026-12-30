@@ -1,8 +1,8 @@
-import { APP_NAME } from "@livecolab/shared";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { Link, Navigate } from "react-router";
 import { AlertIcon } from "../components/icons";
 import { LoadingSkeleton } from "../components/states";
+import { LiveLayout } from "./LiveLayout";
 import { WORKSPACES_PATH, useAuth } from "./AuthContext";
 import { startDemo } from "./session";
 
@@ -53,29 +53,28 @@ export function DemoPage() {
     );
   }
   return (
-    <main className="auth-page">
-      <Link to="/" reloadDocument className="auth-wordmark">
-        {APP_NAME}
-      </Link>
-      <section className="auth-card" aria-labelledby="demo-title">
-        <h1 id="demo-title" className="page-title">
-          The demo did not open
-        </h1>
-        <div className="form-error" role="alert">
-          <AlertIcon />
-          <p>{error}</p>
-        </div>
-        <button
-          type="button"
-          className="button button-primary auth-submit"
-          onClick={() => void open()}
-        >
-          Try again
-        </button>
-        <p className="auth-switch">
-          <Link to="/register">Create an account</Link>
-        </p>
-      </section>
-    </main>
+    <LiveLayout
+      labelledBy="demo-title"
+      headline="So close."
+      line="The bars still work. Give them a push."
+    >
+      <h1 id="demo-title" className="page-title">
+        The demo did not open
+      </h1>
+      <div className="form-error" role="alert">
+        <AlertIcon />
+        <p>{error}</p>
+      </div>
+      <button
+        type="button"
+        className="button button-primary auth-submit"
+        onClick={() => void open()}
+      >
+        Try again
+      </button>
+      <p className="auth-switch">
+        <Link to="/register">Create an account</Link>
+      </p>
+    </LiveLayout>
   );
 }
