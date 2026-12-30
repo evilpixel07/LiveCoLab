@@ -29,6 +29,14 @@
   --color-series-raspberry: #b72d68;
   --color-series-blue: #2563a6;
 
+  /* The live picture on sign-in and registration: the wall, and a color for each person */
+  --color-live-wall: #4f46c8;
+  --color-live-bar: #6a61dc;
+  --color-live-mira: #ff7ab0;
+  --color-live-dev: #2fd9c5;
+  --color-live-ada: #ff9352;
+  --color-live-you: #ffdc3d;
+
   /* Typography: Inter, then the platform sans-serif */
   --font-sans:
     "Inter Variable", Inter, system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial,

@@ -232,31 +232,53 @@ test.describe("sign-in and registration at 1440 px", () => {
     }
   });
 
-  test("shows the chart beside the form on wide screens only, and plays its intro once", async ({
-    page,
-  }) => {
+  test("puts the visitor's name on their cursor and paints bars as they type", async ({ page }) => {
+    await page.goto("/register");
+    const mine = page.locator('.live-bar[data-owner="you"]');
+    await expect(page.locator('.live-cursor[data-owner="you"]')).toHaveText("You");
+    await page.getByLabel("Display name").pressSequentially("Grace");
+    await expect(page.locator('.live-cursor[data-owner="you"]')).toHaveText("Grace");
+    await expect.poll(() => mine.count()).toBeGreaterThan(1);
+  });
+
+  test("lets the pointer redraw the bars, and pauses the scripted people", async ({ page }) => {
     await page.goto("/signin");
-    const caption = page.getByText("Everyone sees the chart follow.");
-    await expect(caption).toBeVisible();
-    await expect(page.locator(".auth-art-intro")).toHaveCount(1);
-    await page.getByRole("link", { name: "Create an account" }).click();
-    await expect(
-      page.getByRole("heading", { level: 1, name: "Create your account" }),
-    ).toBeVisible();
-    await expect(page.locator(".auth-art-intro")).toHaveCount(0);
+    const wall = page.locator(".live-wall");
+    const people = page.locator('.live-cursor:not([data-owner="you"])');
+    const places = () =>
+      people.evaluateAll((nodes) => nodes.map((node) => (node as HTMLElement).style.transform));
+    const before = await places();
+    await expect.poll(places).not.toEqual(before);
+
+    await page.getByRole("button", { name: "Pause the picture" }).click();
+    await expect(page.getByRole("button", { name: "Play the picture" })).toBeVisible();
+    const paused = await places();
+    const box = await wall.boundingBox();
+    if (box === null) throw new Error("The wall is not shown.");
+    await page.mouse.move(box.x + box.width * 0.8, box.y + box.height * 0.1);
+    // 90% of the way up, on a wall that reads 200 at the top.
+    const bar = page.locator(".live-bar").nth(19);
+    await expect(bar).toHaveAttribute("data-owner", "you");
+    await expect(bar).toHaveText("180");
+    expect(await places()).toEqual(paused);
+  });
+
+  test("stands still with reduced motion, and fits a phone", async ({ page }) => {
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.goto("/register");
+    const wall = page.locator(".live-wall");
+    await expect(page.locator('.live-bar[data-owner="mira"]')).toHaveCount(1);
+    await expect(page.getByRole("button", { name: "Pause the picture" })).toBeHidden();
+    const before = await wall.innerHTML();
+    await page.waitForTimeout(700);
+    expect(await wall.innerHTML()).toBe(before);
 
     await page.setViewportSize({ width: 360, height: 740 });
-    await expect(caption).toBeHidden();
+    await expect(page.getByLabel("Email")).toBeInViewport();
     expect(
       await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
     ).toBeLessThanOrEqual(0);
-
-    // With reduced motion nothing is animated.
-    await page.emulateMedia({ reducedMotion: "reduce" });
-    await page.setViewportSize({ width: 1440, height: 900 });
-    await page.goto("/signin");
-    await expect(caption).toBeVisible();
-    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+    await expectNoAxeViolations(page);
   });
 
   test("can be completed with the keyboard only", async ({ page }) => {
