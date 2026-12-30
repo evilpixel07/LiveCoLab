@@ -33,26 +33,24 @@ test("the built app renders under the strict CSP without violations", async ({ p
     ).toEqual([]);
   }
 
+  /** The self-hosted fonts that the page uses and that arrived, so were not blocked. */
+  const loadedFonts = () =>
+    page.evaluate(async () => {
+      await document.fonts.ready;
+      const loaded = [...document.fonts].filter(({ status }) => status === "loaded");
+      return [...new Set(loaded.map(({ family }) => family.replaceAll('"', "")))].sort();
+    });
+  const LIVE_FONTS = ["Figtree Variable", "Unbounded Variable"];
+
   await visit("/", "Build charts together, in real time.");
+  expect(await loadedFonts()).toEqual(LIVE_FONTS);
   await visit(sharedWorkspacePath(), "Charts");
+  expect(await loadedFonts()).toEqual(["Inter Variable"]);
   await page.context().clearCookies();
   await visit("/signin", "Sign in");
   await visit("/register", "Create your account");
+  expect(await loadedFonts()).toEqual(LIVE_FONTS);
 
-  // Styles applied and the self-hosted font loaded, so neither was blocked.
-  expect(
-    await page.evaluate(async () => {
-      await document.fonts.ready;
-      let loaded = false;
-      document.fonts.forEach((face) => {
-        if (face.family.includes("Inter Variable") && face.status === "loaded") loaded = true;
-      });
-      return loaded;
-    }),
-  ).toBe(true);
-  expect(
-    await page.evaluate(() => getComputedStyle(document.body).fontFamily.includes("Inter")),
-  ).toBe(true);
   expect(consoleErrors).toEqual([]);
 });
 
