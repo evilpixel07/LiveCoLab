@@ -43,6 +43,8 @@ function landingPage(): Plugin {
 export default defineConfig({
   plugins: [react(), landingPage()],
   build: {
+    // Fonts stay files: the content security policy refuses them inside a stylesheet.
+    assetsInlineLimit: (file) => (file.endsWith(".woff2") ? false : undefined),
     rolldownOptions: {
       input: { index: webPath("index.html"), landing: webPath("landing.html") },
     },
