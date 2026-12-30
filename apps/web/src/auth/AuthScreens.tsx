@@ -2,8 +2,9 @@ import { APP_NAME } from "@livecolab/shared";
 import { useRef, useState } from "react";
 import type { FormEvent, ReactNode } from "react";
 import { Link, Navigate, useSearchParams } from "react-router";
-import { AlertIcon } from "../components/icons";
+import { AlertIcon, CheckIcon } from "../components/icons";
 import { returnPath, withNext } from "../invites/api";
+import { AuthArt } from "./AuthArt";
 import { WORKSPACES_PATH, useAuth } from "./AuthContext";
 import { startSession } from "./session";
 import { checkDisplayName, checkEmail, checkPassword } from "./validation";
@@ -17,6 +18,8 @@ interface FieldSpec<K extends string> {
   type: "email" | "password" | "text";
   autoComplete: string;
   hint?: string;
+  /** Ticks the hint once the value passes `check`. */
+  tickHint?: boolean;
   check: (value: string) => string | undefined;
 }
 
@@ -57,9 +60,9 @@ function serverMessage(body: unknown): string | undefined {
 }
 
 /**
- * One centered form with persistent labels, inline errors, and one primary action. Fields are
- * checked on submit and again as they change once they show an error; server `fields` errors
- * appear next to the same fields.
+ * One form with persistent labels, inline errors, and one primary action, beside a picture of the
+ * product on wide screens. Fields are checked on submit and again as they change once they show an
+ * error; server `fields` errors appear next to the same fields.
  */
 function AuthForm<K extends string>({
   title,
@@ -83,6 +86,7 @@ function AuthForm<K extends string>({
   const [errors, setErrors] = useState<Errors<K>>({});
   const [formError, setFormError] = useState<string | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [passwordShown, setPasswordShown] = useState(false);
   const inputs = useRef(new Map<K, HTMLInputElement>());
   const returnTo = useInviteReturnPath();
 
@@ -124,6 +128,8 @@ function AuthForm<K extends string>({
       return;
     }
     setErrors({});
+    // Browsers offer to save a password only from a password field.
+    setPasswordShown(false);
     setSubmitting(true);
     try {
       const {
@@ -153,80 +159,113 @@ function AuthForm<K extends string>({
   }
 
   return (
-    <main className="auth-page">
-      <Link to="/" reloadDocument className="auth-wordmark">
-        {APP_NAME}
-      </Link>
-      <section className="auth-card" aria-labelledby="auth-title">
-        <h1 id="auth-title" className="page-title">
-          {title}
-        </h1>
-        {returnTo === null ? null : (
-          <p className="auth-switch">Sign in or create an account to accept your invite.</p>
-        )}
-        {sessionNotice === null || sessionNotice === undefined ? null : (
-          <div className="notice-warning" role="status">
-            <AlertIcon />
-            <p>{sessionNotice}</p>
-          </div>
-        )}
-        <form className="auth-form" noValidate onSubmit={submit}>
-          {formError === null ? null : (
-            <div className="form-error" role="alert">
+    <main className="auth-split">
+      <div className="auth-side">
+        <Link to="/" reloadDocument className="auth-wordmark">
+          {APP_NAME}
+        </Link>
+        <section className="auth-panel" aria-labelledby="auth-title">
+          <h1 id="auth-title" className="page-title">
+            {title}
+          </h1>
+          {returnTo === null ? null : (
+            <p className="auth-switch">Sign in or create an account to accept your invite.</p>
+          )}
+          {sessionNotice === null || sessionNotice === undefined ? null : (
+            <div className="notice-warning" role="status">
               <AlertIcon />
-              <p>{formError}</p>
+              <p>{sessionNotice}</p>
             </div>
           )}
-          {fields.map((field) => {
-            const error = errors[field.name];
-            const hintId = field.hint === undefined ? undefined : `${field.name}-hint`;
-            const errorId = error === undefined ? undefined : `${field.name}-error`;
-            const describedBy = [hintId, errorId].filter((id) => id !== undefined).join(" ");
-            return (
-              <div className="field" key={field.name}>
-                <label className="field-label" htmlFor={field.name}>
-                  {field.label}
-                </label>
-                <input
-                  ref={(element) => {
-                    if (element === null) inputs.current.delete(field.name);
-                    else inputs.current.set(field.name, element);
-                  }}
-                  id={field.name}
-                  name={field.name}
-                  className="field-input"
-                  type={field.type}
-                  autoComplete={field.autoComplete}
-                  value={values[field.name]}
-                  aria-invalid={error === undefined ? undefined : true}
-                  aria-describedby={describedBy === "" ? undefined : describedBy}
-                  onChange={(event) => change(field, event.target.value)}
-                  onBlur={() => blur(field)}
-                />
-                {hintId === undefined ? null : (
-                  <p id={hintId} className="field-hint meta">
-                    {field.hint}
-                  </p>
-                )}
-                {errorId === undefined ? null : (
-                  <p id={errorId} className="field-error">
-                    <AlertIcon small />
-                    <span>{error}</span>
-                  </p>
-                )}
+          <form className="auth-form" noValidate onSubmit={submit}>
+            {formError === null ? null : (
+              <div className="form-error" role="alert">
+                <AlertIcon />
+                <p>{formError}</p>
               </div>
-            );
-          })}
-          <button
-            type="submit"
-            className="button button-primary auth-submit"
-            aria-disabled={submitting || undefined}
-          >
-            {submitting ? busyLabel : submitLabel}
-          </button>
-        </form>
-        <p className="auth-switch">{footer}</p>
-      </section>
+            )}
+            {fields.map((field) => {
+              const error = errors[field.name];
+              const hintId = field.hint === undefined ? undefined : `${field.name}-hint`;
+              const errorId = error === undefined ? undefined : `${field.name}-error`;
+              const ticked =
+                field.tickHint === true && field.check(values[field.name]) === undefined;
+              const describedBy = [hintId, errorId].filter((id) => id !== undefined).join(" ");
+              return (
+                <div className="field" key={field.name}>
+                  <label className="field-label" htmlFor={field.name}>
+                    {field.label}
+                  </label>
+                  <div className="auth-control">
+                    <input
+                      ref={(element) => {
+                        if (element === null) inputs.current.delete(field.name);
+                        else inputs.current.set(field.name, element);
+                      }}
+                      id={field.name}
+                      name={field.name}
+                      className="field-input"
+                      type={field.type === "password" && passwordShown ? "text" : field.type}
+                      autoComplete={field.autoComplete}
+                      value={values[field.name]}
+                      aria-invalid={error === undefined ? undefined : true}
+                      aria-describedby={describedBy === "" ? undefined : describedBy}
+                      onChange={(event) => change(field, event.target.value)}
+                      onBlur={() => blur(field)}
+                    />
+                    {field.type === "password" ? (
+                      <button
+                        type="button"
+                        className="auth-reveal"
+                        aria-controls={field.name}
+                        onClick={() => setPasswordShown((shown) => !shown)}
+                      >
+                        {passwordShown ? "Hide" : "Show"}
+                        <span className="visually-hidden"> password</span>
+                      </button>
+                    ) : null}
+                  </div>
+                  {hintId === undefined ? null : (
+                    <p
+                      id={hintId}
+                      className={ticked ? "field-hint meta auth-hint-met" : "field-hint meta"}
+                    >
+                      {ticked ? <CheckIcon small /> : null}
+                      {field.hint}
+                    </p>
+                  )}
+                  {errorId === undefined ? null : (
+                    <p id={errorId} className="field-error">
+                      <AlertIcon small />
+                      <span>{error}</span>
+                    </p>
+                  )}
+                </div>
+              );
+            })}
+            <button
+              type="submit"
+              className="button button-primary auth-submit"
+              aria-disabled={submitting || undefined}
+            >
+              {submitting ? busyLabel : submitLabel}
+            </button>
+          </form>
+          <p className="auth-switch">{footer}</p>
+          {/* Someone sent here by an invite or a shared chart has somewhere to go already. */}
+          {returnTo === null ? (
+            <div className="auth-demo">
+              <Link to="/demo" className="button" aria-describedby="auth-demo-note">
+                Try the demo
+              </Link>
+              <p id="auth-demo-note" className="meta">
+                Opens a sample workspace. No account needed.
+              </p>
+            </div>
+          ) : null}
+        </section>
+      </div>
+      <AuthArt />
     </main>
   );
 }
@@ -270,6 +309,7 @@ const registerFields = [
     type: "password",
     autoComplete: "new-password",
     hint: "At least 8 characters.",
+    tickHint: true,
     check: checkPassword,
   },
 ] as const satisfies readonly FieldSpec<string>[];
@@ -285,8 +325,7 @@ export function SignInPage() {
       endpoint="/api/auth/login"
       footer={
         <>
-          New to {APP_NAME}? <Link to={withNext("/register", next)}>Create an account</Link> or{" "}
-          <Link to="/demo">try the demo</Link>
+          New to {APP_NAME}? <Link to={withNext("/register", next)}>Create an account</Link>
         </>
       }
     />

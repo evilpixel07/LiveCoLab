@@ -1,4 +1,4 @@
-/* Sign-in and registration: one centered white form on the light canvas. */
+/* Screens with one centered card: invites, creating a workspace, and a demo that did not open. */
 .auth-page {
   position: relative;
   display: flex;
@@ -8,6 +8,242 @@
   gap: var(--space-6);
   min-height: 100vh;
   padding: var(--space-8) var(--space-4);
+}
+
+/* Sign-in and registration: the form, beside a picture of the product on wide screens. */
+.auth-split {
+  --control-height: var(--touch-target);
+  display: grid;
+  min-height: 100vh;
+  background: var(--color-surface);
+}
+
+.auth-side {
+  display: flex;
+  flex-direction: column;
+  padding: var(--space-6) var(--space-4) var(--space-8);
+}
+
+.auth-side .auth-wordmark {
+  align-self: flex-start;
+}
+
+.auth-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-6);
+  width: 100%;
+  max-width: 376px;
+  margin: auto;
+  padding-top: var(--space-8);
+}
+
+.auth-control {
+  position: relative;
+  display: grid;
+}
+
+.auth-control .field-input {
+  min-width: 0;
+}
+
+.auth-control:has(.auth-reveal) .field-input {
+  padding-right: 72px;
+}
+
+/* Our own button does this, in every browser. */
+.auth-control .field-input::-ms-reveal {
+  display: none;
+}
+
+.auth-reveal {
+  position: absolute;
+  inset: 0 0 0 auto;
+  min-width: 60px;
+  padding: 0 var(--space-3);
+  border: 0;
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--color-primary);
+  font-weight: var(--font-weight-semibold);
+  cursor: pointer;
+}
+
+.auth-reveal:hover {
+  color: var(--color-primary-hover);
+  text-decoration: underline;
+}
+
+.auth-reveal:focus-visible {
+  outline-offset: calc(-2 * var(--focus-ring-width));
+}
+
+.auth-hint-met {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1);
+  color: var(--color-success);
+}
+
+.auth-demo {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding-top: var(--space-6);
+  border-top: 1px solid var(--color-border);
+}
+
+.auth-art {
+  display: none;
+}
+
+@media (min-width: 1024px) {
+  .auth-split {
+    grid-template-columns: minmax(440px, 5fr) 7fr;
+  }
+
+  .auth-side {
+    padding-inline: var(--space-8);
+  }
+
+  .auth-art {
+    position: sticky;
+    top: 0;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: var(--space-8);
+    height: 100vh;
+    padding: var(--space-8) clamp(var(--space-8), 6vw, 96px);
+    background: var(--color-surface-selected);
+  }
+}
+
+.auth-art-caption {
+  max-width: 22em;
+  font-size: var(--text-page-title-size);
+  line-height: var(--text-page-title-line);
+  font-weight: var(--font-weight-semibold);
+  text-wrap: balance;
+}
+
+.auth-art-chart {
+  width: 100%;
+  max-width: 720px;
+  min-height: 0;
+}
+
+.auth-art-note {
+  margin-top: calc(-1 * var(--space-4));
+  color: var(--color-text-muted);
+}
+
+.auth-art-grid {
+  stroke: var(--color-text-muted);
+  stroke-opacity: 0.2;
+}
+
+.auth-art-axis {
+  stroke: var(--color-text-muted);
+}
+
+.auth-art-label {
+  fill: var(--color-text-muted);
+  font-size: 15px;
+}
+
+.auth-art-bar {
+  fill: var(--color-primary);
+}
+
+.auth-art-cell {
+  fill: var(--color-surface);
+  stroke: var(--color-border);
+}
+
+.auth-art-cell-edited {
+  fill: none;
+  stroke: var(--color-series-teal);
+  stroke-width: 3;
+}
+
+.auth-art-value {
+  fill: var(--color-text);
+  font-size: 17px;
+  font-variant-numeric: tabular-nums;
+}
+
+.auth-art-value-before {
+  opacity: 0;
+}
+
+.auth-art-mira {
+  fill: var(--color-series-raspberry);
+}
+
+.auth-art-dev {
+  fill: var(--color-series-teal);
+}
+
+.auth-art-pointer {
+  stroke: var(--color-surface);
+  stroke-width: 1.5;
+}
+
+.auth-art-name {
+  fill: var(--color-on-primary);
+  font-size: 15px;
+  font-weight: var(--font-weight-semibold);
+}
+
+/* Once per page load: Dev's cursor reaches March's cell, its value changes, and its bar follows. */
+@media (prefers-reduced-motion: no-preference) {
+  .auth-art-intro .auth-art-dev {
+    animation: auth-art-arrive 700ms 400ms cubic-bezier(0.3, 0, 0.1, 1) backwards;
+  }
+
+  .auth-art-intro .auth-art-cell-edited {
+    animation: auth-art-appear 150ms 1100ms backwards;
+  }
+
+  .auth-art-intro .auth-art-value-after {
+    animation: auth-art-appear 1ms 1500ms backwards;
+  }
+
+  .auth-art-intro .auth-art-value-before {
+    animation: auth-art-leave 1ms 1500ms backwards;
+  }
+
+  .auth-art-intro .auth-art-bar-march {
+    transform-box: fill-box;
+    transform-origin: bottom;
+    animation: auth-art-grow 500ms 1600ms cubic-bezier(0.2, 0, 0, 1) backwards;
+  }
+}
+
+@keyframes auth-art-arrive {
+  from {
+    transform: translate(90px, -190px);
+  }
+}
+
+@keyframes auth-art-appear {
+  from {
+    opacity: 0;
+  }
+}
+
+@keyframes auth-art-leave {
+  from {
+    opacity: 1;
+  }
+}
+
+/* From 90 visits to 170. */
+@keyframes auth-art-grow {
+  from {
+    transform: scaleY(0.5294);
+  }
 }
 
 /* The account menu on signed-in standalone screens, such as creating a workspace. */

@@ -199,6 +199,66 @@ test.describe("sign-in and registration at 1440 px", () => {
     await expectNoAxeViolations(page);
   });
 
+  test("shows and hides the password, and ticks its hint once it is long enough", async ({
+    page,
+  }) => {
+    await page.goto("/register");
+    const password = page.getByLabel("Password");
+    const hint = page.getByText("At least 8 characters.");
+    await password.fill("7-chars");
+    await expect(hint.locator("svg")).toHaveCount(0);
+    await password.fill("8 chars!");
+    await expect(hint.locator("svg")).toHaveCount(1);
+
+    await expect(password).toHaveAttribute("type", "password");
+    await page.getByRole("button", { name: "Show password" }).click();
+    await expect(password).toHaveAttribute("type", "text");
+    await expect(password).toHaveValue("8 chars!");
+    await expectNoAxeViolations(page);
+    await page.getByRole("button", { name: "Hide password" }).click();
+    await expect(password).toHaveAttribute("type", "password");
+  });
+
+  test("offers the demo on both screens, but not to someone with an invite", async ({ page }) => {
+    const demo = page.getByRole("link", { name: "Try the demo" });
+    for (const path of ["/signin", "/register"]) {
+      await page.goto(path);
+      await expect(demo).toHaveAttribute("href", "/demo");
+      await page.goto(`${path}?next=/invite/${"a".repeat(43)}`);
+      await expect(
+        page.getByText("Sign in or create an account to accept your invite."),
+      ).toBeVisible();
+      await expect(demo).toHaveCount(0);
+    }
+  });
+
+  test("shows the chart beside the form on wide screens only, and plays its intro once", async ({
+    page,
+  }) => {
+    await page.goto("/signin");
+    const caption = page.getByText("Everyone sees the chart follow.");
+    await expect(caption).toBeVisible();
+    await expect(page.locator(".auth-art-intro")).toHaveCount(1);
+    await page.getByRole("link", { name: "Create an account" }).click();
+    await expect(
+      page.getByRole("heading", { level: 1, name: "Create your account" }),
+    ).toBeVisible();
+    await expect(page.locator(".auth-art-intro")).toHaveCount(0);
+
+    await page.setViewportSize({ width: 360, height: 740 });
+    await expect(caption).toBeHidden();
+    expect(
+      await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth),
+    ).toBeLessThanOrEqual(0);
+
+    // With reduced motion nothing is animated.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    await page.setViewportSize({ width: 1440, height: 900 });
+    await page.goto("/signin");
+    await expect(caption).toBeVisible();
+    expect(await page.evaluate(() => document.getAnimations().length)).toBe(0);
+  });
+
   test("can be completed with the keyboard only", async ({ page }) => {
     const email = uniqueEmail("keyboard");
     const password = "typed on the keyboard";
@@ -216,6 +276,8 @@ test.describe("sign-in and registration at 1440 px", () => {
     await page.keyboard.press("Tab");
     await expect(page.getByLabel("Password")).toBeFocused();
     await page.keyboard.type(password);
+    await page.keyboard.press("Tab");
+    await expectVisibleFocusRing(page.getByRole("button", { name: "Show password" }));
     await page.keyboard.press("Tab");
     await expectVisibleFocusRing(page.getByRole("button", { name: "Create account" }));
     await page.keyboard.press("Enter");
