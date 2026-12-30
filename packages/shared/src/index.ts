@@ -20,7 +20,6 @@ export {
   OPEN_METEO_LABELS,
   OPEN_METEO_MAX_RANGE_DAYS,
   OPEN_METEO_PLACE_MAX_LENGTH,
-  OPEN_METEO_RECENT_DAYS,
   frankfurterParamsSchema,
   openMeteoParamsSchema,
   type FrankfurterParams,

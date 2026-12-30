@@ -52,6 +52,9 @@ export function failureMessage(code: ApiFailureCode, limits: FetchLimits, status
     case "too_large":
       return `The provider’s response is larger than ${limits.maxBytes / (1024 * 1024)} MB.`;
     case "http_error":
+      if (status === 429) {
+        return "The provider is getting too many requests from this server’s network. Try again later.";
+      }
       return `The provider answered with an error (HTTP ${status ?? "error"}).`;
     case "redirect_refused":
       return "The provider redirected to another site, which is not allowed.";

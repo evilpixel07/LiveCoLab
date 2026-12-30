@@ -144,8 +144,6 @@ export const OPEN_METEO_LABELS: Record<OpenMeteoVariable, string> = {
 export const OPEN_METEO_MAX_RANGE_DAYS = 92;
 /** The archive's first day. */
 export const OPEN_METEO_EARLIEST_DATE = "1940-01-01";
-/** Ranges starting within this many days before today use the forecast endpoint. */
-export const OPEN_METEO_RECENT_DAYS = 92;
 /** How far ahead a range may end: 14 days, one inside Open-Meteo's 15 (PROPOSAL). */
 export const OPEN_METEO_FORECAST_DAYS_AHEAD = 14;
 /** Longest place name kept for the dataset's default name. */

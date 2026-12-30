@@ -258,12 +258,15 @@ describe("refused parameters", () => {
 });
 
 describe("choosing the endpoint", () => {
-  it("uses the forecast for ranges starting within the last 92 days", () => {
-    expect(usesForecast("2026-09-16", TODAY)).toBe(true);
-    expect(usesForecast("2026-09-15", TODAY)).toBe(false);
+  it("uses the forecast only for ranges that end after today", () => {
+    expect(usesForecast("2026-12-18", TODAY)).toBe(true);
+    expect(usesForecast(TODAY, TODAY)).toBe(false);
     const url = (params: Partial<OpenMeteoParams>) =>
       provider.url({ ...FORECAST_PARAMS, ...params }).pathname;
     expect(url({ startDate: "2026-12-20", endDate: "2026-12-31" })).toBe("/v1/forecast");
+    // The longest range that ends ahead starts well inside the forecast's reach of 92 days back.
+    expect(url({ startDate: "2026-09-18", endDate: "2026-12-18" })).toBe("/v1/forecast");
+    expect(url({ startDate: "2026-11-17", endDate: TODAY })).toBe("/v1/archive");
     expect(url({ startDate: "2026-09-01", endDate: "2026-09-30" })).toBe("/v1/archive");
   });
 
@@ -286,7 +289,8 @@ describe.skipIf(process.env.LIVE_API !== "1")("live Open-Meteo", () => {
     const daysAgo = (days: number) =>
       new Date(Date.now() - days * 86_400_000).toISOString().slice(0, 10);
     for (const params of [
-      { ...FORECAST_PARAMS, startDate: daysAgo(3), endDate: today },
+      { ...FORECAST_PARAMS, startDate: daysAgo(3), endDate: daysAgo(-3) },
+      { ...FORECAST_PARAMS, startDate: daysAgo(30), endDate: today },
       { ...FORECAST_PARAMS, startDate: "2025-01-01", endDate: "2025-01-07" },
     ]) {
       const parsed = live.parseParams(params);

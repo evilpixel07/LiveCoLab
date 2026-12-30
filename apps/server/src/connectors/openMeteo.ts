@@ -1,17 +1,18 @@
 import {
   OPEN_METEO_FORECAST_DAYS_AHEAD,
   OPEN_METEO_LABELS,
-  OPEN_METEO_RECENT_DAYS,
   openMeteoParamsSchema,
   type OpenMeteoParams,
 } from "@livecolab/shared";
 import { z } from "zod";
 import { defineProvider, utcToday, type Provider, type ProviderColumn } from "./providers.js";
 
-// Open-Meteo daily weather (ARCHITECTURE.md section 11.3, DATA-05). Ranges that start within the
-// last 92 days use the forecast endpoint, which also covers up to 14 days ahead; older ranges use
-// the historical archive. The response is columnar (`daily.time[]` and one array per variable,
-// units in `daily_units`); it is zipped by index into rows of date and values.
+// Open-Meteo daily weather (ARCHITECTURE.md section 11.3, DATA-05). Ranges that end after today
+// use the forecast endpoint, which reaches 92 days back and 14 ahead; all others use the historical
+// archive, which is filled up to today. The forecast endpoint limits requests per address, and a
+// free host shares its address with others who use that limit up. The response is columnar
+// (`daily.time[]` and one array per variable, units in `daily_units`); it is zipped by index into
+// rows of date and values.
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 
@@ -48,9 +49,9 @@ const responseSchema = z.object({
 });
 type OpenMeteoResponse = z.infer<typeof responseSchema>;
 
-/** Whether a range starting on `startDate` is served by the forecast endpoint. */
-export function usesForecast(startDate: string, today: string): boolean {
-  return startDate >= addDays(today, -OPEN_METEO_RECENT_DAYS);
+/** Whether a range ending on `endDate` needs the forecast: the archive refuses days after today. */
+export function usesForecast(endDate: string, today: string): boolean {
+  return endDate > today;
 }
 
 function coordinate(value: number): string {
@@ -78,7 +79,7 @@ export function openMeteoProvider({
     // 1 hour (PROPOSAL, ARCHITECTURE.md section 11.3).
     cacheTtlMs: 60 * 60 * 1000,
     url: (params) => {
-      const forecast = usesForecast(params.startDate, today());
+      const forecast = usesForecast(params.endDate, today());
       const url = new URL(
         forecast ? "/v1/forecast" : "/v1/archive",
         forecast ? forecastOrigin : archiveOrigin,

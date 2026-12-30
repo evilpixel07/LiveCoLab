@@ -71,6 +71,8 @@ const mock = createServer((req: IncomingMessage, res: ServerResponse) => {
       return send(res, 200, "hello");
     case "/error":
       return send(res, 500, JSON.stringify({ error: "down" }));
+    case "/limited":
+      return send(res, 429, "{}");
     case "/bad-cell":
       return send(res, 200, JSON.stringify({ series: [{ day: "not a date", value: 1 }] }));
     default:
@@ -93,6 +95,7 @@ const ROUTES = [
   "bad-shape",
   "not-json",
   "error",
+  "limited",
   "bad-cell",
 ] as const;
 
@@ -291,6 +294,11 @@ describe("provider failures", () => {
     ["big", "too_large", "The provider’s response is larger than 0.00390625 MB."],
     ["big-chunked", "too_large", "The provider’s response is larger than 0.00390625 MB."],
     ["error", "http_error", "The provider answered with an error (HTTP 500)."],
+    [
+      "limited",
+      "http_error",
+      "The provider is getting too many requests from this server’s network. Try again later.",
+    ],
     ["bad-shape", "invalid_response", "The provider’s response was not in the expected format."],
     ["not-json", "invalid_response", "The provider’s response was not in the expected format."],
     ["bad-cell", "invalid_response", "The provider’s response was not in the expected format."],
@@ -316,6 +324,7 @@ describe("provider failures", () => {
       code,
       message,
       ...(route === "error" ? { status: 500 } : {}),
+      ...(route === "limited" ? { status: 429 } : {}),
       ...(route === "redirect-loop" ? { status: 302 } : {}),
     });
     expect(await datasetCount(owner.workspaceId)).toBe(before);
