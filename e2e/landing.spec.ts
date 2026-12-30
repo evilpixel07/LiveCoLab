@@ -40,10 +40,11 @@ test("reads and leads onward with every script blocked", async ({ page }) => {
     "March170",
     "April155",
   ]);
-  await expect(page.getByText("sample-visits.csv")).toBeVisible();
-  await expect(page.getByText("Collaboration demo")).toBeVisible();
+  await expect(page.locator(".try-file")).toBeVisible();
   await expect(page.getByText("March had the most visits.")).toBeVisible();
-  await expect(page.locator("svg.poster")).toHaveCount(5);
+  await expect(page.locator("svg.poster")).toHaveCount(1);
+  await expect(page.locator("#collaborate .plot-value").first()).toHaveText("120");
+  await expect(page.getByRole("button")).toHaveCount(0);
 
   const header = page.getByRole("banner");
   const hero = page.getByRole("region", { name: HEADINGS[0] ?? "" });
@@ -73,11 +74,9 @@ test("reads and leads onward with every script blocked", async ({ page }) => {
 test("shares no page bundle with the app", async ({ page }) => {
   const assets = trackAssets(page);
   await page.goto("/", { waitUntil: "networkidle" });
-  const landing = assets.splice(0).filter((path) => /landing|scene/.test(path));
+  const landing = assets.splice(0).filter((path) => /landing/.test(path));
   expect(landing.some((path) => path.endsWith(".js"))).toBe(true);
   expect(landing.some((path) => path.endsWith(".css"))).toBe(true);
-  // three.js, which only this page loads.
-  expect(landing.some((path) => path.includes("scene"))).toBe(true);
 
   // The app's screens, a share link's page, and an embed's.
   for (const path of ["/signin", "/register", "/w", "/s/none", "/embed/none"]) {

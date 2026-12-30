@@ -30,8 +30,8 @@ test("the hero's bars follow the visitor, beside people who can be paused", asyn
   const before = await people();
   await expect.poll(people).not.toBe(before);
 
-  await page.getByRole("button", { name: "Pause" }).click();
-  await expect(page.getByRole("button", { name: "Play" })).toBeVisible();
+  await page.getByRole("button", { name: "Pause", exact: true }).click();
+  await expect(page.getByRole("button", { name: "Play", exact: true })).toBeVisible();
   // Whoever was on the way comes to rest.
   await page.waitForTimeout(1500);
   const resting = await people();
@@ -42,14 +42,14 @@ test("the hero's bars follow the visitor, beside people who can be paused", asyn
   await expect(bar(page, 7)).toHaveAttribute("data-owner", "you");
   await expect(bar(page, 7)).toHaveText(/^(9\d|10\d)$/);
 
-  await page.getByRole("button", { name: "Play" }).click();
+  await page.getByRole("button", { name: "Play", exact: true }).click();
   await expect.poll(people).not.toBe(resting);
 });
 
 test("with less motion the hero's bars move only for the visitor", async ({ page }) => {
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/", { waitUntil: "networkidle" });
-  await expect(page.getByRole("button", { name: "Pause" })).toBeHidden();
+  await expect(page.getByRole("button", { name: "Pause", exact: true })).toBeHidden();
   const before = await wall(page).innerHTML();
   await page.waitForTimeout(500);
   expect(await wall(page).innerHTML()).toBe(before);

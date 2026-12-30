@@ -29,7 +29,7 @@ function div(className: string, owner?: Owner): HTMLDivElement {
   return node;
 }
 
-function createCursor(owner: Owner): { node: HTMLElement; label: HTMLElement } {
+export function createCursor(owner: Owner): { node: HTMLElement; label: HTMLElement } {
   const node = div("live-cursor", owner);
   const svgNamespace = "http://www.w3.org/2000/svg";
   const arrow = document.createElementNS(svgNamespace, "svg");
