@@ -1,0 +1,155 @@
+/*
+ * The live wall of bars (live/liveWall.ts), on sign-in, registration, and the landing page. Each
+ * page gives .live-wall its own place and size.
+ */
+.live-wall {
+  touch-action: pan-y;
+}
+
+/* The visitor's own cursor stands in for the system's, once it is there. */
+.live-wall:has(.live-cursor) {
+  cursor: none;
+}
+
+.live-bars {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  gap: 3px;
+  overflow: hidden;
+}
+
+.live-bar {
+  flex: 1;
+  min-width: 0;
+  padding-top: 6px;
+  border-radius: 6px 6px 0 0;
+  background: var(--color-live-bar);
+  color: var(--color-text);
+  font-size: 12px;
+  font-weight: 750;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
+  will-change: transform;
+}
+
+.live-bar:nth-child(n + 13) {
+  display: none;
+}
+
+.live-bar[data-owner="mira"] {
+  background: var(--color-live-mira);
+}
+
+.live-bar[data-owner="dev"] {
+  background: var(--color-live-dev);
+}
+
+.live-bar[data-owner="ada"] {
+  background: var(--color-live-ada);
+}
+
+.live-bar[data-owner="you"] {
+  background: var(--color-live-you);
+}
+
+.live-cursor {
+  --person: var(--color-live-you);
+  position: absolute;
+  top: 0;
+  left: 0;
+  pointer-events: none;
+  will-change: transform;
+}
+
+.live-cursor[data-owner="mira"] {
+  --person: var(--color-live-mira);
+}
+
+.live-cursor[data-owner="dev"] {
+  --person: var(--color-live-dev);
+}
+
+.live-cursor[data-owner="ada"] {
+  --person: var(--color-live-ada);
+}
+
+.live-cursor svg {
+  display: block;
+  margin: -2px 0 0 -2px;
+  fill: var(--person);
+  stroke: var(--color-text);
+  stroke-width: 2;
+  stroke-linejoin: round;
+}
+
+.live-name {
+  position: absolute;
+  top: 20px;
+  left: 16px;
+  max-width: 160px;
+  padding: 0 8px;
+  font-size: 12px;
+  overflow: hidden;
+  border: 2px solid var(--color-text);
+  border-radius: 4px 14px 14px;
+  background: var(--person);
+  color: var(--color-text);
+  font-weight: 750;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.live-cursor[data-side="left"] .live-name {
+  right: 2px;
+  left: auto;
+  border-radius: 14px 4px 14px 14px;
+}
+
+.live-pause {
+  min-height: var(--touch-target);
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  font-weight: var(--font-weight-semibold);
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+}
+
+.live-pause:hover {
+  color: var(--color-live-you);
+}
+
+.live-pause:focus-visible {
+  outline-color: var(--color-on-primary);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-pause {
+    display: none;
+  }
+}
+
+@media (min-width: 1024px) {
+  .live-bars {
+    gap: 6px;
+  }
+
+  .live-bar {
+    padding-top: 10px;
+    border-radius: 10px 10px 0 0;
+    font-size: 17px;
+  }
+
+  .live-bar:nth-child(n + 13) {
+    display: block;
+  }
+
+  .live-name {
+    padding: 4px 12px;
+    font-size: 16px;
+    line-height: 22px;
+  }
+}

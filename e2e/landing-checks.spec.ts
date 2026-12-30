@@ -31,21 +31,21 @@ for (const { width, height } of [
   { width: 768, height: 1024 },
   { width: 1440, height: 900 },
 ]) {
-  test(`stays light, readable, and accessible through the story at ${width} px`, async ({
+  test(`stays readable and accessible through the story at ${width} px`, async ({
     page,
   }, testInfo) => {
     test.setTimeout(60_000);
     await page.setViewportSize({ width, height });
     await openScene(page);
     for (const [index, name] of SECTIONS.entries()) {
-      const section = page.locator("main > section").nth(index);
+      const section = page.locator("main section").nth(index);
       await section.evaluate((node) => {
         node.scrollIntoView();
       });
       await settle(page);
       await page.screenshot({ path: testInfo.outputPath(`${width}-${index}-${name}.png`) });
       // On a phone the picture is below the copy, so its settled frame is another view.
-      if (width < 900) {
+      if (width < 900 && name !== "hero") {
         await section.locator(".landing-scene").evaluate((node) => {
           node.scrollIntoView({ block: "center" });
         });
@@ -70,7 +70,7 @@ for (const { width, height } of [
         await frame();
         const scene = document.querySelector(".scene-stage")?.getBoundingClientRect();
         if (scene === undefined) return ["the scene is gone"];
-        for (const copy of document.querySelectorAll(".landing-copy")) {
+        for (const copy of document.querySelectorAll(".landing-opening, .landing-copy")) {
           const box = copy.getBoundingClientRect();
           const apart =
             box.right <= scene.left ||
@@ -83,23 +83,6 @@ for (const { width, height } of [
       return found;
     });
     expect(covered).toEqual([]);
-
-    // Every color of every large surface, gradients included.
-    const darkest = await page.evaluate(() => {
-      const surfaces = document.querySelectorAll(
-        "body, .landing-header, main, main > section, .landing-footer, .landing-scene",
-      );
-      const levels = [...surfaces].flatMap((node) => {
-        const { backgroundColor, backgroundImage } = getComputedStyle(node);
-        return [...`${backgroundColor} ${backgroundImage}`.matchAll(/rgba?\(([^)]+)\)/g)]
-          .map((match) => (match[1] ?? "").split(",").map(Number))
-          .filter(([, , , alpha = 1]) => alpha > 0)
-          .map(([red = 0, green = 0, blue = 0]) => Math.min(red, green, blue));
-      });
-      return { count: levels.length, level: Math.min(...levels) };
-    });
-    expect(darkest.count).toBeGreaterThan(5);
-    expect(darkest.level).toBeGreaterThanOrEqual(230);
   });
 }
 
@@ -125,6 +108,7 @@ test.describe("pixel ratio", () => {
       await openScene(page);
       expect(await pixelRatio(page)).toBeCloseTo(1, 1);
       await page.setViewportSize({ width: 915, height: 412 });
+      await page.locator("#import .landing-scene").scrollIntoViewIfNeeded();
       await settle(page);
       expect(await pixelRatio(page)).toBeCloseTo(1, 1);
     });

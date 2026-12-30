@@ -1,4 +1,6 @@
 import { getJson } from "../lib/api";
+import { startLiveWall } from "../live/liveWall";
+import { openingWorld } from "./wall";
 
 /** Someone already signed in gets the way to their workspace instead of the account buttons. */
 async function showAccountActions(): Promise<void> {
@@ -11,6 +13,23 @@ async function showAccountActions(): Promise<void> {
 
 // Without an answer the page stays as it is: Sign in also leads a signed-in visitor onward.
 showAccountActions().catch(() => undefined);
+
+/** Brings the hero's wall to life; for people who ask for less motion only they move it. */
+function showWall(): void {
+  const area = document.querySelector<HTMLElement>(".landing-wall");
+  const button = document.querySelector<HTMLButtonElement>(".landing-scripted .live-pause");
+  if (area === null || button === null) return;
+  const wall = startLiveWall(area, openingWorld());
+  let paused = false;
+  button.addEventListener("click", () => {
+    paused = !paused;
+    button.textContent = paused ? "Play" : "Pause";
+    wall.pause(paused);
+  });
+  button.hidden = false;
+}
+
+showWall();
 
 /**
  * Loads the 3D scene once the page is up. The still pictures stay where it cannot run or does not

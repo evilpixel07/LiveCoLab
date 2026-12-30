@@ -2,13 +2,15 @@
 @import "@fontsource-variable/inter";
 @import "../styles/tokens.css";
 @import "../styles/base.css";
+@import "../styles/live.css";
 
 .landing {
   --landing-gutter: 20px;
   --landing-header: 64px;
   --control-height: var(--touch-target);
 
-  background: var(--color-surface);
+  background: var(--color-live-wall);
+  color: var(--color-text);
   font-size: 16px;
   line-height: 26px;
 }
@@ -47,14 +49,14 @@ html:has(.landing) {
   position: sticky;
   top: 0;
   z-index: 2;
-  border-bottom: 1px solid var(--color-border);
-  background: var(--color-surface);
+  background: var(--color-live-wall);
+  color: var(--color-on-primary);
 }
 
 .landing-header-row,
 .landing-columns,
 .landing-footer {
-  max-width: calc(1200px + 2 * var(--landing-gutter));
+  max-width: calc(1360px + 2 * var(--landing-gutter));
   margin: 0 auto;
   padding-inline: var(--landing-gutter);
 }
@@ -80,8 +82,8 @@ html:has(.landing) {
   display: inline-flex;
   align-items: center;
   min-height: var(--touch-target);
-  color: var(--color-text);
-  font-weight: var(--font-weight-semibold);
+  color: inherit;
+  font-weight: 700;
   text-decoration: none;
   white-space: nowrap;
 }
@@ -92,6 +94,42 @@ html:has(.landing) {
 
 .landing-link {
   padding-inline: var(--space-2);
+}
+
+.landing-wordmark:hover,
+.landing-link:hover {
+  color: var(--color-live-you);
+}
+
+.landing-header :focus-visible,
+.landing-hero :focus-visible {
+  outline-color: var(--color-on-primary);
+}
+
+/* Indigo is too close to some of the chapters' colors. */
+.landing-story :focus-visible {
+  outline-color: var(--color-text);
+}
+
+/* Buttons: ink outlines, and yellow for the way in, as on the sign-up page */
+.landing .button {
+  border: 2px solid var(--color-text);
+  border-radius: 14px;
+  font-weight: 700;
+}
+
+.landing .button:hover {
+  background: var(--color-text);
+  color: var(--color-on-primary);
+}
+
+.landing .button-primary {
+  background: var(--color-live-you);
+  color: var(--color-text);
+}
+
+.landing .button-primary:hover {
+  color: var(--color-live-you);
 }
 
 .landing-header .button {
@@ -122,15 +160,93 @@ html:has(.landing) {
 
 /* Chapters: the copy above its picture, then beside it. */
 .landing-hero {
-  background: linear-gradient(var(--color-surface), var(--color-surface-selected));
+  display: flex;
+  flex-direction: column;
+  min-height: calc(100svh - var(--landing-header));
+  overflow: hidden;
+  color: var(--color-on-primary);
 }
 
-.landing-chapter:nth-of-type(odd) {
-  background: var(--color-canvas);
+.landing-opening {
+  padding: 20px var(--landing-gutter) var(--space-4);
+}
+
+.landing-pitch {
+  display: grid;
+  gap: 20px;
+  margin-top: 20px;
+}
+
+.landing-pitch p {
+  max-width: 26em;
+  font-size: 18px;
+  line-height: 28px;
+}
+
+.landing-pitch .landing-actions {
+  margin: 0;
+}
+
+.landing-scripted {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  min-height: var(--touch-target);
+  margin-top: var(--space-2);
+  font-size: 14px;
+  line-height: 20px;
+}
+
+.landing-wall {
+  position: relative;
+  flex: 1;
+  min-height: 190px;
+}
+
+.landing-wall .poster {
+  position: absolute;
+  inset: 0;
+}
+
+.landing-wall:has(.live-bars) .poster {
+  visibility: hidden;
+}
+
+.wall-bar {
+  fill: var(--color-live-bar);
+}
+
+.wall-mira {
+  fill: var(--color-live-mira);
+}
+
+.wall-dev {
+  fill: var(--color-live-dev);
+}
+
+.wall-ada {
+  fill: var(--color-live-ada);
+}
+
+.wall-you {
+  fill: var(--color-live-you);
+}
+
+/* Each chapter has a color of its own; the scene stays in place while they pass behind it. */
+.landing-import {
+  background: var(--color-live-you);
+}
+
+.landing-collaborate {
+  background: var(--color-live-mira);
+}
+
+.landing-annotate {
+  background: var(--color-live-dev);
 }
 
 .landing-closing {
-  background: var(--color-surface-selected);
+  background: var(--color-live-ada);
 }
 
 .landing-columns {
@@ -149,23 +265,24 @@ html:has(.landing) {
 
 .landing-copy > p {
   max-width: 34em;
-  color: var(--color-text-muted);
   font-size: 18px;
   line-height: 28px;
 }
 
 .landing h1 {
-  font-size: clamp(34px, 5vw, 64px);
-  line-height: 1.08;
-  letter-spacing: -0.025em;
+  max-width: 9em;
+  font-size: clamp(48px, 15.2vw, 104px);
+  line-height: 0.92;
+  font-weight: 850;
+  letter-spacing: -0.045em;
   text-wrap: balance;
 }
 
 .landing h2 {
-  font-size: clamp(26px, 3.4vw, 42px);
-  line-height: 1.15;
-  letter-spacing: -0.02em;
-  text-wrap: balance;
+  font-size: clamp(42px, 5.4vw, 84px);
+  line-height: 0.95;
+  font-weight: 850;
+  letter-spacing: -0.04em;
 }
 
 .landing h3 {
@@ -184,8 +301,8 @@ html:has(.landing) {
   width: 100%;
   max-width: 400px;
   padding: var(--space-4) var(--space-6);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
+  border: 2px solid var(--color-text);
+  border-radius: 20px;
   background: var(--color-surface);
 }
 
@@ -230,12 +347,17 @@ html:has(.landing) {
   padding-left: 20px;
 }
 
-.landing-mira {
-  color: var(--color-series-indigo);
+.landing-mira,
+.landing-dev {
+  padding: 1px 8px;
+  border: 2px solid var(--color-text);
+  border-radius: 4px 12px 12px;
+  background: var(--color-live-mira);
+  font-weight: 700;
 }
 
 .landing-dev {
-  color: var(--color-series-teal);
+  background: var(--color-live-dev);
 }
 
 .landing-comment {
@@ -262,7 +384,7 @@ html:has(.landing) {
   justify-content: space-between;
   gap: var(--space-2) var(--space-6);
   padding-block: var(--space-6);
-  color: var(--color-text-muted);
+  color: var(--color-on-primary);
   font-size: 14px;
 }
 
@@ -279,8 +401,8 @@ html:has(.landing) {
 
 .landing-scene-framed {
   overflow: hidden;
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-card);
+  border: 2px solid var(--color-text);
+  border-radius: 20px;
   background: var(--color-surface);
 }
 
@@ -352,7 +474,7 @@ html:has(.landing) {
 
 .poster-selected {
   fill: none;
-  stroke: var(--color-series-teal);
+  stroke: var(--color-live-dev);
   stroke-width: 3;
 }
 
@@ -362,31 +484,21 @@ html:has(.landing) {
   stroke-width: 1.5;
 }
 
-.poster-cursor,
 .poster-pin {
   fill: var(--color-primary);
 }
 
+.poster-cursor {
+  fill: var(--color-live-mira);
+}
+
+.poster-cursor .poster-name,
+.poster-cursor-second .poster-name {
+  fill: var(--color-text);
+}
+
 .poster-cursor-second {
-  fill: var(--color-series-teal);
-}
-
-.poster-shadow {
-  fill: var(--color-primary);
-  opacity: 0.1;
-}
-
-.poster-dot {
-  fill: var(--color-primary);
-}
-
-.poster-dot-far {
-  opacity: 0.45;
-}
-
-.poster-dot-light {
-  fill: var(--color-surface);
-  opacity: 0.5;
+  fill: var(--color-live-dev);
 }
 
 /* The live scene, in a chapter's frame or in one place beside all of them */
@@ -419,17 +531,6 @@ html:has(.landing) {
 
 .landing-pinned {
   position: relative;
-  background: linear-gradient(
-    var(--color-surface),
-    var(--color-surface-selected) 16%,
-    var(--color-surface) 32%,
-    var(--color-canvas) 78%,
-    var(--color-surface-selected) 88%
-  );
-}
-
-.landing-pinned > section[class] {
-  background: none;
 }
 
 .scene-track {
@@ -451,7 +552,7 @@ html:has(.landing) {
 
 .scene-tick,
 .scene-month {
-  color: var(--color-text-muted);
+  color: var(--color-text);
 }
 
 .scene-tick {
@@ -464,10 +565,10 @@ html:has(.landing) {
 
 .scene-tooltip {
   padding: var(--space-2) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-control);
+  border: 2px solid var(--color-text);
+  border-radius: 14px;
   background: var(--color-surface);
-  color: var(--color-text-muted);
+  color: var(--color-text);
   text-align: center;
   transform: translate(-50%, calc(-100% - 22px));
 }
@@ -479,18 +580,19 @@ html:has(.landing) {
 
 .scene-name {
   padding: 2px 10px;
-  border-radius: var(--radius-pill);
-  color: var(--color-on-primary);
-  font-weight: var(--font-weight-semibold);
+  border: 2px solid var(--color-text);
+  border-radius: 4px 14px 14px;
+  color: var(--color-text);
+  font-weight: 750;
 }
 
 .scene-mira {
-  background: var(--color-series-indigo);
+  background: var(--color-live-mira);
   transform: translate(14px, 22px);
 }
 
 .scene-dev {
-  background: var(--color-series-teal);
+  background: var(--color-live-dev);
   transform: translate(24px, 34px);
 }
 
@@ -537,7 +639,27 @@ html:has(.landing) {
 
 @media (min-width: 900px) {
   .landing {
-    --landing-gutter: 32px;
+    --landing-gutter: 40px;
+  }
+
+  .landing-header-row {
+    max-width: none;
+  }
+
+  .landing h1 {
+    max-width: none;
+    font-size: min(9vw, 21svh);
+    line-height: 0.88;
+  }
+
+  .landing-pitch {
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    margin-top: var(--space-6);
+  }
+
+  .landing-wall {
+    min-height: 220px;
   }
 
   .landing-columns {

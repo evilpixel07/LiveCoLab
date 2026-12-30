@@ -66,11 +66,11 @@ function createLabels(): Label[] {
 export function startScene(): () => void {
   const main = document.querySelector<HTMLElement>(".landing main");
   const header = document.querySelector<HTMLElement>(".landing-header");
-  if (main === null || header === null) return () => undefined;
-  const sections = [...main.querySelectorAll<HTMLElement>(":scope > section")];
-  const frames = sections.flatMap((section) => [
-    ...section.querySelectorAll<HTMLElement>(".landing-scene"),
-  ]);
+  // The hero has the live wall; the scene takes over in the chapters after it.
+  const chapters = document.querySelector<HTMLElement>(".landing-story");
+  if (main === null || header === null || chapters === null) return () => undefined;
+  const sections = [...main.querySelectorAll<HTMLElement>("section")];
+  const frames = [...chapters.querySelectorAll<HTMLElement>(".landing-scene")];
 
   const tokens = getComputedStyle(document.documentElement);
   const chart = createChart3d((name) => tokens.getPropertyValue(name).trim());
@@ -101,21 +101,24 @@ export function startScene(): () => void {
     let home: HTMLElement = pinnedPlace;
     let story: Story;
     if (pinned.matches) {
-      if (!track.isConnected) main?.append(track);
+      if (!track.isConnected) chapters?.append(track);
       const tops = sections.map((section) => section.getBoundingClientRect().top);
       story = storyAt(pinnedProgress(tops, header?.offsetHeight ?? 0));
     } else {
       track.remove();
-      const spans = frames.map((frame) => frame.getBoundingClientRect());
+      const spans = [...sections.slice(0, 1), ...frames].map((part) =>
+        part.getBoundingClientRect(),
+      );
       const { frame, progress } = framedProgress(
         spans,
         window.innerHeight,
         header?.offsetHeight ?? 0,
       );
-      home = frames[frame] ?? pinnedPlace;
+      // While only the hero is in view, the scene waits in the first chapter.
+      home = frames[Math.max(frame, 1) - 1] ?? pinnedPlace;
       story = storyAt(progress, 0.4);
     }
-    main?.classList.toggle("landing-pinned", pinned.matches);
+    chapters?.classList.toggle("landing-pinned", pinned.matches);
     if (stage.parentElement !== home) home.append(stage);
     return story;
   }
@@ -168,7 +171,9 @@ export function startScene(): () => void {
     if (document.hidden) return;
     const story = place();
     const { top, bottom } = stage.getBoundingClientRect();
-    if (bottom <= (header?.offsetHeight ?? 0) || top >= window.innerHeight) {
+    const outOfView = bottom <= (header?.offsetHeight ?? 0) || top >= window.innerHeight;
+    // The first frame is drawn all the same, so that the scene is ready when it comes into view.
+    if (outOfView && size !== "") {
       rest();
       return;
     }
@@ -204,7 +209,7 @@ export function startScene(): () => void {
     cancelAnimationFrame(request);
     stage.remove();
     track.remove();
-    main?.classList.remove("landing-pinned");
+    chapters?.classList.remove("landing-pinned");
     chart.dispose();
   }
 

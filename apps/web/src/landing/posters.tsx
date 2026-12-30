@@ -1,13 +1,14 @@
 import type { ReactNode } from "react";
+import { openingWorld } from "./wall";
 import { barFaces, CHART, FRAME, heightOf, monthX, project, TICKS } from "./perspective";
 import type { Camera, Point2, Point3 } from "./perspective";
 import { MARCH, SAMPLE_ROWS } from "./sample";
-import { CAMERAS, MARCH_INDEX, OPENING_DOTS, OPENING_GRID } from "./story";
+import { CAMERAS, MARCH_INDEX } from "./story";
 
 // The still picture of each chapter. They are decorative: the same values and steps are in the
 // page's text. Colors come from CSS classes, so they follow the design tokens.
 
-const [OPENING, THREE_QUARTER, COLLABORATE, ANNOTATE, FRONT] = CAMERAS;
+const [, THREE_QUARTER, COLLABORATE, ANNOTATE, FRONT] = CAMERAS;
 
 const path = (points: readonly Point2[]) => points.map((point) => point.join(",")).join(" ");
 
@@ -140,39 +141,31 @@ function Cursor({
   );
 }
 
-/** Data points floating above the grid, before they settle into a chart. */
+/** The live wall as it stands before it moves: `openingWorld` is also where it starts from. */
 export function HeroPoster() {
-  const camera = OPENING;
-  const dots = [...OPENING_DOTS].sort((a, b) => b[2] - a[2]);
+  const { bars } = openingWorld();
+  const [width, height] = [1440, 400];
+  const column = width / bars.length;
   return (
-    <Poster>
-      {OPENING_GRID.map(([from, to]) => (
-        <Segment key={`${from.join()} ${to.join()}`} camera={camera} from={from} to={to} />
+    <svg
+      className="poster"
+      viewBox={`0 0 ${width} ${height}`}
+      preserveAspectRatio="none"
+      aria-hidden="true"
+      focusable="false"
+    >
+      {bars.map((bar, index) => (
+        <rect
+          key={index}
+          className={bar.owner === null ? "wall-bar" : `wall-bar wall-${bar.owner}`}
+          x={index * column + 3}
+          y={Math.round((1 - bar.height) * height)}
+          width={column - 6}
+          height={height}
+          rx="10"
+        />
       ))}
-      {dots.map(([x, y, z]) => {
-        const [shadowX, shadowY] = project(camera, [x, 0, z]);
-        return (
-          <ellipse
-            key={`${x}-${y}`}
-            className="poster-shadow"
-            cx={shadowX}
-            cy={shadowY}
-            rx="11"
-            ry="5"
-          />
-        );
-      })}
-      {dots.map((dot) => {
-        const [x, y] = project(camera, dot);
-        const near = dot[2] < 0;
-        return (
-          <g key={dot.join()} className={near ? "poster-dot" : "poster-dot poster-dot-far"}>
-            <circle cx={x} cy={y} r={near ? 12 : 9} />
-            <circle className="poster-dot-light" cx={x - 3} cy={y - 4} r="3" />
-          </g>
-        );
-      })}
-    </Poster>
+    </svg>
   );
 }
 

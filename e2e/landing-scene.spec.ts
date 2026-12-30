@@ -112,7 +112,7 @@ test("plays in the frame of the chapter in view on a phone", async ({ page }) =>
     await expect(frame.locator(".scene-stage")).toBeVisible();
     await expect(frame.locator("svg.poster")).toBeHidden();
     // One scene; the other chapters keep their pictures.
-    await expect(posters(page).filter({ visible: true })).toHaveCount(4);
+    await expect(posters(page).filter({ visible: true })).toHaveCount(3);
     const overflow = await page.evaluate(
       () => document.documentElement.scrollWidth - document.documentElement.clientWidth,
     );
@@ -146,7 +146,7 @@ test("rests when nothing moves, out of view, and in a hidden tab", async ({ page
     }, hidden);
 
   await openScene(page);
-  expect(await frames(), "the opening's points drift").toBeGreaterThan(2);
+  expect(await frames(), "the hero's wall moves").toBeGreaterThan(2);
   await setHidden(true);
   expect(await frames(), "hidden tab").toBe(0);
   await setHidden(false);
@@ -154,18 +154,17 @@ test("rests when nothing moves, out of view, and in a hidden tab", async ({ page
   await jumpTo(page, "import");
   expect(await frames(), "a settled chart").toBe(0);
 
-  // On a phone the opening leaves the window before the next frame comes in.
+  // On a phone the chapter's frame is still below the window when its text is in view.
   await page.setViewportSize({ width: 360, height: 400 });
   await jumpTo(page, "import");
-  const bottom = await stage(page).evaluate((node) => node.getBoundingClientRect().bottom);
-  const header = await page.getByRole("banner").evaluate((node) => node.clientHeight);
-  expect(bottom, "the opening is behind the header").toBeLessThanOrEqual(header);
+  const top = await stage(page).evaluate((node) => node.getBoundingClientRect().top);
+  expect(top, "the frame is below the window").toBeGreaterThanOrEqual(400);
   expect(await frames(), "out of view").toBe(0);
 });
 
-/** The page as it is without the scene: every picture, the actions, and the way to the chapters. */
+/** The page as it is without the scene: every chapter's picture, the actions, and the way to the chapters. */
 async function expectPictures(page: Page): Promise<void> {
-  await expect(posters(page).filter({ visible: true })).toHaveCount(5);
+  await expect(posters(page).filter({ visible: true })).toHaveCount(4);
   await expect(page.locator("canvas")).toHaveCount(0);
   await page.getByRole("link", { name: "See how it works" }).press("Enter");
   await expect(
@@ -189,7 +188,7 @@ test("keeps the settled pictures for people who ask for less motion", async ({ p
   await page.emulateMedia({ reducedMotion: "reduce" });
   await page.goto("/", { waitUntil: "networkidle" });
   expect(requests).toEqual([]);
-  await expect(posters(page).filter({ visible: true })).toHaveCount(5);
+  await expect(posters(page).filter({ visible: true })).toHaveCount(4);
 
   // The setting is followed while the page is open.
   await page.emulateMedia({ reducedMotion: "no-preference" });
@@ -226,7 +225,7 @@ test("shows the pictures while the scene loads, and when it never does", async (
   const requested = page.waitForRequest("**/scene-*.js");
   await page.goto("/");
   await requested;
-  await expect(posters(page).filter({ visible: true })).toHaveCount(5);
+  await expect(posters(page).filter({ visible: true })).toHaveCount(4);
   const height = () => page.evaluate(() => document.documentElement.scrollHeight);
   const before = await height();
   release();

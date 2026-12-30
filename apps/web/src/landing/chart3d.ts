@@ -82,7 +82,8 @@ export function createChart3d(token: (name: string) => string): Chart3d {
   const view = createView();
 
   const primary = new Color(token("--color-primary"));
-  const teal = new Color(token("--color-series-teal"));
+  const miraColor = new Color(token("--color-live-mira"));
+  const devColor = new Color(token("--color-live-dev"));
   const surface = new Color(token("--color-surface"));
   const border = new Color(token("--color-border"));
   const text = new Color(token("--color-text"));
@@ -187,7 +188,7 @@ export function createChart3d(token: (name: string) => string): Chart3d {
     add(new Mesh(disc, pointInside), group).scale.setScalar(5);
     return group;
   });
-  const selectedMaterial = flat(teal);
+  const selectedMaterial = flat(devColor);
   const selected = marker(MARCH_POINT);
   add(new Mesh(new RingGeometry(11.5, 14.5, 32), selectedMaterial), selected);
 
@@ -198,10 +199,10 @@ export function createChart3d(token: (name: string) => string): Chart3d {
     new Vector2(21, -11),
   ]);
   const arrowGeometry = new ShapeGeometry(arrow);
-  const miraMaterial = flat(primary);
+  const miraMaterial = flat(miraColor);
   const mira = marker(MIRA_POINT);
   add(new Mesh(arrowGeometry, miraMaterial), mira);
-  const devMaterial = flat(teal);
+  const devMaterial = flat(devColor);
   const dev = marker(MARCH_POINT);
   add(new Mesh(arrowGeometry, devMaterial), dev).position.set(10, -12, 0);
 
